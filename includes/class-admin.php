@@ -1,0 +1,684 @@
+<?php
+if ( ! defined( 'ABSPATH' ) ) { exit; }
+
+/**
+ * Admin UI: settings screen + import wizard (mandatory dry-run) under
+ * WooCommerce → Discogs Sync.
+ *
+ * Nonces + current_user_can( 'manage_woocommerce' ) guard every state
+ * change (settings save, CSV upload, export request/download, confirm
+ * import, AJAX progress poll).
+ */
+class RecordToko_Admin {
+
+    const MENU_SLUG           = 'recordtoko-sync';
+    const CAP                 = 'manage_woocommerce';
+    const OPT_PENDING         = 'recordtoko_pending_import';
+    const OPT_TOTAL           = 'recordtoko_import_total';
+    const OPT_STARTED         = 'recordtoko_import_started';
+    const OPT_BATCHES_EXPECTED = 'recordtoko_import_batches_expected';
+    const OPT_BATCHES_DONE    = 'recordtoko_import_batches_done';
+    const BATCH_SIZE          = 25;
+    const PREVIEW_ENRICH_LIMIT = 20;
+
+    /** @var string admin_menu hook suffix, used to scope asset loading */
+    private static $hook_suffix = '';
+
+    public static function init(): void {
+        $self = new self();
+        add_action( 'admin_notices', array( $self, 'maybe_woocommerce_missing_notice' ) );
+        add_action( 'admin_menu', array( $self, 'register_menu' ) );
+        add_action( 'admin_enqueue_scripts', array( $self, 'enqueue_assets' ) );
+        add_action( 'wp_ajax_recordtoko_import_progress', array( $self, 'ajax_progress' ) );
+        // Registered unconditionally: Action Scheduler's async worker requests
+        // load the whole plugin stack, not just wp-admin, so this must not be
+        // gated behind is_admin().
+        add_action( 'recordtoko_import_batch', array( $self, 'handle_batch' ) );
+    }
+
+    public function maybe_woocommerce_missing_notice(): void {
+        if ( class_exists( 'WooCommerce' ) || ! current_user_can( 'activate_plugins' ) ) {
+            return;
+        }
+        printf(
+            '<div class="notice notice-error"><p>%s</p></div>',
+            esc_html__( 'RecordToko requires WooCommerce to be installed and active. The Discogs Sync screen is unavailable until WooCommerce is activated.', 'recordtoko' )
+        );
+    }
+
+    public function register_menu(): void {
+        if ( ! class_exists( 'WooCommerce' ) ) {
+            return;
+        }
+        self::$hook_suffix = add_submenu_page(
+            'woocommerce',
+            __( 'Discogs Sync', 'recordtoko' ),
+            __( 'Discogs Sync', 'recordtoko' ),
+            self::CAP,
+            self::MENU_SLUG,
+            array( $this, 'render_page' )
+        );
+    }
+
+    public function enqueue_assets( string $hook ): void {
+        if ( $hook !== self::$hook_suffix ) {
+            return;
+        }
+        wp_enqueue_style( 'recordtoko-admin', plugins_url( 'assets/admin.css', RECORDTOKO_PLUGIN_FILE ), array(), RECORDTOKO_VERSION );
+        wp_enqueue_script( 'recordtoko-admin', plugins_url( 'assets/admin.js', RECORDTOKO_PLUGIN_FILE ), array(), RECORDTOKO_VERSION, true );
+        wp_localize_script(
+            'recordtoko-admin',
+            'recordtokoProgress',
+            array(
+                'ajaxUrl' => admin_url( 'admin-ajax.php' ),
+                'total'   => (int) get_option( self::OPT_TOTAL, 0 ),
+                'since'   => (int) get_option( self::OPT_STARTED, 0 ),
+                'nonce'   => wp_create_nonce( 'recordtoko_import_progress' ),
+                /* translators: 1: rows processed so far, 2: total rows */
+                'textTpl' => __( '%1$d of %2$d rows processed', 'recordtoko' ),
+                'stoppedMsg' => __( 'Progress updates stopped — refresh the page to continue watching.', 'recordtoko' ),
+            )
+        );
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Page render                                                        */
+    /* ------------------------------------------------------------------ */
+
+    public function render_page(): void {
+        if ( ! current_user_can( self::CAP ) ) {
+            wp_die( esc_html__( 'You do not have permission to access this page.', 'recordtoko' ) );
+        }
+
+        $tab     = ( isset( $_GET['tab'] ) && 'import' === $_GET['tab'] ) ? 'import' : 'settings'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only view switch, no state change.
+        $notices = 'settings' === $tab ? $this->maybe_handle_settings_save() : $this->maybe_handle_import_actions();
+
+        echo '<div class="wrap recordtoko-wrap">';
+        echo '<h1>' . esc_html__( 'Discogs Sync', 'recordtoko' ) . '</h1>';
+        $this->render_tabs( $tab );
+
+        if ( '' === (string) get_option( 'recordtoko_token', '' ) ) {
+            echo '<div class="notice notice-warning"><p>' .
+                esc_html__( 'No Discogs token is configured. The plugin works without one, but at a reduced rate limit (25 instead of 60 requests per minute). Add a token under Settings.', 'recordtoko' ) .
+                '</p></div>';
+        }
+
+        foreach ( $notices as $notice ) {
+            $class = 'notice notice-' . ( 'error' === $notice['type'] ? 'error' : 'success' );
+            if ( ! empty( $notice['prominent'] ) ) {
+                $class .= ' recordtoko-notice-prominent';
+            }
+            printf( '<div class="%s"><p>%s</p></div>', esc_attr( $class ), esc_html( $notice['message'] ) );
+        }
+
+        if ( 'settings' === $tab ) {
+            $this->render_settings_tab();
+        } else {
+            $this->render_import_tab();
+        }
+        echo '</div>';
+    }
+
+    private function render_tabs( string $active ): void {
+        $settings_url = add_query_arg( array( 'page' => self::MENU_SLUG, 'tab' => 'settings' ), admin_url( 'admin.php' ) );
+        $import_url   = add_query_arg( array( 'page' => self::MENU_SLUG, 'tab' => 'import' ), admin_url( 'admin.php' ) );
+        echo '<h2 class="nav-tab-wrapper">';
+        printf(
+            '<a href="%s" class="nav-tab %s">%s</a>',
+            esc_url( $settings_url ),
+            'settings' === $active ? 'nav-tab-active' : '',
+            esc_html__( 'Settings', 'recordtoko' )
+        );
+        printf(
+            '<a href="%s" class="nav-tab %s">%s</a>',
+            esc_url( $import_url ),
+            'import' === $active ? 'nav-tab-active' : '',
+            esc_html__( 'Import', 'recordtoko' )
+        );
+        echo '</h2>';
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Settings tab                                                       */
+    /* ------------------------------------------------------------------ */
+
+    private function get_price_rule(): array {
+        return wp_parse_args(
+            (array) get_option( 'recordtoko_price_rule', array() ),
+            array(
+                'type'     => 'percent',
+                'amount'   => 0,
+                'floor'    => null,
+                'rounding' => 'none',
+            )
+        );
+    }
+
+    /**
+     * Handles the settings form POST. Returns an array of notices.
+     *
+     * @return array<int,array{type:string,message:string}>
+     */
+    private function maybe_handle_settings_save(): array {
+        $notices = array();
+        if ( ! isset( $_POST['recordtoko_settings_nonce'] ) ) {
+            return $notices;
+        }
+        check_admin_referer( 'recordtoko_save_settings', 'recordtoko_settings_nonce' );
+        if ( ! current_user_can( self::CAP ) ) {
+            wp_die( esc_html__( 'You do not have permission to do this.', 'recordtoko' ) );
+        }
+
+        $token = sanitize_text_field( wp_unslash( $_POST['recordtoko_token'] ?? '' ) );
+        update_option( 'recordtoko_token', $token );
+
+        $type = isset( $_POST['recordtoko_price_type'] ) ? sanitize_key( wp_unslash( $_POST['recordtoko_price_type'] ) ) : 'percent';
+        $type = in_array( $type, array( 'percent', 'fixed' ), true ) ? $type : 'percent';
+
+        $amount = isset( $_POST['recordtoko_price_amount'] ) ? (float) $_POST['recordtoko_price_amount'] : 0.0;
+
+        $floor_raw = isset( $_POST['recordtoko_price_floor'] ) ? sanitize_text_field( wp_unslash( $_POST['recordtoko_price_floor'] ) ) : '';
+        $floor     = '' === $floor_raw ? null : (float) $floor_raw;
+
+        $rounding = isset( $_POST['recordtoko_price_rounding'] ) ? sanitize_key( wp_unslash( $_POST['recordtoko_price_rounding'] ) ) : 'none';
+        $rounding = in_array( $rounding, array( 'none', 'psychological' ), true ) ? $rounding : 'none';
+
+        update_option(
+            'recordtoko_price_rule',
+            array(
+                'type'     => $type,
+                'amount'   => $amount,
+                'floor'    => $floor,
+                'rounding' => $rounding,
+            )
+        );
+
+        $notices[] = array(
+            'type'    => 'success',
+            'message' => __( 'Settings saved.', 'recordtoko' ),
+        );
+        return $notices;
+    }
+
+    private function render_settings_tab(): void {
+        $token = (string) get_option( 'recordtoko_token', '' );
+        $rule  = $this->get_price_rule();
+        ?>
+        <form method="post">
+            <?php wp_nonce_field( 'recordtoko_save_settings', 'recordtoko_settings_nonce' ); ?>
+            <h2><?php esc_html_e( 'Discogs personal access token', 'recordtoko' ); ?></h2>
+            <table class="form-table" role="presentation">
+                <tr>
+                    <th scope="row"><label for="recordtoko_token"><?php esc_html_e( 'Access token', 'recordtoko' ); ?></label></th>
+                    <td>
+                        <input type="password" id="recordtoko_token" name="recordtoko_token" class="regular-text" autocomplete="off" value="<?php echo esc_attr( $token ); ?>" />
+                    </td>
+                </tr>
+            </table>
+
+            <div class="recordtoko-help-box">
+                <p><strong><?php esc_html_e( 'How to get your token', 'recordtoko' ); ?></strong></p>
+                <ol>
+                    <li><?php esc_html_e( 'Go to discogs.com/settings/developers.', 'recordtoko' ); ?></li>
+                    <li><?php esc_html_e( 'Click "Generate new token".', 'recordtoko' ); ?></li>
+                    <li><?php esc_html_e( 'Copy the token and paste it into the field above.', 'recordtoko' ); ?></li>
+                </ol>
+            </div>
+
+            <h2><?php esc_html_e( 'Price rule', 'recordtoko' ); ?></h2>
+            <table class="form-table" role="presentation">
+                <tr>
+                    <th scope="row"><label for="recordtoko_price_type"><?php esc_html_e( 'Adjustment type', 'recordtoko' ); ?></label></th>
+                    <td>
+                        <select id="recordtoko_price_type" name="recordtoko_price_type">
+                            <option value="percent" <?php selected( $rule['type'], 'percent' ); ?>><?php esc_html_e( 'Percent', 'recordtoko' ); ?></option>
+                            <option value="fixed" <?php selected( $rule['type'], 'fixed' ); ?>><?php esc_html_e( 'Fixed amount', 'recordtoko' ); ?></option>
+                        </select>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row"><label for="recordtoko_price_amount"><?php esc_html_e( 'Amount', 'recordtoko' ); ?></label></th>
+                    <td>
+                        <input type="number" step="0.01" id="recordtoko_price_amount" name="recordtoko_price_amount" value="<?php echo esc_attr( (string) $rule['amount'] ); ?>" />
+                        <p class="description"><?php esc_html_e( 'May be negative. Percent adjusts the Discogs price by this percentage; fixed adds/subtracts this amount.', 'recordtoko' ); ?></p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row"><label for="recordtoko_price_floor"><?php esc_html_e( 'Floor price', 'recordtoko' ); ?></label></th>
+                    <td>
+                        <input type="number" step="0.01" id="recordtoko_price_floor" name="recordtoko_price_floor" value="<?php echo esc_attr( null === $rule['floor'] ? '' : (string) $rule['floor'] ); ?>" />
+                        <p class="description"><?php esc_html_e( 'Optional. Leave empty for no minimum price.', 'recordtoko' ); ?></p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row"><label for="recordtoko_price_rounding"><?php esc_html_e( 'Rounding', 'recordtoko' ); ?></label></th>
+                    <td>
+                        <select id="recordtoko_price_rounding" name="recordtoko_price_rounding">
+                            <option value="none" <?php selected( $rule['rounding'], 'none' ); ?>><?php esc_html_e( 'None', 'recordtoko' ); ?></option>
+                            <option value="psychological" <?php selected( $rule['rounding'], 'psychological' ); ?>><?php esc_html_e( 'Psychological (x.95)', 'recordtoko' ); ?></option>
+                        </select>
+                    </td>
+                </tr>
+            </table>
+            <?php submit_button( __( 'Save settings', 'recordtoko' ) ); ?>
+        </form>
+        <?php
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Import tab                                                         */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * Handles all Import-tab form submissions. Returns an array of notices.
+     *
+     * @return array<int,array{type:string,message:string,prominent?:bool}>
+     */
+    private function maybe_handle_import_actions(): array {
+        $notices = array();
+
+        // phpcs:disable WordPress.Security.NonceVerification.Missing -- isset() checks below only route to the matching handler; each handler verifies its own nonce via check_admin_referer() before processing anything.
+        if ( isset( $_POST['recordtoko_upload_nonce'] ) ) {
+            $notices = array_merge( $notices, $this->handle_csv_upload() );
+        }
+        if ( isset( $_POST['recordtoko_fetch_nonce'] ) ) {
+            $notices = array_merge( $notices, $this->handle_fetch_export() );
+        }
+        if ( isset( $_POST['recordtoko_download_nonce'] ) ) {
+            $notices = array_merge( $notices, $this->handle_download_export() );
+        }
+        if ( isset( $_POST['recordtoko_confirm_nonce'] ) ) {
+            $notices = array_merge( $notices, $this->handle_confirm_import() );
+        }
+        if ( isset( $_POST['recordtoko_reset_nonce'] ) ) {
+            $notices = array_merge( $notices, $this->handle_reset_import() );
+        }
+
+        // phpcs:enable WordPress.Security.NonceVerification.Missing
+        return $notices;
+    }
+
+    private function handle_csv_upload(): array {
+        check_admin_referer( 'recordtoko_upload_csv', 'recordtoko_upload_nonce' );
+        if ( ! current_user_can( self::CAP ) ) {
+            wp_die( esc_html__( 'You do not have permission to do this.', 'recordtoko' ) );
+        }
+
+        if ( empty( $_FILES['recordtoko_csv_file'] ) || ! isset( $_FILES['recordtoko_csv_file']['error'] ) || UPLOAD_ERR_OK !== (int) $_FILES['recordtoko_csv_file']['error'] ) {
+            return array( array( 'type' => 'error', 'message' => __( 'Please choose a CSV file to upload.', 'recordtoko' ) ) );
+        }
+
+        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- tmp_name/size/name are validated below (is_uploaded_file, extension whitelist, size cap); content is parsed as CSV data, never executed or stored.
+        $file = $_FILES['recordtoko_csv_file'];
+        $ext  = strtolower( pathinfo( (string) $file['name'], PATHINFO_EXTENSION ) );
+        if ( 'csv' !== $ext ) {
+            return array( array( 'type' => 'error', 'message' => __( 'Only .csv files are accepted.', 'recordtoko' ) ) );
+        }
+        if ( (int) $file['size'] > 10 * 1024 * 1024 ) {
+            return array( array( 'type' => 'error', 'message' => __( 'The file is larger than the 10 MB limit.', 'recordtoko' ) ) );
+        }
+        if ( ! is_uploaded_file( $file['tmp_name'] ) ) {
+            return array( array( 'type' => 'error', 'message' => __( 'The uploaded file could not be read. Please try uploading it again.', 'recordtoko' ) ) );
+        }
+
+        $csv_text = (string) file_get_contents( $file['tmp_name'] );
+        try {
+            $rows = ( new \RecordToko\InventoryCsvParser() )->parse( $csv_text );
+        } catch ( \RecordToko\CsvFormatException $e ) {
+            return array( array( 'type' => 'error', 'message' => $e->getMessage() ) );
+        } catch ( \Throwable $e ) {
+            return array( array( 'type' => 'error', 'message' => __( 'The CSV could not be processed. Check that it is an unmodified Discogs inventory export.', 'recordtoko' ) ) );
+        }
+
+        if ( empty( $rows ) ) {
+            return array( array( 'type' => 'error', 'message' => __( 'The CSV contained no data rows (only a header). Nothing to import.', 'recordtoko' ) ) );
+        }
+        update_option( self::OPT_PENDING, $rows, false );
+        /* translators: %d: number of rows parsed from the uploaded CSV */
+        return array( array( 'type' => 'success', 'message' => sprintf( __( 'Uploaded and parsed %d rows. Review the dry-run preview below.', 'recordtoko' ), count( $rows ) ) ) );
+    }
+
+    private function handle_fetch_export(): array {
+        check_admin_referer( 'recordtoko_fetch_export', 'recordtoko_fetch_nonce' );
+        if ( ! current_user_can( self::CAP ) ) {
+            wp_die( esc_html__( 'You do not have permission to do this.', 'recordtoko' ) );
+        }
+
+        try {
+            recordtoko_container()['client']->requestInventoryExport();
+            return array( array( 'type' => 'success', 'message' => __( 'Export requested from Discogs. Preparing it can take a few minutes — click "Download prepared export" below once it is ready.', 'recordtoko' ) ) );
+        } catch ( \RecordToko\RateLimitedException $e ) {
+            return array( array( 'type' => 'error', 'prominent' => true, 'message' => $e->getMessage() ) );
+        } catch ( \RuntimeException $e ) {
+            return array( array( 'type' => 'error', 'message' => $e->getMessage() ) );
+        }
+    }
+
+    private function handle_download_export(): array {
+        check_admin_referer( 'recordtoko_download_export', 'recordtoko_download_nonce' );
+        if ( ! current_user_can( self::CAP ) ) {
+            wp_die( esc_html__( 'You do not have permission to do this.', 'recordtoko' ) );
+        }
+
+        try {
+            $csv_text = recordtoko_container()['client']->downloadLatestInventoryExport();
+        } catch ( \RecordToko\RateLimitedException $e ) {
+            return array( array( 'type' => 'error', 'prominent' => true, 'message' => $e->getMessage() ) );
+        } catch ( \RuntimeException $e ) {
+            return array( array( 'type' => 'error', 'message' => $e->getMessage() ) );
+        }
+
+        try {
+            $rows = ( new \RecordToko\InventoryCsvParser() )->parse( $csv_text );
+        } catch ( \RecordToko\CsvFormatException $e ) {
+            return array( array( 'type' => 'error', 'message' => $e->getMessage() ) );
+        } catch ( \Throwable $e ) {
+            return array( array( 'type' => 'error', 'message' => __( 'The CSV could not be processed. Check that it is an unmodified Discogs inventory export.', 'recordtoko' ) ) );
+        }
+
+        if ( empty( $rows ) ) {
+            return array( array( 'type' => 'error', 'message' => __( 'The export contained no data rows. Nothing to import.', 'recordtoko' ) ) );
+        }
+        update_option( self::OPT_PENDING, $rows, false );
+        /* translators: %d: number of rows parsed from the downloaded export */
+        return array( array( 'type' => 'success', 'message' => sprintf( __( 'Downloaded and parsed %d rows. Review the dry-run preview below.', 'recordtoko' ), count( $rows ) ) ) );
+    }
+
+    private function handle_confirm_import(): array {
+        check_admin_referer( 'recordtoko_confirm_import', 'recordtoko_confirm_nonce' );
+        if ( ! current_user_can( self::CAP ) ) {
+            wp_die( esc_html__( 'You do not have permission to do this.', 'recordtoko' ) );
+        }
+
+        $running_total = (int) get_option( self::OPT_TOTAL, 0 );
+        if ( $running_total > 0 ) {
+            $started = (int) get_option( self::OPT_STARTED, 0 );
+            if ( $started > 0 && ( time() - $started ) > HOUR_IN_SECONDS ) {
+                $rows = (array) get_option( self::OPT_PENDING, array() );
+                $this->clear_import_state();
+                update_option( self::OPT_PENDING, $rows, false );
+                recordtoko_container()['logger']->log( 'import', 'error', __( 'Stale import state (older than 1 hour) was cleared automatically.', 'recordtoko' ) );
+            } else {
+                return array( array( 'type' => 'error', 'message' => __( 'An import is already running. Wait for it to finish before starting another one.', 'recordtoko' ) ) );
+            }
+        }
+
+        $rows  = (array) get_option( self::OPT_PENDING, array() );
+        $total = count( $rows );
+
+        if ( 0 === $total ) {
+            return array( array( 'type' => 'error', 'message' => __( 'There is nothing to import — upload a CSV or fetch an export first.', 'recordtoko' ) ) );
+        }
+        if ( ! function_exists( 'as_enqueue_async_action' ) ) {
+            return array( array( 'type' => 'error', 'message' => __( 'Action Scheduler is unavailable (it ships with WooCommerce) — the import cannot be queued.', 'recordtoko' ) ) );
+        }
+
+        $batches_expected = (int) ceil( $total / self::BATCH_SIZE );
+
+        // Write the bookkeeping options *before* enqueueing so that even a
+        // batch that starts executing immediately finds a consistent state.
+        update_option( self::OPT_TOTAL, $total, false );
+        update_option( self::OPT_STARTED, time(), false );
+        update_option( self::OPT_BATCHES_EXPECTED, $batches_expected, false );
+        update_option( self::OPT_BATCHES_DONE, 0, false );
+
+        for ( $offset = 0; $offset < $total; $offset += self::BATCH_SIZE ) {
+            as_enqueue_async_action( 'recordtoko_import_batch', array( 'offset' => $offset ), 'recordtoko' );
+        }
+
+        /* translators: 1: number of batches queued, 2: number of rows */
+        return array( array( 'type' => 'success', 'message' => sprintf( __( 'Import queued: %1$d batch(es) for %2$d rows. See progress below.', 'recordtoko' ), $batches_expected, $total ) ) );
+    }
+
+    private function handle_reset_import(): array {
+        check_admin_referer( 'recordtoko_reset_import', 'recordtoko_reset_nonce' );
+        if ( ! current_user_can( self::CAP ) ) {
+            wp_die( esc_html__( 'You do not have permission to do this.', 'recordtoko' ) );
+        }
+
+        $this->clear_import_state();
+        return array( array( 'type' => 'success', 'message' => __( 'Import state cleared. You can start a new import.', 'recordtoko' ) ) );
+    }
+
+    /**
+     * Clear all import state options (called after import completes or is reset).
+     */
+    private function clear_import_state(): void {
+        delete_option( self::OPT_PENDING );
+        delete_option( self::OPT_TOTAL );
+        delete_option( self::OPT_BATCHES_EXPECTED );
+        delete_option( self::OPT_BATCHES_DONE );
+        delete_option( self::OPT_STARTED );
+    }
+
+    /**
+     * Action Scheduler job handler for one batch of rows. Registered
+     * unconditionally in init() so it also fires on Action Scheduler's own
+     * async worker requests, not only inside wp-admin.
+     *
+     * Completion is tracked by a batches-done counter compared against the
+     * batches-expected count computed at confirm time, NOT by offset
+     * arithmetic — Action Scheduler batches can run concurrently or out of
+     * order, and deleting recordtoko_pending_import as soon as the numerically-last
+     * offset happens to finish first would silently drop rows still needed
+     * by other in-flight batches. The counter increment is a plain
+     * read-then-write and is not perfectly atomic under true concurrency,
+     * but ImportRunner is SKU-idempotent, so any resulting skew only biases
+     * toward LATE cleanup (an extra poll cycle before the pending option is
+     * removed), never early/silent row loss.
+     *
+     * @param int $offset
+     */
+    public function handle_batch( $offset ): void {
+        $offset = (int) $offset;
+        $rows   = (array) get_option( self::OPT_PENDING, array() );
+
+        if ( empty( $rows ) ) {
+            // Fail loudly rather than silently no-op: this should not happen
+            // under the counter-based cleanup below, so if it does, someone
+            // (or something) deleted recordtoko_pending_import prematurely.
+            $message = sprintf(
+                /* translators: %d: batch offset that could not find its pending rows */
+                __( 'batch %d: no pending rows found — possible premature cleanup', 'recordtoko' ),
+                $offset
+            );
+            recordtoko_container()['logger']->log( 'batch-' . $offset, 'error', $message );
+            return;
+        }
+
+        $slice = array_slice( $rows, $offset, self::BATCH_SIZE );
+        if ( ! empty( $slice ) ) {
+            recordtoko_container()['runner']->run( $slice, false );
+        }
+
+        $batches_done = ( (int) get_option( self::OPT_BATCHES_DONE, 0 ) ) + 1;
+        update_option( self::OPT_BATCHES_DONE, $batches_done, false );
+
+        $batches_expected = (int) get_option( self::OPT_BATCHES_EXPECTED, 0 );
+        if ( $batches_expected > 0 && $batches_done >= $batches_expected ) {
+            $this->clear_import_state();
+        }
+    }
+
+    private function render_import_tab(): void {
+        $pending       = (array) get_option( self::OPT_PENDING, array() );
+        $running_total = (int) get_option( self::OPT_TOTAL, 0 );
+
+        $this->render_import_step1();
+
+        if ( $running_total > 0 ) {
+            $this->render_progress_section( $running_total );
+        } elseif ( ! empty( $pending ) ) {
+            $this->render_dry_run_preview( $pending );
+            $this->render_confirm_form();
+        }
+    }
+
+    private function render_import_step1(): void {
+        ?>
+        <h2><?php esc_html_e( 'Step 1: choose a source', 'recordtoko' ); ?></h2>
+
+        <div class="recordtoko-source-box">
+            <h3><?php esc_html_e( 'Upload a Discogs inventory-export CSV', 'recordtoko' ); ?></h3>
+            <form method="post" enctype="multipart/form-data">
+                <?php wp_nonce_field( 'recordtoko_upload_csv', 'recordtoko_upload_nonce' ); ?>
+                <input type="file" name="recordtoko_csv_file" accept=".csv" required />
+                <?php submit_button( __( 'Upload and preview', 'recordtoko' ), 'secondary', 'submit', false ); ?>
+                <p class="description"><?php esc_html_e( 'Only .csv files up to 10 MB are accepted.', 'recordtoko' ); ?></p>
+            </form>
+        </div>
+
+        <div class="recordtoko-source-box">
+            <h3><?php esc_html_e( 'Fetch from Discogs', 'recordtoko' ); ?></h3>
+            <form method="post" class="recordtoko-inline-form">
+                <?php wp_nonce_field( 'recordtoko_fetch_export', 'recordtoko_fetch_nonce' ); ?>
+                <?php submit_button( __( 'Request export from Discogs', 'recordtoko' ), 'secondary', 'submit', false ); ?>
+            </form>
+            <form method="post" class="recordtoko-inline-form">
+                <?php wp_nonce_field( 'recordtoko_download_export', 'recordtoko_download_nonce' ); ?>
+                <?php submit_button( __( 'Download prepared export', 'recordtoko' ), 'secondary', 'submit', false ); ?>
+            </form>
+            <p class="description"><?php esc_html_e( 'Discogs prepares the export asynchronously. Request it first, wait a few minutes, then download it.', 'recordtoko' ); ?></p>
+        </div>
+        <?php
+    }
+
+    private function render_dry_run_preview( array $rows ): void {
+        // Compute counts without API: for each row, generate SKU and check if it exists.
+        $create = 0;
+        $update = 0;
+        $seen   = array();
+        foreach ( $rows as $row ) {
+            $sku = 'RTK-' . $row['listing_id'];
+            if ( isset( $seen[ $sku ] ) ) {
+                // Duplicaat in het CSV: de echte run maakt hem één keer aan en werkt daarna bij.
+                $update++;
+                continue;
+            }
+            $seen[ $sku ] = true;
+            $existing = recordtoko_container()['store']->findBySku( $sku );
+            if ( null === $existing ) {
+                $create++;
+            } else {
+                $update++;
+            }
+        }
+
+        // Build the preview table by running the real dry-run on only the first PREVIEW_ENRICH_LIMIT rows.
+        $preview_slice = array_slice( $rows, 0, self::PREVIEW_ENRICH_LIMIT );
+        $result = recordtoko_container()['runner']->run( $preview_slice, true );
+        $preview = array_slice( $result['preview'], 0, 200 );
+        ?>
+        <h2><?php esc_html_e( 'Step 2: preview (dry run)', 'recordtoko' ); ?></h2>
+        <p>
+            <?php
+            printf(
+                /* translators: 1: create count, 2: update count */
+                esc_html__( 'To create: %1$d — To update: %2$d', 'recordtoko' ),
+                (int) $create,
+                (int) $update
+            );
+            ?>
+        </p>
+        <table class="widefat striped recordtoko-preview-table">
+            <thead>
+                <tr>
+                    <th><?php esc_html_e( 'Action', 'recordtoko' ); ?></th>
+                    <th><?php esc_html_e( 'SKU', 'recordtoko' ); ?></th>
+                    <th><?php esc_html_e( 'Name', 'recordtoko' ); ?></th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ( $preview as $row ) : ?>
+                <tr>
+                    <td><?php echo esc_html( $row['action'] ); ?></td>
+                    <td><?php echo esc_html( $row['sku'] ); ?></td>
+                    <td><?php echo esc_html( $row['name'] ); ?></td>
+                </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+        <?php if ( count( $rows ) > self::PREVIEW_ENRICH_LIMIT ) : ?>
+            <p class="description">
+                <?php
+                printf(
+                    /* translators: 1: preview limit, 2: total number of rows */
+                    esc_html__( 'Preview shows the first %1$d of %2$d rows; totals are based on a catalogue-free check. Full enrichment happens during the real import.', 'recordtoko' ),
+                    (int) self::PREVIEW_ENRICH_LIMIT,
+                    (int) count( $rows )
+                );
+                ?>
+            </p>
+        <?php endif; ?>
+        <?php
+    }
+
+    private function render_confirm_form(): void {
+        ?>
+        <h2><?php esc_html_e( 'Step 3: confirm', 'recordtoko' ); ?></h2>
+        <form method="post">
+            <?php wp_nonce_field( 'recordtoko_confirm_import', 'recordtoko_confirm_nonce' ); ?>
+            <?php submit_button( __( 'Run import for real', 'recordtoko' ), 'primary', 'submit', false ); ?>
+        </form>
+        <?php
+    }
+
+    private function render_progress_section( int $total ): void {
+        ?>
+        <h2><?php esc_html_e( 'Import in progress', 'recordtoko' ); ?></h2>
+        <div class="recordtoko-progress-bar" data-total="<?php echo (int) $total; ?>" data-since="<?php echo (int) get_option( self::OPT_STARTED, 0 ); ?>">
+            <div id="recordtoko-progress-bar-inner" class="recordtoko-progress-bar-inner" style="width:0%;"></div>
+        </div>
+        <p>
+            <span id="recordtoko-progress-text">
+                <?php
+                printf(
+                    /* translators: %d: total number of rows queued for import */
+                    esc_html__( '0 of %d rows processed', 'recordtoko' ),
+                    (int) $total
+                );
+                ?>
+            </span>
+        </p>
+        <ul id="recordtoko-log-tail" class="recordtoko-log-tail"></ul>
+        <form method="post" class="recordtoko-reset-form">
+            <?php wp_nonce_field( 'recordtoko_reset_import', 'recordtoko_reset_nonce' ); ?>
+            <?php submit_button( __( 'Reset stuck import', 'recordtoko' ), 'delete', 'submit', false ); ?>
+        </form>
+        <?php
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* AJAX progress                                                      */
+    /* ------------------------------------------------------------------ */
+
+    public function ajax_progress(): void {
+        check_ajax_referer( 'recordtoko_import_progress', 'nonce' );
+        if ( ! current_user_can( self::CAP ) ) {
+            wp_send_json_error( array( 'message' => __( 'Permission denied.', 'recordtoko' ) ), 403 );
+        }
+
+        global $wpdb;
+        $since = isset( $_POST['since'] ) ? (int) $_POST['since'] : 0;
+        // recordtoko_log.time is written via current_time( 'mysql' ), i.e. site-local
+        // time, not UTC — convert the client's UTC timestamp to site-local
+        // before comparing, otherwise this drifts by the site's UTC offset.
+        $since_mysql = get_date_from_gmt( gmdate( 'Y-m-d H:i:s', $since ) );
+        $table       = $wpdb->prefix . 'recordtoko_log';
+
+        // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- own plugin table built from $wpdb->prefix; live progress data must not be cached; values go through $wpdb->prepare().
+        $count_since = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE time >= %s", $since_mysql ) );
+        $log_rows    = $wpdb->get_results( $wpdb->prepare( "SELECT time, sku, action, detail FROM {$table} ORDER BY id DESC LIMIT %d", 5 ), ARRAY_A );
+        // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
+
+        $total_pending = count( (array) get_option( self::OPT_PENDING, array() ) );
+
+        wp_send_json_success(
+            array(
+                'total'       => $total_pending,
+                'count_since' => $count_since,
+                'log'         => is_array( $log_rows ) ? $log_rows : array(),
+            )
+        );
+    }
+}

@@ -1,0 +1,47 @@
+<?php
+/**
+ * Uninstall cleanup for RecordToko: removes all plugin data, including the
+ * stored Discogs access token, the price rule, import bookkeeping, the
+ * release cache (transients) and the change-log table. Imported WooCommerce
+ * products are intentionally left in place — they belong to the shop owner.
+ */
+if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
+	exit;
+}
+
+/**
+ * Deletes RecordToko data for the current site.
+ */
+function recordtoko_uninstall_site() {
+	global $wpdb;
+
+	$options = array(
+		'recordtoko_token',
+		'recordtoko_price_rule',
+		'recordtoko_pending_import',
+		'recordtoko_import_total',
+		'recordtoko_import_started',
+		'recordtoko_import_batches_expected',
+		'recordtoko_import_batches_done',
+		'recordtoko_db_version',
+	);
+	foreach ( $options as $option ) {
+		delete_option( $option );
+	}
+
+	// Release-cache transients (both the value and the timeout rows).
+	$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_recordtoko\\_release\\_%' OR option_name LIKE '\\_transient\\_timeout\\_recordtoko\\_release\\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- fixed literal pattern on core options table; uninstall context.
+
+	$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}recordtoko_log" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- own plugin table, uninstall context.
+}
+
+if ( is_multisite() ) {
+	$recordtoko_site_ids = get_sites( array( 'fields' => 'ids', 'number' => 0 ) );
+	foreach ( $recordtoko_site_ids as $recordtoko_site_id ) {
+		switch_to_blog( (int) $recordtoko_site_id );
+		recordtoko_uninstall_site();
+		restore_current_blog();
+	}
+} else {
+	recordtoko_uninstall_site();
+}

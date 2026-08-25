@@ -1,0 +1,72 @@
+<?php
+if ( ! defined( 'ABSPATH' ) ) { exit; }
+
+/**
+ * WooCommerce-backed adapter for \RecordToko\ProductStore.
+ */
+class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
+    public function findBySku( string $sku ): ?array {
+        $id = wc_get_product_id_by_sku( $sku );
+        if ( ! $id ) { return null; }
+        return array(
+            'id'            => $id,
+            'has_own_photo' => '1' === get_post_meta( $id, '_recordtoko_own_photo', true ),
+            'owned'         => '' !== (string) get_post_meta( $id, '_recordtoko_listing_id', true ),
+        );
+    }
+
+    public function create( array $def ): int {
+        $p = new WC_Product_Simple();
+        $this->fill( $p, $def, true );
+        $id = $p->save();
+        if ( ! empty( $def['image_url'] ) ) { $this->sideload( $id, $def['image_url'] ); }
+        return $id;
+    }
+
+    public function update( int $id, array $def ): void {
+        $p = wc_get_product( $id );
+        if ( ! $p ) { return; }
+        $this->fill( $p, $def, false );
+        $p->save();
+        if ( ! empty( $def['image_url'] ) && ! has_post_thumbnail( $id ) ) { $this->sideload( $id, $def['image_url'] ); }
+    }
+
+    private function fill( WC_Product_Simple $p, array $def, bool $is_new ): void {
+        // Name and descriptions are set once at create time; later edits in the shop are the seller's (per-field ownership).
+        if ( $is_new ) {
+            $p->set_name( $def['name'] );
+            $p->set_description( $def['description'] . '<p class="recordtoko-attribution">' . $def['attribution_html'] . '</p>' );
+            $p->set_short_description( $def['short_description'] );
+        }
+        $p->set_sku( $def['sku'] );
+        if ( null !== $def['price'] ) { $p->set_regular_price( (string) $def['price'] ); }
+        $p->set_status( $def['status'] );
+        $p->set_manage_stock( true );
+        $p->set_stock_quantity( 'publish' === $def['status'] ? 1 : 0 );
+        $p->set_category_ids( $this->term_ids( $def['categories'] ) );
+        $p->update_meta_data( '_recordtoko_listing_id', substr( $def['sku'], 4 ) );
+        $p->update_meta_data( '_recordtoko_discogs_url', $def['discogs_url'] );
+        // Reserve a per-item sync-channel toggle for a later milestone without
+        // overwriting a value the user may already have set.
+        if ( '' === (string) $p->get_meta( '_recordtoko_sync_to_discogs' ) ) {
+            $p->update_meta_data( '_recordtoko_sync_to_discogs', '1' );
+        }
+    }
+
+    private function term_ids( array $names ): array {
+        $ids = array();
+        foreach ( $names as $name ) {
+            $t = term_exists( $name, 'product_cat' ) ?: wp_insert_term( $name, 'product_cat' );
+            if ( ! is_wp_error( $t ) ) { $ids[] = (int) ( $t['term_id'] ?? $t ); }
+        }
+        return $ids;
+    }
+
+    private function sideload( int $post_id, string $url ): void {
+        require_once ABSPATH . 'wp-admin/includes/media.php';
+        require_once ABSPATH . 'wp-admin/includes/file.php';
+        require_once ABSPATH . 'wp-admin/includes/image.php';
+        $att = media_sideload_image( $url, $post_id, null, 'id' );
+        if ( ! is_wp_error( $att ) ) { set_post_thumbnail( $post_id, $att ); }
+    }
+}
