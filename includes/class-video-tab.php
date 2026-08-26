@@ -26,6 +26,9 @@ class RecordToko_Video_Tab {
      * @return array
      */
     public function add_tab( array $tabs ): array {
+        if ( '1' !== (string) get_option( 'recordtoko_listen_tab', '1' ) ) {
+            return $tabs; // switched off in Settings; default stays on (the behaviour shops already have)
+        }
         global $product;
         if ( ! $product instanceof WC_Product ) {
             return $tabs;

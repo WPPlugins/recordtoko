@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, import
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.4.0
+Stable tag: 0.4.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -200,6 +200,9 @@ Because importing hundreds of records can create or overwrite a lot of products 
 
 == Upgrade Notice ==
 
+= 0.4.1 =
+Small polish: the Listen tab with YouTube previews is now optional (Settings).
+
 = 0.4.0 =
 Bulk Draft creation for your whole stock, a combined Discogs+shop Orders dashboard with per-channel totals, and a slow-movers list. Practice mode still guards everything.
 
@@ -213,6 +216,10 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.4.1 - 2026-08-26 =
+* The "Listen" tab (YouTube previews from the Discogs release) can now be switched off under Settings; it stays on by default.
+* Neutral wording in two code comments.
 
 = 0.4.0 - 2026-08-26 =
 * Bulk listing: queue Draft creation for every listable record in one click — processed in the background, one record at a time, within Discogs' rate limits; records without a linked release are skipped and logged.

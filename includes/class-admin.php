@@ -212,6 +212,8 @@ class RecordToko_Admin {
         $token = sanitize_text_field( wp_unslash( $_POST['recordtoko_token'] ?? '' ) );
         update_option( 'recordtoko_token', $token );
 
+        update_option( 'recordtoko_listen_tab', isset( $_POST['recordtoko_listen_tab'] ) ? '1' : '0' );
+
         $type = isset( $_POST['recordtoko_price_type'] ) ? sanitize_key( wp_unslash( $_POST['recordtoko_price_type'] ) ) : 'percent';
         $type = in_array( $type, array( 'percent', 'fixed' ), true ) ? $type : 'percent';
 
@@ -268,6 +270,20 @@ class RecordToko_Admin {
                     <li><?php esc_html_e( 'Copy the token and paste it into the field above.', 'recordtoko' ); ?></li>
                 </ol>
             </div>
+
+            <h2><?php esc_html_e( 'Product page', 'recordtoko' ); ?></h2>
+            <table class="form-table" role="presentation">
+                <tr>
+                    <th scope="row"><?php esc_html_e( 'Listen tab', 'recordtoko' ); ?></th>
+                    <td>
+                        <label for="recordtoko_listen_tab">
+                            <input type="checkbox" id="recordtoko_listen_tab" name="recordtoko_listen_tab" value="1" <?php checked( '1', (string) get_option( 'recordtoko_listen_tab', '1' ) ); ?> />
+                            <?php esc_html_e( 'Show a "Listen" tab with YouTube previews from the Discogs release on product pages', 'recordtoko' ); ?>
+                        </label>
+                        <p class="description"><?php esc_html_e( 'Videos load only after the visitor clicks a thumbnail (privacy-friendly). Untick to hide the tab everywhere.', 'recordtoko' ); ?></p>
+                    </td>
+                </tr>
+            </table>
 
             <h2><?php esc_html_e( 'Price rule', 'recordtoko' ); ?></h2>
             <table class="form-table" role="presentation">

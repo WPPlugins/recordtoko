@@ -1407,3 +1407,19 @@ msgstr ""
 #: includes/class-video-tab.php:68
 msgid "Play video"
 msgstr ""
+
+#: includes/class-admin.php
+msgid "Product page"
+msgstr ""
+
+#: includes/class-admin.php
+msgid "Listen tab"
+msgstr ""
+
+#: includes/class-admin.php
+msgid "Show a \"Listen\" tab with YouTube previews from the Discogs release on product pages"
+msgstr ""
+
+#: includes/class-admin.php
+msgid "Videos load only after the visitor clicks a thumbnail (privacy-friendly). Untick to hide the tab everywhere."
+msgstr ""

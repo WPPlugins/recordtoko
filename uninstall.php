@@ -29,6 +29,7 @@ function recordtoko_uninstall_site() {
 		'recordtoko_sync_interval_applied',
 		'recordtoko_vat_settings',
 		'recordtoko_margin_carryover',
+		'recordtoko_listen_tab',
 	);
 	foreach ( $options as $option ) {
 		delete_option( $option );
