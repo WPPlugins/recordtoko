@@ -40,18 +40,89 @@ class DiscogsClient {
         return $this->get( $items[0]['download_url'] );
     }
 
+    /**
+     * All orders created after the cursor, oldest first, all pages merged.
+     *
+     * @return array<int,array> raw order objects from the API
+     */
+    public function getOrders( ?string $createdAfter ): array {
+        $query = array( 'sort' => 'created', 'sort_order' => 'asc', 'per_page' => '100' );
+        if ( null !== $createdAfter && '' !== $createdAfter ) {
+            $query['created_after'] = $createdAfter;
+        }
+        return $this->collectPages( self::BASE . '/marketplace/orders', $query, 'orders' );
+    }
+
+    public function getIdentity(): array {
+        return $this->getJson( self::BASE . '/oauth/identity', 'identity' );
+    }
+
+    public function getListing( int $listingId ): array {
+        return $this->getJson( self::BASE . '/marketplace/listings/' . $listingId, 'listing ' . $listingId );
+    }
+
+    public function editListing( int $listingId, array $fields ): void {
+        $this->call( 'POST', self::BASE . '/marketplace/listings/' . $listingId, (string) json_encode( $fields ) );
+    }
+
+    public function deleteListing( int $listingId ): void {
+        $this->call( 'DELETE', self::BASE . '/marketplace/listings/' . $listingId );
+    }
+
+    /**
+     * The user's complete inventory (every status), all pages merged.
+     *
+     * @return array<int,array> raw listing objects from the API
+     */
+    public function getUserInventory( string $username ): array {
+        return $this->collectPages(
+            self::BASE . '/users/' . rawurlencode( $username ) . '/inventory',
+            array( 'status' => 'All', 'per_page' => '100' ),
+            'listings'
+        );
+    }
+
+    /** Pages through a paginated endpoint; hard cap guards against a runaway loop. */
+    private function collectPages( string $baseUrl, array $query, string $itemsKey ): array {
+        $items = array();
+        for ( $page = 1; $page <= 100; $page++ ) {
+            $query['page'] = (string) $page;
+            $data          = $this->getJson( $baseUrl . '?' . http_build_query( $query ), $itemsKey );
+            foreach ( (array) ( $data[ $itemsKey ] ?? array() ) as $item ) {
+                $items[] = $item;
+            }
+            $pages = (int) ( $data['pagination']['pages'] ?? 1 );
+            if ( $page >= $pages ) {
+                break;
+            }
+        }
+        return $items;
+    }
+
     private function get( string $url ): string { return $this->call( 'GET', $url ); }
 
-    private function call( string $method, string $url ): string {
+    private function getJson( string $url, string $what ): array {
+        $data = json_decode( $this->get( $url ), true );
+        if ( ! is_array( $data ) ) {
+            throw new \RuntimeException( 'Discogs returned an unreadable response for ' . $what );
+        }
+        return $data;
+    }
+
+    private function call( string $method, string $url, ?string $body = null ): string {
         for ( $attempt = 0; $attempt <= 3; $attempt++ ) {
             if ( $this->mustPause ) {
                 call_user_func( $this->sleeper, 61 );
                 $this->mustPause = false;
             }
-            $res = $this->transport->request( $method, $url, array(
+            $headers = array(
                 'Authorization' => 'Discogs token=' . $this->token,
                 'User-Agent'    => $this->userAgent,
-            ), null );
+            );
+            if ( null !== $body ) {
+                $headers['Content-Type'] = 'application/json';
+            }
+            $res = $this->transport->request( $method, $url, $headers, $body );
             $remaining = (int) ( $res['headers']['X-Discogs-Ratelimit-Remaining'] ?? 55 );
             if ( $remaining <= 2 ) { $this->mustPause = true; }
             if ( 429 === $res['status'] ) {

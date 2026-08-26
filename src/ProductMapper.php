@@ -36,8 +36,11 @@ class ProductMapper {
             'sleeve_condition' => $listing['sleeve_condition'],
             'image_url'        => $release['image_url'],
             'discogs_url'      => $release['discogs_url'],
+            'videos'           => $release['videos'] ?? array(),
             'attribution_html' => sprintf( 'Data provided by <a href="%s">Discogs</a>', htmlspecialchars( $release['discogs_url'], ENT_QUOTES ) ),
             'status'           => 'For Sale' === $listing['status'] ? 'publish' : 'draft',
+            'weight'           => $listing['weight'] ?? null,
+            'format_quantity'  => $listing['format_quantity'] ?? null,
         );
     }
 }

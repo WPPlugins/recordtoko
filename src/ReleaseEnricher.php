@@ -3,6 +3,16 @@ namespace RecordToko;
 
 class ReleaseEnricher {
     private const TTL = 21600; // 6 uur — harde ToS-grens, nooit verhogen.
+
+    /**
+     * Anchored on the end of the host so lookalikes (e.g. a query param or
+     * subdomain trick like "youtube.com.attacker.tld") never match — only an
+     * exact "youtube.com"/"youtu.be" host or subdomain thereof does. Shared
+     * by isYoutubeHost() and parseYoutubeId() so both layers of the plugin
+     * (this pure-PHP core and the WordPress-side video tab, via the latter
+     * method) apply identical, strict host validation.
+     */
+    private const HOST_PATTERN = '/(^|\.)(youtube\.com|youtu\.be)$/i';
     private DiscogsClient $client;
     private CacheStore $cache;
 
@@ -41,8 +51,72 @@ class ReleaseEnricher {
             ),
             'image_url'   => $primary,
             'discogs_url' => $r['uri'] ?? ( 'https://www.discogs.com/release/' . $releaseId ),
+            'videos'      => $this->mapVideos( (array) ( $r['videos'] ?? array() ) ),
         );
         $this->cache->set( $key, $data, self::TTL );
         return $data;
+    }
+
+    /**
+     * Keeps only uri + title, and only for youtube.com/youtu.be links — the
+     * front-end video tab only knows how to embed YouTube IDs.
+     *
+     * @param array $videos raw `videos` entries from the Discogs release JSON.
+     * @return array<int,array{uri:string,title:string}>
+     */
+    private function mapVideos( array $videos ): array {
+        $out = array();
+        foreach ( $videos as $v ) {
+            if ( ! is_array( $v ) ) {
+                continue;
+            }
+            $uri = (string) ( $v['uri'] ?? '' );
+            if ( '' === $uri || ! self::isYoutubeHost( $uri ) ) {
+                continue;
+            }
+            $out[] = array( 'uri' => $uri, 'title' => (string) ( $v['title'] ?? '' ) );
+        }
+        return $out;
+    }
+
+    /**
+     * True only for youtube.com / youtu.be links — everything else (Vimeo,
+     * SoundCloud, etc.) is dropped, since the front-end tab only knows how
+     * to embed YouTube video IDs.
+     */
+    private static function isYoutubeHost( string $uri ): bool {
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- src/ has no WordPress runtime; PHP core parse_url() is the only option here.
+        $host = parse_url( $uri, PHP_URL_HOST );
+        return is_string( $host ) && (bool) preg_match( self::HOST_PATTERN, $host );
+    }
+
+    /**
+     * Parses a YouTube video ID out of either the `watch?v=` or the
+     * `youtu.be/` link form. Returns '' if the URI isn't recognisable as
+     * either (e.g. a playlist link with no single video ID, or a host that
+     * isn't youtube.com/youtu.be at all).
+     *
+     * Shared with the WordPress-side video tab (includes/class-video-tab.php)
+     * so both layers apply the exact same anchored-host validation instead of
+     * each maintaining their own — a loose substring check here would let
+     * lookalike hosts (e.g. "evil-youtube.com.attacker.tld") slip through.
+     */
+    public static function parseYoutubeId( string $uri ): string {
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- src/ has no WordPress runtime; PHP core parse_url() is the only option here.
+        $parts = parse_url( $uri );
+        if ( ! is_array( $parts ) || empty( $parts['host'] ) ) {
+            return '';
+        }
+        $host = strtolower( $parts['host'] );
+        if ( ! preg_match( self::HOST_PATTERN, $host, $m ) ) {
+            return '';
+        }
+
+        if ( 'youtu.be' === $m[2] ) {
+            return trim( (string) ( $parts['path'] ?? '' ), '/' );
+        }
+
+        parse_str( (string) ( $parts['query'] ?? '' ), $query );
+        return isset( $query['v'] ) ? (string) $query['v'] : '';
     }
 }

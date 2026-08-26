@@ -24,6 +24,11 @@ function recordtoko_uninstall_site() {
 		'recordtoko_import_batches_expected',
 		'recordtoko_import_batches_done',
 		'recordtoko_db_version',
+		'recordtoko_sync_settings',
+		'recordtoko_sync_state',
+		'recordtoko_sync_interval_applied',
+		'recordtoko_vat_settings',
+		'recordtoko_margin_carryover',
 	);
 	foreach ( $options as $option ) {
 		delete_option( $option );
@@ -31,6 +36,12 @@ function recordtoko_uninstall_site() {
 
 	// Release-cache transients (both the value and the timeout rows).
 	$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_recordtoko\\_release\\_%' OR option_name LIKE '\\_transient\\_timeout\\_recordtoko\\_release\\_%'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared -- fixed literal pattern on core options table; uninstall context.
+
+	// Pending/recurring background jobs (Action Scheduler ships with WooCommerce,
+	// which may already be deactivated during uninstall — hence the guard).
+	if ( function_exists( 'as_unschedule_all_actions' ) ) {
+		as_unschedule_all_actions( '', array(), 'recordtoko' );
+	}
 
 	$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}recordtoko_log" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- own plugin table, uninstall context.
 }

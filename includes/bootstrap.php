@@ -5,10 +5,25 @@ require_once __DIR__ . '/class-wp-transport.php';
 require_once __DIR__ . '/class-wp-cache.php';
 require_once __DIR__ . '/class-wc-product-store.php';
 require_once __DIR__ . '/class-wp-change-logger.php';
+require_once __DIR__ . '/class-sync-state-store.php';
+require_once __DIR__ . '/class-sync-scheduler.php';
+require_once __DIR__ . '/class-order-listener.php';
+require_once __DIR__ . '/class-sync-tab.php';
+require_once __DIR__ . '/class-vat.php';
+require_once __DIR__ . '/class-vat-tab.php';
+require_once __DIR__ . '/class-product-ui.php';
 require_once __DIR__ . '/class-admin.php';
+require_once __DIR__ . '/class-video-tab.php';
 RecordToko_Admin::init();
+RecordToko_Video_Tab::init();
+RecordToko_Sync_Scheduler::init();
+RecordToko_Order_Listener::init();
+RecordToko_Vat::init();
+RecordToko_Vat_Tab::init(); // admin_init hook: streams the margin-report CSV before admin-header.php sends output.
+RecordToko_Product_Ui::init();
 
 register_activation_hook( RECORDTOKO_PLUGIN_FILE, 'recordtoko_activate' );
+register_deactivation_hook( RECORDTOKO_PLUGIN_FILE, array( 'RecordToko_Sync_Scheduler', 'unschedule' ) );
 
 // Vangnet voor multisite (netwerkactivatie raakt alleen de actieve site),
 // later toegevoegde sites en installaties zonder activatiehook (FTP): maak
@@ -51,7 +66,8 @@ add_action( 'before_woocommerce_init', 'recordtoko_declare_hpos_compatibility' )
 
 /**
  * Declares compatibility with WooCommerce's custom order tables (HPOS).
- * This plugin never touches order data, so compatibility is unconditional.
+ * All order access goes through the WooCommerce CRUD layer (wc_get_order,
+ * order meta via the order object), which is HPOS-safe.
  */
 function recordtoko_declare_hpos_compatibility() {
     if ( class_exists( \Automattic\WooCommerce\Utilities\FeaturesUtil::class ) ) {
@@ -79,10 +95,11 @@ function recordtoko_container(): array {
     $price_rule = wp_parse_args(
         (array) get_option( 'recordtoko_price_rule', array() ),
         array(
-            'type'     => 'percent',
-            'amount'   => 0,
-            'floor'    => null,
-            'rounding' => 'none',
+            'type'         => 'percent',
+            'amount'       => 0,
+            'floor'        => null,
+            'rounding'     => 'none',
+            'exempt_below' => null,
         )
     );
     $user_agent = 'RecordToko/' . RECORDTOKO_VERSION . ' +https://wordpress.org/plugins/recordtoko/';
@@ -96,15 +113,25 @@ function recordtoko_container(): array {
     $logger    = new RecordToko_WP_Change_Logger();
     $runner    = new \RecordToko\ImportRunner( $enricher, $mapper, $store, $logger );
 
+    $sync       = RecordToko_Sync_Scheduler::sync_settings();
+    $practice   = '1' === $sync['practice'];
+    $sync_state = new RecordToko_Sync_State_Store();
+
     $container = array(
-        'transport' => $transport,
-        'cache'     => $cache,
-        'client'    => $client,
-        'enricher'  => $enricher,
-        'mapper'    => $mapper,
-        'store'     => $store,
-        'logger'    => $logger,
-        'runner'    => $runner,
+        'transport'  => $transport,
+        'cache'      => $cache,
+        'client'     => $client,
+        'enricher'   => $enricher,
+        'mapper'     => $mapper,
+        'store'      => $store,
+        'logger'     => $logger,
+        'runner'     => $runner,
+        'sync_state' => $sync_state,
+        'poller'     => new \RecordToko\OrderPoller( $client, $sync_state, $logger ),
+        'sync_engine' => new \RecordToko\SyncEngine( $store, $logger, $practice ),
+        'reconciler' => new \RecordToko\ReconcileRunner( $client, $store, $logger, $practice ),
+        'writer'     => new \RecordToko\DiscogsWriter( $client, $logger, $practice ),
+        'margin'     => new \RecordToko\MarginCalculator(),
     );
 
     return $container;

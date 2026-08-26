@@ -33,9 +33,26 @@ class InventoryCsvParser {
                 'status'           => $r['status'] ?? '',
                 'comments'         => $r['comments'] ?? '',
                 'location'         => $r['location'] ?? '',
+                'weight'           => $this->parseNullableFloat( $r['weight'] ?? '' ),
+                'format_quantity'  => $this->parseNullableInt( $r['format_quantity'] ?? '' ),
             );
         }
         fclose( $handle );
         return $rows;
+    }
+
+    /**
+     * Weight in the CSV is grams; blank or non-numeric values (older exports
+     * without the column, hand-edited rows) become null rather than 0, so a
+     * missing weight is never mistaken for an intentional zero downstream.
+     */
+    private function parseNullableFloat( string $raw ): ?float {
+        $raw = trim( $raw );
+        return ( '' === $raw || ! is_numeric( $raw ) ) ? null : (float) $raw;
+    }
+
+    private function parseNullableInt( string $raw ): ?int {
+        $raw = trim( $raw );
+        return ( '' === $raw || ! is_numeric( $raw ) ) ? null : (int) $raw;
     }
 }

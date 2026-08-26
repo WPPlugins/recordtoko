@@ -8,11 +8,21 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
     public function findBySku( string $sku ): ?array {
         $id = wc_get_product_id_by_sku( $sku );
         if ( ! $id ) { return null; }
+        $p = wc_get_product( $id );
         return array(
             'id'            => $id,
             'has_own_photo' => '1' === get_post_meta( $id, '_recordtoko_own_photo', true ),
             'owned'         => '' !== (string) get_post_meta( $id, '_recordtoko_listing_id', true ),
+            'stock'         => $p ? (int) $p->get_stock_quantity() : 0,
         );
+    }
+
+    public function setStock( int $id, int $qty ): void {
+        $p = wc_get_product( $id );
+        if ( ! $p ) { return; }
+        $p->set_stock_quantity( $qty );
+        $p->set_stock_status( $qty > 0 ? 'instock' : 'outofstock' );
+        $p->save();
     }
 
     public function create( array $def ): int {
@@ -46,6 +56,19 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
         $p->set_category_ids( $this->term_ids( $def['categories'] ) );
         $p->update_meta_data( '_recordtoko_listing_id', substr( $def['sku'], 4 ) );
         $p->update_meta_data( '_recordtoko_discogs_url', $def['discogs_url'] );
+        // Release data, not user-editable — refreshed on every sync like discogs_url above.
+        $p->update_meta_data( '_recordtoko_videos', wp_json_encode( $def['videos'] ?? array() ) );
+        // Weight: only touch it when the CSV actually carried a value, so a
+        // weight the seller entered by hand in WooCommerce is never wiped out
+        // by a listing whose weight column was blank. The CSV is always in
+        // grams; convert to whatever unit this store is configured for.
+        if ( null !== ( $def['weight'] ?? null ) ) {
+            $unit = (string) get_option( 'woocommerce_weight_unit', 'kg' );
+            $p->set_weight( (string) \RecordToko\WeightConverter::gramsToUnit( (float) $def['weight'], $unit ) );
+        }
+        if ( null !== ( $def['format_quantity'] ?? null ) ) {
+            $p->update_meta_data( '_recordtoko_format_quantity', (int) $def['format_quantity'] );
+        }
         // Reserve a per-item sync-channel toggle for a later milestone without
         // overwriting a value the user may already have set.
         if ( '' === (string) $p->get_meta( '_recordtoko_sync_to_discogs' ) ) {

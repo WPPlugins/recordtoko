@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, import
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.1.1
+Stable tag: 0.2.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -25,6 +25,11 @@ RecordToko imports your Discogs marketplace inventory straight into WooCommerce,
 * A dry-run preview is mandatory before anything is written — see exactly what will be created, updated, or skipped, and review any errors, before a single product changes.
 * A change log records every create/update action so you can see what happened and when.
 * Your own product photos always take priority — the plugin never overwrites a photo you added yourself with a Discogs cover image.
+* Two-way sync: a sale on Discogs sets your shop stock to 0 within minutes, and a paid shop order takes the record offline on Discogs (reversibly). A daily reconciliation repairs any drift.
+* Practice mode, on by default: the sync watches and logs everything but changes nothing until you switch it off — so you can see exactly what it would do first.
+* Per-record channel switch: mark any record "do not offer on Discogs" and the sync will never touch a listing for it.
+* VAT tools for second-hand sellers: margin-scheme support (correct no-VAT display with the mandatory legal mention per country), a margin report for your VAT return, purchase-price tracking, a small-business exemption mode and a turnover monitor.
+* Shipping weight: the plugin reads the `weight` column from the Discogs inventory CSV (always in grams) and sets it on the WooCommerce product, converted to whatever weight unit your store is configured for (Settings → Products → General). If a listing's weight is blank, a weight you set by hand in WooCommerce is left untouched. The `format_quantity` ("counts as") column is stored as product meta for future shipping-class rules.
 
 **What you can do with it**
 
@@ -67,6 +72,23 @@ RecordToko imports your Discogs marketplace inventory straight into WooCommerce,
 * Products that were not created by RecordToko are never touched, even if their SKU happens to match.
 * Re-importing the same export is safe: records are matched by SKU (which holds the Discogs listing ID), so you get updates, not duplicates.
 * Uninstalling removes everything the plugin stored, including your access token, cached data and the change log table.
+
+*Keeping both channels in sync*
+
+* Sold on Discogs? The order poll (every 5 minutes by default) sets the shop stock to 0, so the record cannot be sold twice.
+* Sold in your shop? The Discogs listing is set to Draft — off the marketplace, but reversible. If the shop order is cancelled or refunded, the listing comes back automatically. Prefer permanent deletion? That is a separate, explicit option.
+* A daily reconciliation compares your whole Discogs inventory with the shop and repairs any difference — it also catches sales that happened while the plugin was in practice mode.
+* Double sale in the same window? Stock never goes negative; the first paid order wins, the conflict is logged prominently and you decide about the other order yourself. RecordToko never cancels a Discogs order on its own.
+* Optionally push shop price changes to Discogs (off by default — the price rules stay in charge unless you say otherwise).
+* Everything the sync does — or, in practice mode, would do — is written to the change log.
+
+*Getting the VAT right*
+
+* Three modes: normal VAT, the EU/UK margin scheme for second-hand goods, or exempt (small-business schemes such as the Dutch KOR or the German Kleinunternehmerregelung).
+* In margin mode, customers never see a VAT amount or rate — as the law requires — and every product page and order confirmation carries the mandatory mention for your country (editable).
+* Record your purchase price per record; the margin report then computes the VAT due for your return, with both calculation methods: period totals with negative-margin carry-over (mandatory for records in the Netherlands) and per-item (the UK method, 16.67% of the margin).
+* A turnover monitor warns you when you approach your small-business threshold — counting the full sales price, as the EU Court requires, not just the margin.
+* A built-in five-country reference (NL, BE, DE, FR, UK) with rates, legal bases and the exact mandatory invoice mentions. General information, not tax advice.
 
 *Good to know*
 
@@ -117,7 +139,15 @@ No. The plugin only communicates with api.discogs.com to fetch your own inventor
 
 = Does the plugin write anything back to Discogs? =
 
-No. This version is strictly one-way: it only reads from Discogs and writes to your WooCommerce shop. Your Discogs listings are never created, changed or removed.
+Only when you ask it to, and never by surprise. The sync starts in practice mode: it logs what it would do without touching anything. Once you switch practice mode off, a paid shop order sets the matching Discogs listing to Draft (reversible), a cancelled shop order brings it back, and — only if you enable it — shop price changes are pushed to your listings. Records marked "do not offer on Discogs" are never touched, and RecordToko never cancels a Discogs order on its own.
+
+= What is practice mode? =
+
+A safety net, on by default. In practice mode the sync runs exactly as it would live — polling Discogs orders, reacting to shop sales — but writes nothing: not to Discogs and not to your stock. Every action it would have taken is written to the change log with a "(practice mode)" marker, so you can watch it for a few days and switch it off when you trust what you see.
+
+= Does RecordToko handle VAT for second-hand records? =
+
+Yes. Pick your situation on the VAT tab: normal VAT, the second-hand margin scheme (no VAT shown to customers, the mandatory legal mention added automatically, and a margin report that computes the VAT due for your return) or exempt for small-business schemes. It covers the Dutch, Belgian, German, French and UK rules out of the box. It is a bookkeeping aid, not tax advice.
 
 = What happens to existing products when I re-import? =
 
@@ -142,13 +172,29 @@ Because importing hundreds of records can create or overwrite a lot of products 
 3. The mandatory dry-run preview - see exactly what will happen before anything is written.
 4. Live progress with a running change log while the import processes in the background.
 5. The result: a complete WooCommerce product with cover, condition, tracklist and Discogs attribution.
+6. The Sync tab: practice mode, both sync directions, conflicts and the live activity log.
+7. The VAT tab: margin-scheme settings, the margin report and the five-country reference.
+8. Margin-scheme products show the mandatory mention instead of a VAT amount — on the product page and the order confirmation.
 
 == Upgrade Notice ==
+
+= 0.2.0 =
+Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing until you switch that off on the new Sync tab — safe to update.
 
 = 0.1.1 =
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.2.0 - 2026-08-26 =
+* Two-way sync: Discogs orders set shop stock to 0 within minutes (configurable poll); paid shop orders set the Discogs listing to Draft (reversible), with automatic relisting on cancellation/refund and an optional delete mode.
+* Daily reconciliation between your full Discogs inventory and shop stock, repairing any drift.
+* Practice mode (default ON): the sync logs everything it would do without writing anything, until you switch it off.
+* Conflict handling: stock never goes negative; double sales are logged prominently with clear advice — RecordToko never cancels a Discogs order itself.
+* Per-record "do not offer on Discogs" switch in the product editor.
+* Optional price push from shop to Discogs (off by default).
+* VAT tools: margin-scheme mode with the mandatory per-country mention (product page + order confirmation), purchase-price field, margin report (period totals with carry-over, and per-item), exempt mode for small-business schemes, turnover monitor and a five-country reference guide.
+* Listen tab with YouTube previews from the Discogs release, shipping-weight import (grams, converted to your store unit) and three new price-rule modes.
 
 = 0.1.1 - 2026-08-25 =
 * Strict price validation: comma-decimal prices in a hand-edited CSV are now rejected with a clear error instead of being silently misread.
@@ -161,3 +207,4 @@ Recommended for everyone: prices written with a comma are now refused instead of
 
 = 0.1.0 - 2026-08-23 =
 * Initial release: CSV and API import, Discogs enrichment, price rules, mandatory dry-run preview, change log.
+* Import product weight (grams, converted to the store's configured weight unit) and the "counts as" format quantity from the inventory CSV; an existing hand-set weight is preserved when a listing has no weight value.

@@ -90,8 +90,24 @@ class RecordToko_Admin {
             wp_die( esc_html__( 'You do not have permission to access this page.', 'recordtoko' ) );
         }
 
-        $tab     = ( isset( $_GET['tab'] ) && 'import' === $_GET['tab'] ) ? 'import' : 'settings'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only view switch, no state change.
-        $notices = 'settings' === $tab ? $this->maybe_handle_settings_save() : $this->maybe_handle_import_actions();
+        $valid = array( 'settings', 'import', 'sync', 'vat' );
+        $tab   = 'settings'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only view switch, no state change.
+        if ( isset( $_GET['tab'] ) && in_array( $_GET['tab'], $valid, true ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+            $tab = sanitize_key( wp_unslash( $_GET['tab'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+        }
+        switch ( $tab ) {
+            case 'import':
+                $notices = $this->maybe_handle_import_actions();
+                break;
+            case 'sync':
+                $notices = RecordToko_Sync_Tab::handle_actions();
+                break;
+            case 'vat':
+                $notices = RecordToko_Vat_Tab::handle_actions();
+                break;
+            default:
+                $notices = $this->maybe_handle_settings_save();
+        }
 
         echo '<div class="wrap recordtoko-wrap">';
         echo '<h1>' . esc_html__( 'Discogs Sync', 'recordtoko' ) . '</h1>';
@@ -111,30 +127,39 @@ class RecordToko_Admin {
             printf( '<div class="%s"><p>%s</p></div>', esc_attr( $class ), esc_html( $notice['message'] ) );
         }
 
-        if ( 'settings' === $tab ) {
-            $this->render_settings_tab();
-        } else {
-            $this->render_import_tab();
+        switch ( $tab ) {
+            case 'import':
+                $this->render_import_tab();
+                break;
+            case 'sync':
+                RecordToko_Sync_Tab::render();
+                break;
+            case 'vat':
+                RecordToko_Vat_Tab::render();
+                break;
+            default:
+                $this->render_settings_tab();
         }
         echo '</div>';
     }
 
     private function render_tabs( string $active ): void {
-        $settings_url = add_query_arg( array( 'page' => self::MENU_SLUG, 'tab' => 'settings' ), admin_url( 'admin.php' ) );
-        $import_url   = add_query_arg( array( 'page' => self::MENU_SLUG, 'tab' => 'import' ), admin_url( 'admin.php' ) );
+        $tabs = array(
+            'settings' => __( 'Settings', 'recordtoko' ),
+            'import'   => __( 'Import', 'recordtoko' ),
+            'sync'     => __( 'Sync', 'recordtoko' ),
+            'vat'      => __( 'VAT', 'recordtoko' ),
+        );
         echo '<h2 class="nav-tab-wrapper">';
-        printf(
-            '<a href="%s" class="nav-tab %s">%s</a>',
-            esc_url( $settings_url ),
-            'settings' === $active ? 'nav-tab-active' : '',
-            esc_html__( 'Settings', 'recordtoko' )
-        );
-        printf(
-            '<a href="%s" class="nav-tab %s">%s</a>',
-            esc_url( $import_url ),
-            'import' === $active ? 'nav-tab-active' : '',
-            esc_html__( 'Import', 'recordtoko' )
-        );
+        foreach ( $tabs as $slug => $label ) {
+            $url = add_query_arg( array( 'page' => self::MENU_SLUG, 'tab' => $slug ), admin_url( 'admin.php' ) );
+            printf(
+                '<a href="%s" class="nav-tab %s">%s</a>',
+                esc_url( $url ),
+                $slug === $active ? 'nav-tab-active' : '',
+                esc_html( $label )
+            );
+        }
         echo '</h2>';
     }
 
@@ -146,10 +171,11 @@ class RecordToko_Admin {
         return wp_parse_args(
             (array) get_option( 'recordtoko_price_rule', array() ),
             array(
-                'type'     => 'percent',
-                'amount'   => 0,
-                'floor'    => null,
-                'rounding' => 'none',
+                'type'         => 'percent',
+                'amount'       => 0,
+                'floor'        => null,
+                'rounding'     => 'none',
+                'exempt_below' => null,
             )
         );
     }
@@ -181,15 +207,19 @@ class RecordToko_Admin {
         $floor     = '' === $floor_raw ? null : (float) $floor_raw;
 
         $rounding = isset( $_POST['recordtoko_price_rounding'] ) ? sanitize_key( wp_unslash( $_POST['recordtoko_price_rounding'] ) ) : 'none';
-        $rounding = in_array( $rounding, array( 'none', 'psychological' ), true ) ? $rounding : 'none';
+        $rounding = in_array( $rounding, array( 'none', 'psychological', 'up_99', 'down_99' ), true ) ? $rounding : 'none';
+
+        $exempt_below_raw = isset( $_POST['recordtoko_price_exempt_below'] ) ? sanitize_text_field( wp_unslash( $_POST['recordtoko_price_exempt_below'] ) ) : '';
+        $exempt_below     = '' === $exempt_below_raw ? null : (float) $exempt_below_raw;
 
         update_option(
             'recordtoko_price_rule',
             array(
-                'type'     => $type,
-                'amount'   => $amount,
-                'floor'    => $floor,
-                'rounding' => $rounding,
+                'type'         => $type,
+                'amount'       => $amount,
+                'floor'        => $floor,
+                'rounding'     => $rounding,
+                'exempt_below' => $exempt_below,
             )
         );
 
@@ -251,12 +281,22 @@ class RecordToko_Admin {
                     </td>
                 </tr>
                 <tr>
+                    <th scope="row"><label for="recordtoko_price_exempt_below"><?php esc_html_e( 'Exempt below', 'recordtoko' ); ?></label></th>
+                    <td>
+                        <input type="number" step="0.01" id="recordtoko_price_exempt_below" name="recordtoko_price_exempt_below" value="<?php echo esc_attr( null === $rule['exempt_below'] ? '' : (string) $rule['exempt_below'] ); ?>" />
+                        <p class="description"><?php esc_html_e( 'Optional. Records whose Discogs price is lower than this amount get no discount and no rounding — the price stays exactly as listed on Discogs. Leave empty to exempt nothing.', 'recordtoko' ); ?></p>
+                    </td>
+                </tr>
+                <tr>
                     <th scope="row"><label for="recordtoko_price_rounding"><?php esc_html_e( 'Rounding', 'recordtoko' ); ?></label></th>
                     <td>
                         <select id="recordtoko_price_rounding" name="recordtoko_price_rounding">
                             <option value="none" <?php selected( $rule['rounding'], 'none' ); ?>><?php esc_html_e( 'None', 'recordtoko' ); ?></option>
-                            <option value="psychological" <?php selected( $rule['rounding'], 'psychological' ); ?>><?php esc_html_e( 'Psychological (x.95)', 'recordtoko' ); ?></option>
+                            <option value="psychological" <?php selected( $rule['rounding'], 'psychological' ); ?>><?php esc_html_e( 'Psychological (x.95, always rounds down)', 'recordtoko' ); ?></option>
+                            <option value="up_99" <?php selected( $rule['rounding'], 'up_99' ); ?>><?php esc_html_e( 'Round up to x.99', 'recordtoko' ); ?></option>
+                            <option value="down_99" <?php selected( $rule['rounding'], 'down_99' ); ?>><?php esc_html_e( 'Round down to x.99', 'recordtoko' ); ?></option>
                         </select>
+                        <p class="description"><?php esc_html_e( 'Psychological rounds down to x.95 and never raises a price. Round up to x.99 rounds up to the next x.99, which can raise the price slightly above the plain discount. Round down to x.99 does the opposite: it rounds down to the nearest x.99 at or below the computed price, so the real discount is always at least as large as the plain percentage.', 'recordtoko' ); ?></p>
                     </td>
                 </tr>
             </table>
@@ -530,6 +570,9 @@ class RecordToko_Admin {
 
         <div class="recordtoko-source-box">
             <h3><?php esc_html_e( 'Fetch from Discogs', 'recordtoko' ); ?></h3>
+            <div class="notice notice-warning inline">
+                <p><?php esc_html_e( 'These buttons place an export request directly with Discogs. CSV upload (above) is the recommended way to sync your inventory — only use this if you specifically need a fresh Discogs-generated export.', 'recordtoko' ); ?></p>
+            </div>
             <form method="post" class="recordtoko-inline-form">
                 <?php wp_nonce_field( 'recordtoko_fetch_export', 'recordtoko_fetch_nonce' ); ?>
                 <?php submit_button( __( 'Request export from Discogs', 'recordtoko' ), 'secondary', 'submit', false ); ?>
