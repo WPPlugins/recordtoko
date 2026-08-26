@@ -94,7 +94,18 @@ class RecordToko_Order_Listener {
 
     /** Manual product edits: price changes (optional) and stock changes. */
     public static function on_product_updated( $product, $updated_props ): void {
-        if ( self::$suppress || ! self::push_enabled() ) {
+        if ( self::$suppress ) {
+            return;
+        }
+        // A hand-edited price on one of our records locks that price, so the
+        // next re-import will not overwrite it with the rule-driven price.
+        // Written straight to postmeta: calling $product->save() here would loop.
+        if ( ( in_array( 'regular_price', $updated_props, true ) || in_array( 'price', $updated_props, true ) )
+            && '' !== (string) $product->get_meta( '_recordtoko_listing_id' )
+            && '1' !== (string) $product->get_meta( '_recordtoko_price_lock' ) ) {
+            update_post_meta( $product->get_id(), '_recordtoko_price_lock', '1' );
+        }
+        if ( ! self::push_enabled() ) {
             return;
         }
         $listing = self::syncable_listing( $product );

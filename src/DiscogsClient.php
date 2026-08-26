@@ -53,6 +53,35 @@ class DiscogsClient {
         return $this->collectPages( self::BASE . '/marketplace/orders', $query, 'orders' );
     }
 
+    /** Creates a marketplace listing; returns the new listing id. */
+    public function createListing( array $fields ): int {
+        $body = $this->call( 'POST', self::BASE . '/marketplace/listings', (string) json_encode( $fields ) );
+        $data = json_decode( $body, true );
+        $id   = (int) ( $data['listing_id'] ?? 0 );
+        if ( $id <= 0 ) {
+            throw new \RuntimeException( 'Discogs did not return a listing id for the new listing.' );
+        }
+        return $id;
+    }
+
+    /** Per-condition price suggestions for a release (requires seller auth). */
+    public function getPriceSuggestions( int $releaseId ): array {
+        return $this->getJson( self::BASE . '/marketplace/price_suggestions/' . $releaseId, 'price suggestions ' . $releaseId );
+    }
+
+    /**
+     * Release search for the listing flow; first page only, small on purpose.
+     *
+     * @return array<int,array> raw result objects
+     */
+    public function searchReleases( string $query ): array {
+        $data = $this->getJson(
+            self::BASE . '/database/search?' . http_build_query( array( 'q' => $query, 'type' => 'release', 'per_page' => '8', 'page' => '1' ) ),
+            'release search'
+        );
+        return (array) ( $data['results'] ?? array() );
+    }
+
     public function getIdentity(): array {
         return $this->getJson( self::BASE . '/oauth/identity', 'identity' );
     }

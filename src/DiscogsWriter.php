@@ -158,4 +158,31 @@ class DiscogsWriter {
         }
         return (float) ( $listing['price']['value'] ?? 0.0 );
     }
+
+    /**
+     * Creates a new listing, always as Draft with the shop product id as
+     * external_id — publishing is a separate step (resumeListing).
+     *
+     * @param array $fields validated payload from ListingComposer
+     * @return array{outcome:string,listing_id:int}
+     */
+    public function createListing( array $fields, int $productId ): array {
+        $fields['status']      = 'Draft';
+        $fields['external_id'] = (string) $productId;
+        $sku = 'RTK-new-' . $productId;
+        if ( $this->practice ) {
+            $this->log->log( $sku, 'create-listing (practice mode)', sprintf( 'would create a Draft listing for release %d at %.2f', $fields['release_id'] ?? 0, $fields['price'] ?? 0 ) );
+            return array( 'outcome' => 'practice', 'listing_id' => 0 );
+        }
+        try {
+            $id = $this->client->createListing( $fields );
+        } catch ( RateLimitedException $e ) {
+            throw $e;
+        } catch ( \RuntimeException $e ) {
+            $this->log->log( $sku, 'sync-error', 'Create listing failed: ' . $e->getMessage() );
+            return array( 'outcome' => 'error', 'listing_id' => 0 );
+        }
+        $this->log->log( 'RTK-' . $id, 'create-listing', sprintf( 'Draft listing %d created for release %d at %.2f', $id, $fields['release_id'] ?? 0, $fields['price'] ?? 0 ) );
+        return array( 'outcome' => 'ok', 'listing_id' => $id );
+    }
 }

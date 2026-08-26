@@ -9,6 +9,7 @@ require_once __DIR__ . '/class-sync-state-store.php';
 require_once __DIR__ . '/class-sync-scheduler.php';
 require_once __DIR__ . '/class-order-listener.php';
 require_once __DIR__ . '/class-sync-tab.php';
+require_once __DIR__ . '/class-listings-tab.php';
 require_once __DIR__ . '/class-vat.php';
 require_once __DIR__ . '/class-vat-tab.php';
 require_once __DIR__ . '/class-product-ui.php';
@@ -20,6 +21,7 @@ RecordToko_Sync_Scheduler::init();
 RecordToko_Order_Listener::init();
 RecordToko_Vat::init();
 RecordToko_Vat_Tab::init(); // admin_init hook: streams the margin-report CSV before admin-header.php sends output.
+RecordToko_Listings_Tab::init();
 RecordToko_Product_Ui::init();
 
 register_activation_hook( RECORDTOKO_PLUGIN_FILE, 'recordtoko_activate' );
@@ -132,6 +134,7 @@ function recordtoko_container(): array {
         'reconciler' => new \RecordToko\ReconcileRunner( $client, $store, $logger, $practice ),
         'writer'     => new \RecordToko\DiscogsWriter( $client, $logger, $practice ),
         'margin'     => new \RecordToko\MarginCalculator(),
+        'composer'   => new \RecordToko\ListingComposer(),
     );
 
     return $container;

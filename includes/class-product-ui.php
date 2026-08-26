@@ -6,10 +6,13 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  * WooCommerce product editor.
  *
  * For products linked to a Discogs listing (meta _recordtoko_listing_id)
- * it renders an opt-out checkbox for the Discogs sync and a read-only
- * link to the listing. For every product it renders the purchase-price
- * field (margin bookkeeping, stored via RecordToko_Vat) and the
- * margin-scheme checkbox (meta _recordtoko_margin).
+ * it renders an opt-out checkbox for the Discogs sync, a read-only link
+ * to the listing and the price-lock checkbox (meta _recordtoko_price_lock).
+ * For every product it renders the media/sleeve condition selects
+ * (metas _recordtoko_media_condition / _recordtoko_sleeve_condition),
+ * the Discogs release-ID field (meta _recordtoko_release_id), the
+ * purchase-price field (margin bookkeeping, stored via RecordToko_Vat)
+ * and the margin-scheme checkbox (meta _recordtoko_margin).
  *
  * Saving happens on woocommerce_admin_process_product_object; WooCommerce
  * verifies the product-editor nonce and capability before firing that
@@ -28,7 +31,7 @@ class RecordToko_Product_Ui {
     /* ------------------------------------------------------------------ */
 
     public function render_fields(): void {
-        if ( ! function_exists( 'woocommerce_wp_checkbox' ) || ! function_exists( 'woocommerce_wp_text_input' ) ) {
+        if ( ! function_exists( 'woocommerce_wp_checkbox' ) || ! function_exists( 'woocommerce_wp_text_input' ) || ! function_exists( 'woocommerce_wp_select' ) ) {
             return;
         }
 
@@ -62,7 +65,49 @@ class RecordToko_Product_Ui {
                 );
                 echo '</p>';
             }
+
+            woocommerce_wp_checkbox(
+                array(
+                    'id'          => '_recordtoko_price_lock',
+                    'label'       => __( 'Price locked', 'recordtoko' ),
+                    'description' => __( 'Keeps this price through every re-import (set automatically when you edit the price by hand). Untick to let the price rule take over again.', 'recordtoko' ),
+                    'value'       => '1' === (string) $product->get_meta( '_recordtoko_price_lock' ) ? 'yes' : 'no',
+                )
+            );
         }
+
+        woocommerce_wp_select(
+            array(
+                'id'      => '_recordtoko_media_condition',
+                'label'   => __( 'Media condition', 'recordtoko' ),
+                'options' => $this->condition_options( \RecordToko\ListingComposer::mediaConditions() ),
+                'value'   => null !== $product ? (string) $product->get_meta( '_recordtoko_media_condition' ) : '',
+            )
+        );
+
+        woocommerce_wp_select(
+            array(
+                'id'      => '_recordtoko_sleeve_condition',
+                'label'   => __( 'Sleeve condition', 'recordtoko' ),
+                'options' => $this->condition_options( \RecordToko\ListingComposer::sleeveConditions() ),
+                'value'   => null !== $product ? (string) $product->get_meta( '_recordtoko_sleeve_condition' ) : '',
+            )
+        );
+
+        woocommerce_wp_text_input(
+            array(
+                'id'                => '_recordtoko_release_id',
+                'label'             => __( 'Discogs release ID', 'recordtoko' ),
+                'description'       => __( 'Links this record to a Discogs release for listing and enrichment.', 'recordtoko' ),
+                'type'              => 'number',
+                'class'             => 'short',
+                'custom_attributes' => array(
+                    'min'  => '1',
+                    'step' => '1',
+                ),
+                'value'             => $this->release_id_value( $product ),
+            )
+        );
 
         $cost = null !== $product ? RecordToko_Vat::get_cost( $product ) : null;
         woocommerce_wp_text_input(
@@ -85,6 +130,47 @@ class RecordToko_Product_Ui {
         );
 
         echo '</div>';
+    }
+
+    /**
+     * Select options for a Discogs condition list: an empty "not set"
+     * choice followed by the grading values (stored verbatim).
+     *
+     * @param array<int,string> $conditions
+     * @return array<string,string>
+     */
+    private function condition_options( array $conditions ): array {
+        $options = array( '' => __( '— not set —', 'recordtoko' ) );
+        foreach ( $conditions as $condition ) {
+            $options[ $condition ] = $condition;
+        }
+        return $options;
+    }
+
+    /**
+     * Field value for the Discogs release ID: the stored meta when set,
+     * otherwise a suggestion parsed from the product's Discogs URL
+     * (pre-0.3.0 imports stored only the URL). The suggestion is not
+     * persisted until the product is saved.
+     *
+     * @param WC_Product|null $product
+     */
+    private function release_id_value( $product ): string {
+        if ( null === $product ) {
+            return '';
+        }
+
+        $release_id = absint( $product->get_meta( '_recordtoko_release_id' ) );
+        if ( $release_id > 0 ) {
+            return (string) $release_id;
+        }
+
+        $discogs_url = (string) $product->get_meta( '_recordtoko_discogs_url' );
+        if ( '' !== $discogs_url && preg_match( '#/release/(\d+)#', $discogs_url, $matches ) ) {
+            return $matches[1];
+        }
+
+        return '';
     }
 
     /**
@@ -123,7 +209,26 @@ class RecordToko_Product_Ui {
         // phpcs:disable WordPress.Security.NonceVerification.Missing -- WooCommerce verifies the product-editor nonce (woocommerce_save_data) before firing woocommerce_admin_process_product_object.
         if ( '' !== (string) $product->get_meta( '_recordtoko_listing_id' ) ) {
             $product->update_meta_data( '_recordtoko_sync_to_discogs', isset( $_POST['_recordtoko_no_discogs'] ) ? '0' : '1' );
+            // Explicit '1'/'0': the order-listener sets the lock automatically
+            // on manual price edits, so unticking here must be able to clear it.
+            $product->update_meta_data( '_recordtoko_price_lock', isset( $_POST['_recordtoko_price_lock'] ) ? '1' : '0' );
         }
+
+        $media = isset( $_POST['_recordtoko_media_condition'] ) ? sanitize_text_field( wp_unslash( $_POST['_recordtoko_media_condition'] ) ) : '';
+        if ( ! in_array( $media, \RecordToko\ListingComposer::mediaConditions(), true ) ) {
+            $media = '';
+        }
+        $product->update_meta_data( '_recordtoko_media_condition', $media );
+
+        $sleeve = isset( $_POST['_recordtoko_sleeve_condition'] ) ? sanitize_text_field( wp_unslash( $_POST['_recordtoko_sleeve_condition'] ) ) : '';
+        if ( ! in_array( $sleeve, \RecordToko\ListingComposer::sleeveConditions(), true ) ) {
+            $sleeve = '';
+        }
+        $product->update_meta_data( '_recordtoko_sleeve_condition', $sleeve );
+
+        $release_raw = isset( $_POST['_recordtoko_release_id'] ) ? sanitize_text_field( wp_unslash( $_POST['_recordtoko_release_id'] ) ) : '';
+        $release_id  = absint( $release_raw );
+        $product->update_meta_data( '_recordtoko_release_id', $release_id > 0 ? $release_id : '' );
 
         $cost_raw = isset( $_POST['_recordtoko_cost'] ) ? sanitize_text_field( wp_unslash( $_POST['_recordtoko_cost'] ) ) : '';
         $cost     = (string) wc_format_decimal( $cost_raw );

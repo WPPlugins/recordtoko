@@ -22,13 +22,17 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
         if ( ! $p ) { return; }
         $p->set_stock_quantity( $qty );
         $p->set_stock_status( $qty > 0 ? 'instock' : 'outofstock' );
+        RecordToko_Order_Listener::$suppress = true;
         $p->save();
+        RecordToko_Order_Listener::$suppress = false;
     }
 
     public function create( array $def ): int {
         $p = new WC_Product_Simple();
         $this->fill( $p, $def, true );
+        RecordToko_Order_Listener::$suppress = true;
         $id = $p->save();
+        RecordToko_Order_Listener::$suppress = false;
         if ( ! empty( $def['image_url'] ) ) { $this->sideload( $id, $def['image_url'] ); }
         return $id;
     }
@@ -37,7 +41,9 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
         $p = wc_get_product( $id );
         if ( ! $p ) { return; }
         $this->fill( $p, $def, false );
+        RecordToko_Order_Listener::$suppress = true;
         $p->save();
+        RecordToko_Order_Listener::$suppress = false;
         if ( ! empty( $def['image_url'] ) && ! has_post_thumbnail( $id ) ) { $this->sideload( $id, $def['image_url'] ); }
     }
 
@@ -49,13 +55,25 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
             $p->set_short_description( $def['short_description'] );
         }
         $p->set_sku( $def['sku'] );
-        if ( null !== $def['price'] ) { $p->set_regular_price( (string) $def['price'] ); }
+        // Price lock: a record whose price the seller fixed by hand keeps that
+        // price through every re-import; only the rule-driven flow is skipped.
+        $locked = ! $is_new && '1' === (string) $p->get_meta( '_recordtoko_price_lock' );
+        if ( null !== $def['price'] && ! $locked ) { $p->set_regular_price( (string) $def['price'] ); }
         $p->set_status( $def['status'] );
         $p->set_manage_stock( true );
         $p->set_stock_quantity( 'publish' === $def['status'] ? 1 : 0 );
         $p->set_category_ids( $this->term_ids( $def['categories'] ) );
         $p->update_meta_data( '_recordtoko_listing_id', substr( $def['sku'], 4 ) );
         $p->update_meta_data( '_recordtoko_discogs_url', $def['discogs_url'] );
+        if ( ! empty( $def['release_id'] ) ) {
+            $p->update_meta_data( '_recordtoko_release_id', (int) $def['release_id'] );
+        }
+        if ( ! empty( $def['condition'] ) ) {
+            $p->update_meta_data( '_recordtoko_media_condition', (string) $def['condition'] );
+        }
+        if ( ! empty( $def['sleeve_condition'] ) ) {
+            $p->update_meta_data( '_recordtoko_sleeve_condition', (string) $def['sleeve_condition'] );
+        }
         // Release data, not user-editable — refreshed on every sync like discogs_url above.
         $p->update_meta_data( '_recordtoko_videos', wp_json_encode( $def['videos'] ?? array() ) );
         // Weight: only touch it when the CSV actually carried a value, so a

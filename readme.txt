@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, import
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.2.0
+Stable tag: 0.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -29,6 +29,7 @@ RecordToko imports your Discogs marketplace inventory straight into WooCommerce,
 * Practice mode, on by default: the sync watches and logs everything but changes nothing until you switch it off — so you can see exactly what it would do first.
 * Per-record channel switch: mark any record "do not offer on Discogs" and the sync will never touch a listing for it.
 * VAT tools for second-hand sellers: margin-scheme support (correct no-VAT display with the mandatory legal mention per country), a margin report for your VAT return, purchase-price tracking, a small-business exemption mode and a turnover monitor.
+* List on Discogs: create Discogs listings straight from your shop products — always as a Draft first, through a review queue with Discogs' own price suggestions per condition, published only when you say so.
 * Shipping weight: the plugin reads the `weight` column from the Discogs inventory CSV (always in grams) and sets it on the WooCommerce product, converted to whatever weight unit your store is configured for (Settings → Products → General). If a listing's weight is blank, a weight you set by hand in WooCommerce is left untouched. The `format_quantity` ("counts as") column is stored as product meta for future shipping-class rules.
 
 **What you can do with it**
@@ -44,7 +45,7 @@ RecordToko imports your Discogs marketplace inventory straight into WooCommerce,
 * Choose a percentage adjustment (for example -20% because you save the marketplace fee) or a fixed amount up or down.
 * Set an optional floor price so nothing is ever listed below what you are willing to accept.
 * Switch on psychological rounding to land prices on x.95 — rounding only ever lowers a price, never raises it.
-* Override the price of any individual record in WooCommerce afterwards; a later re-import will not undo your prices unless you want it to.
+* Override the price of any individual record: edit it in WooCommerce and it locks automatically — every later re-import keeps your hand-set price. Unlock it on the product page to hand control back to the price rule.
 
 *Seeing what will happen before it happens*
 
@@ -81,6 +82,14 @@ RecordToko imports your Discogs marketplace inventory straight into WooCommerce,
 * Double sale in the same window? Stock never goes negative; the first paid order wins, the conflict is logged prominently and you decide about the other order yourself. RecordToko never cancels a Discogs order on its own.
 * Optionally push shop price changes to Discogs (off by default — the price rules stay in charge unless you say otherwise).
 * Everything the sync does — or, in practice mode, would do — is written to the change log.
+
+*Putting your records on Discogs*
+
+* The "List on Discogs" tab shows every record in your shop that is not on Discogs yet: pick conditions, set your asking price and create the listings — always as Drafts first.
+* Discogs' own price suggestions per condition sit right next to your asking price, so you know what the market pays before you publish.
+* Records added by hand link to the Discogs catalogue with a built-in release search — no release number hunting.
+* Publishing is a separate, deliberate step: review your Drafts (in the plugin or on Discogs) and put them up for sale per record or in bulk.
+* Practice mode covers this too: while it is on, nothing is created on Discogs at all.
 
 *Getting the VAT right*
 
@@ -139,7 +148,7 @@ No. The plugin only communicates with api.discogs.com to fetch your own inventor
 
 = Does the plugin write anything back to Discogs? =
 
-Only when you ask it to, and never by surprise. The sync starts in practice mode: it logs what it would do without touching anything. Once you switch practice mode off, a paid shop order sets the matching Discogs listing to Draft (reversible), a cancelled shop order brings it back, and — only if you enable it — shop price changes are pushed to your listings. Records marked "do not offer on Discogs" are never touched, and RecordToko never cancels a Discogs order on its own.
+Only when you ask it to, and never by surprise. The sync starts in practice mode: it logs what it would do without touching anything. Once you switch practice mode off, a paid shop order sets the matching Discogs listing to Draft (reversible), a cancelled shop order brings it back, and — only if you enable it — shop price changes are pushed to your listings. Records marked "do not offer on Discogs" are never touched, and RecordToko never cancels a Discogs order on its own. New listings are only ever created from the "List on Discogs" tab, by you, and always as Drafts first.
 
 = What is practice mode? =
 
@@ -175,8 +184,12 @@ Because importing hundreds of records can create or overwrite a lot of products 
 6. The Sync tab: practice mode, both sync directions, conflicts and the live activity log.
 7. The VAT tab: margin-scheme settings, the margin report and the five-country reference.
 8. Margin-scheme products show the mandatory mention instead of a VAT amount — on the product page and the order confirmation.
+9. The List on Discogs tab: pick conditions, compare with Discogs price suggestions and create Draft listings — publishing stays a deliberate step.
 
 == Upgrade Notice ==
+
+= 0.3.0 =
+List your shop records on Discogs (Draft-first, with price suggestions) and lock hand-set prices against re-imports. Practice mode still protects everything.
 
 = 0.2.0 =
 Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing until you switch that off on the new Sync tab — safe to update.
@@ -185,6 +198,12 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.3.0 - 2026-08-26 =
+* New "List on Discogs" tab: create Discogs listings from shop products — always as Draft first, with a review queue, per-condition price suggestions from Discogs, a built-in release search for hand-added records, and separate deliberate publishing (per record or in bulk).
+* Price lock: a price you edit by hand is kept through every re-import; unlock it on the product page to hand control back to the price rule.
+* Product editor: media/sleeve condition fields and a Discogs release link on every product.
+* Imports now store the release id and conditions, so listing your stock needs no re-import.
 
 = 0.2.0 - 2026-08-26 =
 * Two-way sync: Discogs orders set shop stock to 0 within minutes (configurable poll); paid shop orders set the Discogs listing to Draft (reversible), with automatic relisting on cancellation/refund and an optional delete mode.

@@ -32,6 +32,7 @@ class ProductMapper {
             'description'      => $description,
             'short_description'=> htmlspecialchars( $listing['condition'] ) . ' / ' . htmlspecialchars( $listing['sleeve_condition'] ),
             'categories'       => array_values( array_unique( array_merge( $release['genres'], $release['styles'] ) ) ),
+            'release_id'       => (int) ( $listing['release_id'] ?? 0 ),
             'condition'        => $listing['condition'],
             'sleeve_condition' => $listing['sleeve_condition'],
             'image_url'        => $release['image_url'],

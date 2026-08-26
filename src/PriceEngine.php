@@ -34,7 +34,7 @@ class PriceEngine {
 
         // 'up_99' is the opposite of 'psychological': it rounds UP to the next
         // ,99 and so *can* raise the computed price above the plain -9% figure —
-        // that is explicitly what Klaas asked for (Task 6k, 2026-08-13), not a bug.
+        // that is the explicit owner decision (Task 6k, 2026-08-13), not a bug.
         // Do not merge this with 'psychological' or make it round down; the two
         // modes have intentionally opposite directions and both must stay available.
         if ( 'up_99' === $rounding ) {
@@ -47,7 +47,7 @@ class PriceEngine {
             $price = $target;
         }
 
-        // 'down_99' rounds DOWN to the nearest ,99 — Klaas' revised decision on
+        // 'down_99' rounds DOWN to the nearest ,99 — the owner's revised decision on
         // Task 6k (2026-08-13 follow-up): up_99 was eating most of the -9%
         // discount on prices just above a whole euro (e.g. EUR10,00 -> -9% =
         // EUR9,10 -> up_99 EUR9,99 = 0.1% real discount). down_99 gives EUR8,99
