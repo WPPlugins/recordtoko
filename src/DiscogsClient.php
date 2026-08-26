@@ -82,6 +82,24 @@ class DiscogsClient {
         return (array) ( $data['results'] ?? array() );
     }
 
+    /**
+     * The newest orders only — one page, newest first (dashboard use).
+     *
+     * @return array<int,array> raw order objects
+     */
+    public function getRecentOrders( int $perPage ): array {
+        $data = $this->getJson(
+            self::BASE . '/marketplace/orders?' . http_build_query( array(
+                'sort'       => 'created',
+                'sort_order' => 'desc',
+                'per_page'   => (string) max( 1, min( 100, $perPage ) ),
+                'page'       => '1',
+            ) ),
+            'recent orders'
+        );
+        return (array) ( $data['orders'] ?? array() );
+    }
+
     public function getIdentity(): array {
         return $this->getJson( self::BASE . '/oauth/identity', 'identity' );
     }

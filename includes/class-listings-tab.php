@@ -17,6 +17,9 @@ class RecordToko_Listings_Tab {
     const CAP      = 'manage_woocommerce';
     const PER_PAGE = 20;
 
+    /** Hard cap on how many records one bulk-queue action may collect. */
+    const BULK_CAP = 2000;
+
     /** Hard ToS cache ceiling for price suggestions: 6 hours, never longer. */
     const SUGGESTION_TTL = 6 * HOUR_IN_SECONDS;
 
@@ -49,6 +52,9 @@ class RecordToko_Listings_Tab {
         }
         if ( isset( $_POST['recordtoko_do_create'] ) ) {
             $notices = array_merge( $notices, self::handle_create_drafts() );
+        }
+        if ( isset( $_POST['recordtoko_do_bulk'] ) ) {
+            $notices = array_merge( $notices, self::handle_bulk_queue() );
         }
         if ( isset( $_POST['recordtoko_listings_publish_nonce'] ) ) {
             $notices = array_merge( $notices, self::handle_publish_drafts() );
@@ -248,6 +254,63 @@ class RecordToko_Listings_Tab {
             'message' => sprintf( __( 'Create drafts finished: %1$d created, %2$d practice, %3$d invalid, %4$d failed.', 'recordtoko' ), $created, $practice, $invalid, $failed ),
         );
         return $notices;
+    }
+
+    /** "Queue drafts for ALL listable records": push every eligible record into the background queue. */
+    private static function handle_bulk_queue(): array {
+        check_admin_referer( 'recordtoko_listings_bulk', 'recordtoko_listings_bulk_nonce' );
+        if ( ! current_user_can( self::CAP ) ) {
+            wp_die( esc_html__( 'You do not have permission to do this.', 'recordtoko' ) );
+        }
+
+        // Same set as the "Records not yet on Discogs" overview, unpaginated
+        // (hard cap of BULK_CAP records), narrowed to records that already
+        // have a Discogs release linked — without a release the composer
+        // cannot build a listing anyway.
+        $meta_query   = self::unlisted_meta_query();
+        $meta_query[] = array(
+            'relation' => 'AND',
+            array(
+                'key'     => '_recordtoko_release_id',
+                'compare' => 'EXISTS',
+            ),
+            array(
+                'key'     => '_recordtoko_release_id',
+                'value'   => '',
+                'compare' => '!=',
+            ),
+        );
+
+        $query = new WP_Query(
+            array(
+                'post_type'      => 'product',
+                'post_status'    => 'publish',
+                'posts_per_page' => self::BULK_CAP,
+                'orderby'        => 'title',
+                'order'          => 'ASC',
+                'fields'         => 'ids',
+                // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- admin-only bulk action; filtering on the plugin's own meta is the point.
+                'meta_query'     => $meta_query,
+            )
+        );
+
+        $ids = array_map( 'intval', $query->posts );
+        if ( empty( $ids ) ) {
+            return array( array( 'type' => 'error', 'message' => __( 'No listable records with a Discogs release linked were found — nothing was queued.', 'recordtoko' ) ) );
+        }
+
+        $queued = RecordToko_Bulk_Lister::queue( $ids );
+        if ( 0 === $queued ) {
+            return array( array( 'type' => 'success', 'message' => __( 'Everything eligible is already queued or listed — nothing new was added to the queue.', 'recordtoko' ) ) );
+        }
+
+        return array(
+            array(
+                'type'    => 'success',
+                /* translators: %d: number of records queued for background Draft creation */
+                'message' => sprintf( _n( '%d record queued for Draft creation — it is processed in the background at Discogs\' speed limits; follow progress here and in the change log.', '%d records queued for Draft creation — they are processed in the background at Discogs\' speed limits; follow progress here and in the change log.', $queued, 'recordtoko' ), $queued ),
+            ),
+        );
     }
 
     /** "Publish selected drafts": Draft → For Sale via the writer. */
@@ -640,6 +703,75 @@ class RecordToko_Listings_Tab {
 
     /* -------------------- Records not yet on Discogs -------------------- */
 
+    /**
+     * The meta_query selecting in-stock records that are offered for Discogs
+     * but have no listing yet — shared by the overview table and the bulk
+     * queue action so both always work from exactly the same set.
+     *
+     * @return array<int|string,mixed>
+     */
+    private static function unlisted_meta_query(): array {
+        return array(
+            'relation' => 'AND',
+            // Offered for listing: flag missing or anything but '0'.
+            array(
+                'relation' => 'OR',
+                array(
+                    'key'     => '_recordtoko_sync_to_discogs',
+                    'compare' => 'NOT EXISTS',
+                ),
+                array(
+                    'key'     => '_recordtoko_sync_to_discogs',
+                    'value'   => '0',
+                    'compare' => '!=',
+                ),
+            ),
+            // Not on Discogs yet: listing id missing or empty.
+            array(
+                'relation' => 'OR',
+                array(
+                    'key'     => '_recordtoko_listing_id',
+                    'compare' => 'NOT EXISTS',
+                ),
+                array(
+                    'key'     => '_recordtoko_listing_id',
+                    'value'   => '',
+                    'compare' => '=',
+                ),
+            ),
+            // In stock: managed stock above zero, or unmanaged but marked in stock.
+            array(
+                'relation' => 'OR',
+                array(
+                    'key'     => '_stock',
+                    'value'   => 0,
+                    'compare' => '>',
+                    'type'    => 'NUMERIC',
+                ),
+                array(
+                    'relation' => 'AND',
+                    array(
+                        'key'     => '_stock_status',
+                        'value'   => 'instock',
+                        'compare' => '=',
+                    ),
+                    array(
+                        'relation' => 'OR',
+                        array(
+                            'key'     => '_stock',
+                            'compare' => 'NOT EXISTS',
+                        ),
+                        array(
+                            'key'     => '_stock',
+                            'value'   => '',
+                            'compare' => '=',
+                        ),
+                    ),
+                ),
+            ),
+        );
+    }
+
     private static function render_unlisted_section(): void {
         // phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only pagination parameter, no state change.
         $page = isset( $_GET['listpage'] ) ? max( 1, (int) $_GET['listpage'] ) : 1;
@@ -655,70 +787,13 @@ class RecordToko_Listings_Tab {
                 'order'          => 'ASC',
                 'fields'         => 'ids',
                 // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- an admin-only overview screen; the whole point is filtering on the plugin's own meta.
-                'meta_query'     => array(
-                    'relation' => 'AND',
-                    // Offered for listing: flag missing or anything but '0'.
-                    array(
-                        'relation' => 'OR',
-                        array(
-                            'key'     => '_recordtoko_sync_to_discogs',
-                            'compare' => 'NOT EXISTS',
-                        ),
-                        array(
-                            'key'     => '_recordtoko_sync_to_discogs',
-                            'value'   => '0',
-                            'compare' => '!=',
-                        ),
-                    ),
-                    // Not on Discogs yet: listing id missing or empty.
-                    array(
-                        'relation' => 'OR',
-                        array(
-                            'key'     => '_recordtoko_listing_id',
-                            'compare' => 'NOT EXISTS',
-                        ),
-                        array(
-                            'key'     => '_recordtoko_listing_id',
-                            'value'   => '',
-                            'compare' => '=',
-                        ),
-                    ),
-                    // In stock: managed stock above zero, or unmanaged but marked in stock.
-                    array(
-                        'relation' => 'OR',
-                        array(
-                            'key'     => '_stock',
-                            'value'   => 0,
-                            'compare' => '>',
-                            'type'    => 'NUMERIC',
-                        ),
-                        array(
-                            'relation' => 'AND',
-                            array(
-                                'key'     => '_stock_status',
-                                'value'   => 'instock',
-                                'compare' => '=',
-                            ),
-                            array(
-                                'relation' => 'OR',
-                                array(
-                                    'key'     => '_stock',
-                                    'compare' => 'NOT EXISTS',
-                                ),
-                                array(
-                                    'key'     => '_stock',
-                                    'value'   => '',
-                                    'compare' => '=',
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
+                'meta_query'     => self::unlisted_meta_query(),
             )
         );
         ?>
         <h2><?php esc_html_e( 'Records not yet on Discogs', 'recordtoko' ); ?></h2>
         <?php
+        self::render_bulk_pending_notice();
         if ( empty( $query->posts ) ) {
             ?>
             <p><?php esc_html_e( 'Every in-stock record is already on Discogs — nothing to list.', 'recordtoko' ); ?></p>
@@ -766,7 +841,50 @@ class RecordToko_Listings_Tab {
             <p class="description"><?php esc_html_e( 'Price suggestions are cached for at most 6 hours. Leave the Discogs price empty to list at the shop price.', 'recordtoko' ); ?></p>
         </form>
         <?php
+        self::render_bulk_form();
         self::render_pagination( $page, (int) $query->max_num_pages );
+    }
+
+    /** Blue info block while the background queue is still working through a bulk run. */
+    private static function render_bulk_pending_notice(): void {
+        $pending = RecordToko_Bulk_Lister::pending();
+        if ( $pending <= 0 ) {
+            return;
+        }
+        ?>
+        <div class="notice notice-info inline">
+            <p>
+                <?php
+                printf(
+                    /* translators: %d: number of Draft creations still waiting in the background queue */
+                    esc_html( _n( 'Bulk run in progress: %d draft still queued. This page refreshes the count on reload.', 'Bulk run in progress: %d drafts still queued. This page refreshes the count on reload.', $pending, 'recordtoko' ) ),
+                    (int) $pending
+                );
+                ?>
+            </p>
+        </div>
+        <?php
+    }
+
+    /**
+     * The bulk "queue everything" button in its own small form — deliberately
+     * separate from the big per-row form (own nonce, no row data), so it can
+     * never be confused with the row-level actions.
+     */
+    private static function render_bulk_form(): void {
+        $settings = RecordToko_Sync_Scheduler::sync_settings();
+        ?>
+        <form method="post" style="margin: 12px 0;">
+            <?php wp_nonce_field( 'recordtoko_listings_bulk', 'recordtoko_listings_bulk_nonce' ); ?>
+            <?php submit_button( __( 'Queue drafts for ALL listable records', 'recordtoko' ), 'secondary', 'recordtoko_do_bulk', false ); ?>
+            <p class="description">
+                <?php esc_html_e( 'Creates Drafts for every listable record that has a Discogs release linked — records without a release or with \'do not offer on Discogs\' are skipped and logged. Nothing is published automatically.', 'recordtoko' ); ?>
+                <?php if ( '1' === $settings['practice'] ) : ?>
+                    <?php esc_html_e( 'Practice mode is ON: the queue only produces log entries — nothing is created on Discogs.', 'recordtoko' ); ?>
+                <?php endif; ?>
+            </p>
+        </form>
+        <?php
     }
 
     /** One row of the not-yet-on-Discogs table. */

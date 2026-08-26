@@ -10,6 +10,8 @@ require_once __DIR__ . '/class-sync-scheduler.php';
 require_once __DIR__ . '/class-order-listener.php';
 require_once __DIR__ . '/class-sync-tab.php';
 require_once __DIR__ . '/class-listings-tab.php';
+require_once __DIR__ . '/class-orders-tab.php';
+require_once __DIR__ . '/class-bulk-lister.php';
 require_once __DIR__ . '/class-vat.php';
 require_once __DIR__ . '/class-vat-tab.php';
 require_once __DIR__ . '/class-product-ui.php';
@@ -22,6 +24,8 @@ RecordToko_Order_Listener::init();
 RecordToko_Vat::init();
 RecordToko_Vat_Tab::init(); // admin_init hook: streams the margin-report CSV before admin-header.php sends output.
 RecordToko_Listings_Tab::init();
+RecordToko_Orders_Tab::init();
+RecordToko_Bulk_Lister::init();
 RecordToko_Product_Ui::init();
 
 register_activation_hook( RECORDTOKO_PLUGIN_FILE, 'recordtoko_activate' );

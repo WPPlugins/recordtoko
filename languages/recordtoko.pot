@@ -2,14 +2,14 @@
 # This file is distributed under the GPL-2.0-or-later.
 msgid ""
 msgstr ""
-"Project-Id-Version: RecordToko 0.3.0\n"
+"Project-Id-Version: RecordToko 0.4.0\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/recordtoko\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-08-26T09:23:28+00:00\n"
+"POT-Creation-Date: 2026-08-26T09:38:26+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: recordtoko\n"
@@ -36,7 +36,7 @@ msgstr ""
 
 #: includes/class-admin.php:55
 #: includes/class-admin.php:56
-#: includes/class-admin.php:116
+#: includes/class-admin.php:119
 msgid "Discogs Sync"
 msgstr ""
 
@@ -54,44 +54,50 @@ msgstr ""
 msgid "You do not have permission to access this page."
 msgstr ""
 
-#: includes/class-admin.php:121
+#: includes/class-admin.php:124
 msgid "No Discogs token is configured. The plugin works without one, but at a reduced rate limit (25 instead of 60 requests per minute). Add a token under Settings."
 msgstr ""
 
-#: includes/class-admin.php:154
+#: includes/class-admin.php:160
 msgid "Settings"
 msgstr ""
 
-#: includes/class-admin.php:155
+#: includes/class-admin.php:161
 msgid "Import"
 msgstr ""
 
-#: includes/class-admin.php:156
+#: includes/class-admin.php:162
 msgid "List on Discogs"
 msgstr ""
 
-#: includes/class-admin.php:157
+#: includes/class-admin.php:163
+msgid "Orders"
+msgstr ""
+
+#: includes/class-admin.php:164
 msgid "Sync"
 msgstr ""
 
-#: includes/class-admin.php:158
+#: includes/class-admin.php:165
 #: includes/class-vat.php:212
 #: includes/class-vat.php:220
 msgid "VAT"
 msgstr ""
 
-#: includes/class-admin.php:202
-#: includes/class-admin.php:351
-#: includes/class-admin.php:391
-#: includes/class-admin.php:407
-#: includes/class-admin.php:437
-#: includes/class-admin.php:483
-#: includes/class-listings-tab.php:71
-#: includes/class-listings-tab.php:91
-#: includes/class-listings-tab.php:152
-#: includes/class-listings-tab.php:257
-#: includes/class-listings-tab.php:325
-#: includes/class-listings-tab.php:364
+#: includes/class-admin.php:209
+#: includes/class-admin.php:358
+#: includes/class-admin.php:398
+#: includes/class-admin.php:414
+#: includes/class-admin.php:444
+#: includes/class-admin.php:490
+#: includes/class-listings-tab.php:77
+#: includes/class-listings-tab.php:97
+#: includes/class-listings-tab.php:158
+#: includes/class-listings-tab.php:263
+#: includes/class-listings-tab.php:320
+#: includes/class-listings-tab.php:388
+#: includes/class-listings-tab.php:427
+#: includes/class-orders-tab.php:68
 #: includes/class-sync-tab.php:72
 #: includes/class-sync-tab.php:112
 #: includes/class-vat-tab.php:59
@@ -101,312 +107,312 @@ msgstr ""
 msgid "You do not have permission to do this."
 msgstr ""
 
-#: includes/class-admin.php:235
+#: includes/class-admin.php:242
 msgid "Settings saved."
 msgstr ""
 
-#: includes/class-admin.php:246
+#: includes/class-admin.php:253
 msgid "Discogs personal access token"
 msgstr ""
 
-#: includes/class-admin.php:249
+#: includes/class-admin.php:256
 msgid "Access token"
 msgstr ""
 
-#: includes/class-admin.php:257
+#: includes/class-admin.php:264
 msgid "How to get your token"
 msgstr ""
 
-#: includes/class-admin.php:259
+#: includes/class-admin.php:266
 msgid "Go to discogs.com/settings/developers."
 msgstr ""
 
-#: includes/class-admin.php:260
+#: includes/class-admin.php:267
 msgid "Click \"Generate new token\"."
 msgstr ""
 
-#: includes/class-admin.php:261
+#: includes/class-admin.php:268
 msgid "Copy the token and paste it into the field above."
 msgstr ""
 
-#: includes/class-admin.php:265
+#: includes/class-admin.php:272
 msgid "Price rule"
 msgstr ""
 
-#: includes/class-admin.php:268
+#: includes/class-admin.php:275
 msgid "Adjustment type"
 msgstr ""
 
-#: includes/class-admin.php:271
+#: includes/class-admin.php:278
 msgid "Percent"
 msgstr ""
 
-#: includes/class-admin.php:272
+#: includes/class-admin.php:279
 msgid "Fixed amount"
 msgstr ""
 
-#: includes/class-admin.php:277
+#: includes/class-admin.php:284
 msgid "Amount"
 msgstr ""
 
-#: includes/class-admin.php:280
+#: includes/class-admin.php:287
 msgid "May be negative. Percent adjusts the Discogs price by this percentage; fixed adds/subtracts this amount."
 msgstr ""
 
-#: includes/class-admin.php:284
+#: includes/class-admin.php:291
 msgid "Floor price"
 msgstr ""
 
-#: includes/class-admin.php:287
+#: includes/class-admin.php:294
 msgid "Optional. Leave empty for no minimum price."
 msgstr ""
 
-#: includes/class-admin.php:291
+#: includes/class-admin.php:298
 msgid "Exempt below"
 msgstr ""
 
-#: includes/class-admin.php:294
+#: includes/class-admin.php:301
 msgid "Optional. Records whose Discogs price is lower than this amount get no discount and no rounding — the price stays exactly as listed on Discogs. Leave empty to exempt nothing."
 msgstr ""
 
-#: includes/class-admin.php:298
+#: includes/class-admin.php:305
 msgid "Rounding"
 msgstr ""
 
-#: includes/class-admin.php:301
+#: includes/class-admin.php:308
 msgid "None"
 msgstr ""
 
-#: includes/class-admin.php:302
+#: includes/class-admin.php:309
 msgid "Psychological (x.95, always rounds down)"
 msgstr ""
 
-#: includes/class-admin.php:303
+#: includes/class-admin.php:310
 msgid "Round up to x.99"
 msgstr ""
 
-#: includes/class-admin.php:304
+#: includes/class-admin.php:311
 msgid "Round down to x.99"
 msgstr ""
 
-#: includes/class-admin.php:306
+#: includes/class-admin.php:313
 msgid "Psychological rounds down to x.95 and never raises a price. Round up to x.99 rounds up to the next x.99, which can raise the price slightly above the plain discount. Round down to x.99 does the opposite: it rounds down to the nearest x.99 at or below the computed price, so the real discount is always at least as large as the plain percentage."
 msgstr ""
 
-#: includes/class-admin.php:310
+#: includes/class-admin.php:317
 msgid "Save settings"
 msgstr ""
 
-#: includes/class-admin.php:355
+#: includes/class-admin.php:362
 msgid "Please choose a CSV file to upload."
 msgstr ""
 
-#: includes/class-admin.php:362
+#: includes/class-admin.php:369
 msgid "Only .csv files are accepted."
 msgstr ""
 
-#: includes/class-admin.php:365
+#: includes/class-admin.php:372
 msgid "The file is larger than the 10 MB limit."
 msgstr ""
 
-#: includes/class-admin.php:368
+#: includes/class-admin.php:375
 msgid "The uploaded file could not be read. Please try uploading it again."
 msgstr ""
 
-#: includes/class-admin.php:377
-#: includes/class-admin.php:423
+#: includes/class-admin.php:384
+#: includes/class-admin.php:430
 msgid "The CSV could not be processed. Check that it is an unmodified Discogs inventory export."
 msgstr ""
 
-#: includes/class-admin.php:381
+#: includes/class-admin.php:388
 msgid "The CSV contained no data rows (only a header). Nothing to import."
 msgstr ""
 
 #. translators: %d: number of rows parsed from the uploaded CSV
-#: includes/class-admin.php:385
+#: includes/class-admin.php:392
 #, php-format
 msgid "Uploaded and parsed %d rows. Review the dry-run preview below."
 msgstr ""
 
-#: includes/class-admin.php:396
+#: includes/class-admin.php:403
 msgid "Export requested from Discogs. Preparing it can take a few minutes — click \"Download prepared export\" below once it is ready."
 msgstr ""
 
-#: includes/class-admin.php:427
+#: includes/class-admin.php:434
 msgid "The export contained no data rows. Nothing to import."
 msgstr ""
 
 #. translators: %d: number of rows parsed from the downloaded export
-#: includes/class-admin.php:431
+#: includes/class-admin.php:438
 #, php-format
 msgid "Downloaded and parsed %d rows. Review the dry-run preview below."
 msgstr ""
 
-#: includes/class-admin.php:447
+#: includes/class-admin.php:454
 msgid "Stale import state (older than 1 hour) was cleared automatically."
 msgstr ""
 
-#: includes/class-admin.php:449
+#: includes/class-admin.php:456
 msgid "An import is already running. Wait for it to finish before starting another one."
 msgstr ""
 
-#: includes/class-admin.php:457
+#: includes/class-admin.php:464
 msgid "There is nothing to import — upload a CSV or fetch an export first."
 msgstr ""
 
-#: includes/class-admin.php:460
+#: includes/class-admin.php:467
 msgid "Action Scheduler is unavailable (it ships with WooCommerce) — the import cannot be queued."
 msgstr ""
 
 #. translators: 1: number of batches queued, 2: number of rows
-#: includes/class-admin.php:477
+#: includes/class-admin.php:484
 #, php-format
 msgid "Import queued: %1$d batch(es) for %2$d rows. See progress below."
 msgstr ""
 
-#: includes/class-admin.php:487
+#: includes/class-admin.php:494
 msgid "Import state cleared. You can start a new import."
 msgstr ""
 
 #. translators: %d: batch offset that could not find its pending rows
-#: includes/class-admin.php:529
+#: includes/class-admin.php:536
 #, php-format
 msgid "batch %d: no pending rows found — possible premature cleanup"
 msgstr ""
 
-#: includes/class-admin.php:566
+#: includes/class-admin.php:573
 msgid "Step 1: choose a source"
 msgstr ""
 
-#: includes/class-admin.php:569
+#: includes/class-admin.php:576
 msgid "Upload a Discogs inventory-export CSV"
 msgstr ""
 
-#: includes/class-admin.php:573
+#: includes/class-admin.php:580
 msgid "Upload and preview"
 msgstr ""
 
-#: includes/class-admin.php:574
+#: includes/class-admin.php:581
 msgid "Only .csv files up to 10 MB are accepted."
 msgstr ""
 
-#: includes/class-admin.php:579
+#: includes/class-admin.php:586
 msgid "Fetch from Discogs"
 msgstr ""
 
-#: includes/class-admin.php:581
+#: includes/class-admin.php:588
 msgid "These buttons place an export request directly with Discogs. CSV upload (above) is the recommended way to sync your inventory — only use this if you specifically need a fresh Discogs-generated export."
 msgstr ""
 
-#: includes/class-admin.php:585
+#: includes/class-admin.php:592
 msgid "Request export from Discogs"
 msgstr ""
 
-#: includes/class-admin.php:589
+#: includes/class-admin.php:596
 msgid "Download prepared export"
 msgstr ""
 
-#: includes/class-admin.php:591
+#: includes/class-admin.php:598
 msgid "Discogs prepares the export asynchronously. Request it first, wait a few minutes, then download it."
 msgstr ""
 
-#: includes/class-admin.php:622
+#: includes/class-admin.php:629
 msgid "Step 2: preview (dry run)"
 msgstr ""
 
 #. translators: 1: create count, 2: update count
-#: includes/class-admin.php:627
+#: includes/class-admin.php:634
 #, php-format
 msgid "To create: %1$d — To update: %2$d"
 msgstr ""
 
-#: includes/class-admin.php:636
+#: includes/class-admin.php:643
 #: includes/class-sync-tab.php:425
 msgid "Action"
 msgstr ""
 
-#: includes/class-admin.php:637
-#: includes/class-listings-tab.php:740
+#: includes/class-admin.php:644
+#: includes/class-listings-tab.php:814
 #: includes/class-sync-tab.php:424
 msgid "SKU"
 msgstr ""
 
-#: includes/class-admin.php:638
+#: includes/class-admin.php:645
 msgid "Name"
 msgstr ""
 
 #. translators: 1: preview limit, 2: total number of rows
-#: includes/class-admin.php:656
+#: includes/class-admin.php:663
 #, php-format
 msgid "Preview shows the first %1$d of %2$d rows; totals are based on a catalogue-free check. Full enrichment happens during the real import."
 msgstr ""
 
-#: includes/class-admin.php:668
+#: includes/class-admin.php:675
 msgid "Step 3: confirm"
 msgstr ""
 
-#: includes/class-admin.php:671
+#: includes/class-admin.php:678
 msgid "Run import for real"
 msgstr ""
 
-#: includes/class-admin.php:678
+#: includes/class-admin.php:685
 msgid "Import in progress"
 msgstr ""
 
 #. translators: %d: total number of rows queued for import
-#: includes/class-admin.php:687
+#: includes/class-admin.php:694
 #, php-format
 msgid "0 of %d rows processed"
 msgstr ""
 
-#: includes/class-admin.php:696
+#: includes/class-admin.php:703
 msgid "Reset stuck import"
 msgstr ""
 
-#: includes/class-admin.php:708
+#: includes/class-admin.php:715
 msgid "Permission denied."
 msgstr ""
 
-#: includes/class-listings-tab.php:76
+#: includes/class-listings-tab.php:82
 msgid "No records were found in the submitted form — nothing was saved."
 msgstr ""
 
 #. translators: %d: number of records whose listing details were saved
-#: includes/class-listings-tab.php:82
+#: includes/class-listings-tab.php:88
 #, php-format
 msgid "Details saved for %d record."
 msgid_plural "Details saved for %d records."
 msgstr[0] ""
 msgstr[1] ""
 
-#: includes/class-listings-tab.php:119
+#: includes/class-listings-tab.php:125
 msgid "None of these records have a Discogs release linked yet — add a release ID first."
 msgstr ""
 
 #. translators: 1: number of releases with fetched price suggestions, 2: number of failed releases
-#: includes/class-listings-tab.php:143
+#: includes/class-listings-tab.php:149
 #, php-format
 msgid "Price suggestions fetched for %1$d release(s); %2$d failed."
 msgstr ""
 
-#: includes/class-listings-tab.php:157
+#: includes/class-listings-tab.php:163
 msgid "Select at least one record first."
 msgstr ""
 
 #. translators: 1: product name, 2: the validation errors for that product
-#: includes/class-listings-tab.php:202
+#: includes/class-listings-tab.php:208
 #, php-format
 msgid "%1$s: %2$s"
 msgstr ""
 
 #. translators: %s: product name
-#: includes/class-listings-tab.php:226
+#: includes/class-listings-tab.php:232
 #, php-format
 msgid "%s: creating the Discogs listing failed — see the log on the Sync tab for details."
 msgstr ""
 
 #. translators: %d: number of records skipped because they already have a Discogs listing
-#: includes/class-listings-tab.php:235
+#: includes/class-listings-tab.php:241
 #, php-format
 msgid "%d record already has a Discogs listing and was skipped."
 msgid_plural "%d records already have a Discogs listing and were skipped."
@@ -414,7 +420,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %d: number of Draft listings that would have been created
-#: includes/class-listings-tab.php:242
+#: includes/class-listings-tab.php:248
 #, php-format
 msgid "Practice mode: would create %d Draft listing — nothing was actually created on Discogs."
 msgid_plural "Practice mode: would create %d Draft listings — nothing was actually created on Discogs."
@@ -422,23 +428,39 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: 1: created count, 2: practice count, 3: invalid count, 4: failed count
-#: includes/class-listings-tab.php:248
+#: includes/class-listings-tab.php:254
 #, php-format
 msgid "Create drafts finished: %1$d created, %2$d practice, %3$d invalid, %4$d failed."
 msgstr ""
 
-#: includes/class-listings-tab.php:262
+#: includes/class-listings-tab.php:299
+msgid "No listable records with a Discogs release linked were found — nothing was queued."
+msgstr ""
+
+#: includes/class-listings-tab.php:304
+msgid "Everything eligible is already queued or listed — nothing new was added to the queue."
+msgstr ""
+
+#. translators: %d: number of records queued for background Draft creation
+#: includes/class-listings-tab.php:311
+#, php-format
+msgid "%d record queued for Draft creation — it is processed in the background at Discogs' speed limits; follow progress here and in the change log."
+msgid_plural "%d records queued for Draft creation — they are processed in the background at Discogs' speed limits; follow progress here and in the change log."
+msgstr[0] ""
+msgstr[1] ""
+
+#: includes/class-listings-tab.php:325
 msgid "Select at least one draft first."
 msgstr ""
 
 #. translators: %s: product name
-#: includes/class-listings-tab.php:301
+#: includes/class-listings-tab.php:364
 #, php-format
 msgid "%s: publishing the Discogs listing failed — see the log on the Sync tab for details."
 msgstr ""
 
 #. translators: %d: number of listings that would have been published
-#: includes/class-listings-tab.php:310
+#: includes/class-listings-tab.php:373
 #, php-format
 msgid "Practice mode: would publish %d listing — nothing was actually changed on Discogs."
 msgid_plural "Practice mode: would publish %d listings — nothing was actually changed on Discogs."
@@ -446,193 +468,348 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: 1: published count, 2: practice count, 3: skipped count, 4: failed count
-#: includes/class-listings-tab.php:316
+#: includes/class-listings-tab.php:379
 #, php-format
 msgid "Publish finished: %1$d now For Sale, %2$d practice, %3$d skipped, %4$d failed."
 msgstr ""
 
-#: includes/class-listings-tab.php:330
+#: includes/class-listings-tab.php:393
 msgid "Unknown product for the release search."
 msgstr ""
 
-#: includes/class-listings-tab.php:335
+#: includes/class-listings-tab.php:398
 msgid "Enter a search term first — artist and title work best."
 msgstr ""
 
-#: includes/class-listings-tab.php:349
+#: includes/class-listings-tab.php:412
 msgid "No releases found for that search — try fewer words."
 msgstr ""
 
 #. translators: %d: number of Discogs releases found
-#: includes/class-listings-tab.php:355
+#: includes/class-listings-tab.php:418
 #, php-format
 msgid "%d release found — pick the right pressing below."
 msgid_plural "%d releases found — pick the right pressing below."
 msgstr[0] ""
 msgstr[1] ""
 
-#: includes/class-listings-tab.php:371
+#: includes/class-listings-tab.php:434
 msgid "Invalid product or release for linking."
 msgstr ""
 
 #. translators: 1: Discogs release id, 2: product name
-#: includes/class-listings-tab.php:381
+#: includes/class-listings-tab.php:444
 #, php-format
 msgid "Release %1$d linked to \"%2$s\"."
 msgstr ""
 
-#: includes/class-listings-tab.php:506
+#: includes/class-listings-tab.php:568
 msgid "New listings are ALWAYS created as Draft first — review them here or on Discogs, then publish them deliberately. Practice mode prevents even the draft from being created."
 msgstr ""
 
-#: includes/class-listings-tab.php:520
+#: includes/class-listings-tab.php:582
 #: includes/class-sync-tab.php:156
 msgid "Practice mode is ON."
 msgstr ""
 
-#: includes/class-listings-tab.php:521
+#: includes/class-listings-tab.php:583
 msgid "Creating and publishing listings is only logged — nothing is sent to Discogs. Switch practice mode off on the Sync tab when you are ready to list for real."
 msgstr ""
 
-#: includes/class-listings-tab.php:528
+#: includes/class-listings-tab.php:590
 msgid "Live mode — listings are created on Discogs for real."
 msgstr ""
 
-#: includes/class-listings-tab.php:544
+#: includes/class-listings-tab.php:606
 msgid "Listing on Discogs needs a Discogs access token."
 msgstr ""
 
-#: includes/class-listings-tab.php:546
+#: includes/class-listings-tab.php:608
+#: includes/class-orders-tab.php:145
 #: includes/class-sync-tab.php:182
 msgid "Add one on the Settings tab."
 msgstr ""
 
 #. translators: %s: product name
-#: includes/class-listings-tab.php:573
+#: includes/class-listings-tab.php:635
 #, php-format
 msgid "Find the Discogs release for \"%s\""
 msgstr ""
 
-#: includes/class-listings-tab.php:582
+#: includes/class-listings-tab.php:644
 msgid "Search Discogs"
 msgstr ""
 
-#: includes/class-listings-tab.php:585
+#: includes/class-listings-tab.php:647
 msgid "Close search"
 msgstr ""
 
-#: includes/class-listings-tab.php:597
+#: includes/class-listings-tab.php:659
 msgid "Title"
 msgstr ""
 
-#: includes/class-listings-tab.php:598
+#: includes/class-listings-tab.php:660
 msgid "Year"
 msgstr ""
 
-#: includes/class-listings-tab.php:599
+#: includes/class-listings-tab.php:661
 msgid "Format"
 msgstr ""
 
-#: includes/class-listings-tab.php:600
+#: includes/class-listings-tab.php:662
 msgid "Cat#"
 msgstr ""
 
-#: includes/class-listings-tab.php:631
+#: includes/class-listings-tab.php:693
 msgid "Use this release"
 msgstr ""
 
-#: includes/class-listings-tab.php:721
+#: includes/class-listings-tab.php:794
 msgid "Records not yet on Discogs"
 msgstr ""
 
-#: includes/class-listings-tab.php:725
+#: includes/class-listings-tab.php:799
 msgid "Every in-stock record is already on Discogs — nothing to list."
 msgstr ""
 
-#: includes/class-listings-tab.php:739
-#: includes/class-listings-tab.php:923
+#: includes/class-listings-tab.php:813
+#: includes/class-listings-tab.php:1040
+#: includes/class-orders-tab.php:554
 msgid "Record"
 msgstr ""
 
-#: includes/class-listings-tab.php:741
+#: includes/class-listings-tab.php:815
 msgid "Shop price"
 msgstr ""
 
-#: includes/class-listings-tab.php:742
+#: includes/class-listings-tab.php:816
 msgid "Discogs release"
 msgstr ""
 
-#: includes/class-listings-tab.php:743
+#: includes/class-listings-tab.php:817
 msgid "Media"
 msgstr ""
 
-#: includes/class-listings-tab.php:744
+#: includes/class-listings-tab.php:818
 msgid "Sleeve"
 msgstr ""
 
-#: includes/class-listings-tab.php:745
+#: includes/class-listings-tab.php:819
 msgid "Discogs price"
 msgstr ""
 
-#: includes/class-listings-tab.php:746
+#: includes/class-listings-tab.php:820
 msgid "Suggestion"
 msgstr ""
 
-#: includes/class-listings-tab.php:763
+#: includes/class-listings-tab.php:837
 msgid "Save details"
 msgstr ""
 
-#: includes/class-listings-tab.php:764
+#: includes/class-listings-tab.php:838
 msgid "Get price suggestions"
 msgstr ""
 
-#: includes/class-listings-tab.php:765
+#: includes/class-listings-tab.php:839
 msgid "Create Discogs drafts for selected"
 msgstr ""
 
-#: includes/class-listings-tab.php:767
+#: includes/class-listings-tab.php:841
 msgid "Price suggestions are cached for at most 6 hours. Leave the Discogs price empty to list at the shop price."
 msgstr ""
 
-#: includes/class-listings-tab.php:802
+#. translators: %d: number of Draft creations still waiting in the background queue
+#: includes/class-listings-tab.php:860
+#, php-format
+msgid "Bulk run in progress: %d draft still queued. This page refreshes the count on reload."
+msgid_plural "Bulk run in progress: %d drafts still queued. This page refreshes the count on reload."
+msgstr[0] ""
+msgstr[1] ""
+
+#: includes/class-listings-tab.php:879
+msgid "Queue drafts for ALL listable records"
+msgstr ""
+
+#: includes/class-listings-tab.php:881
+msgid "Creates Drafts for every listable record that has a Discogs release linked — records without a release or with 'do not offer on Discogs' are skipped and logged. Nothing is published automatically."
+msgstr ""
+
+#: includes/class-listings-tab.php:883
+msgid "Practice mode is ON: the queue only produces log entries — nothing is created on Discogs."
+msgstr ""
+
+#: includes/class-listings-tab.php:919
 msgid "view"
 msgstr ""
 
-#: includes/class-listings-tab.php:804
+#: includes/class-listings-tab.php:921
 msgid "Find release"
 msgstr ""
 
 #. translators: 1: currency code, 2: suggested amount, 3: media condition abbreviation
-#: includes/class-listings-tab.php:844
+#: includes/class-listings-tab.php:961
 #, php-format
 msgid "Discogs suggests %1$s %2$s for %3$s"
 msgstr ""
 
-#: includes/class-listings-tab.php:907
+#: includes/class-listings-tab.php:1024
 msgid "Drafts ready to publish"
 msgstr ""
 
-#: includes/class-listings-tab.php:911
+#: includes/class-listings-tab.php:1028
 msgid "No drafts waiting."
 msgstr ""
 
-#: includes/class-listings-tab.php:924
+#: includes/class-listings-tab.php:1041
 #: includes/class-product-ui.php:60
 msgid "Discogs listing"
 msgstr ""
 
-#: includes/class-listings-tab.php:925
+#: includes/class-listings-tab.php:1042
+#: includes/class-orders-tab.php:555
 msgid "Price"
 msgstr ""
 
 #. translators: %d: Discogs listing id
-#: includes/class-listings-tab.php:951
+#: includes/class-listings-tab.php:1068
 #, php-format
 msgid "Draft #%d"
 msgstr ""
 
-#: includes/class-listings-tab.php:963
+#: includes/class-listings-tab.php:1080
 msgid "Publish selected drafts (For Sale)"
+msgstr ""
+
+#: includes/class-orders-tab.php:76
+msgid "Cache cleared — showing fresh Discogs orders."
+msgstr ""
+
+#: includes/class-orders-tab.php:131
+msgid "Recent orders"
+msgstr ""
+
+#: includes/class-orders-tab.php:143
+msgid "Discogs orders need a Discogs access token — showing shop orders only."
+msgstr ""
+
+#: includes/class-orders-tab.php:150
+msgid "Could not reach Discogs — showing shop orders only."
+msgstr ""
+
+#: includes/class-orders-tab.php:158
+msgid "Refresh Discogs orders"
+msgstr ""
+
+#: includes/class-orders-tab.php:160
+msgid "Discogs orders are cached for 5 minutes."
+msgstr ""
+
+#: includes/class-orders-tab.php:167
+msgid "No orders yet — this overview fills up as orders come in."
+msgstr ""
+
+#: includes/class-orders-tab.php:177
+msgid "Date"
+msgstr ""
+
+#: includes/class-orders-tab.php:178
+msgid "Channel"
+msgstr ""
+
+#: includes/class-orders-tab.php:179
+msgid "Order"
+msgstr ""
+
+#: includes/class-orders-tab.php:180
+msgid "Buyer"
+msgstr ""
+
+#: includes/class-orders-tab.php:181
+#: includes/class-vat-tab.php:517
+msgid "Items"
+msgstr ""
+
+#: includes/class-orders-tab.php:182
+msgid "Total"
+msgstr ""
+
+#: includes/class-orders-tab.php:183
+#: includes/class-sync-tab.php:213
+msgid "Status"
+msgstr ""
+
+#: includes/class-orders-tab.php:214
+msgid "Read-only overview — manage Discogs orders on Discogs, shop orders in WooCommerce."
+msgstr ""
+
+#: includes/class-orders-tab.php:222
+msgid "Discogs"
+msgstr ""
+
+#: includes/class-orders-tab.php:227
+msgid "Shop"
+msgstr ""
+
+#. translators: %d: number of additional items in the order beyond the first
+#: includes/class-orders-tab.php:361
+#, php-format
+msgid "+%d more"
+msgstr ""
+
+#: includes/class-orders-tab.php:385
+msgid "Insights"
+msgstr ""
+
+#: includes/class-orders-tab.php:390
+msgid "Last 30 days"
+msgstr ""
+
+#: includes/class-orders-tab.php:391
+msgid "Last 90 days"
+msgstr ""
+
+#: includes/class-orders-tab.php:396
+msgid "Shop orders"
+msgstr ""
+
+#: includes/class-orders-tab.php:401
+msgid "Shop revenue"
+msgstr ""
+
+#: includes/class-orders-tab.php:407
+msgid "Discogs orders"
+msgstr ""
+
+#: includes/class-orders-tab.php:412
+msgid "Discogs revenue"
+msgstr ""
+
+#: includes/class-orders-tab.php:422
+msgid "Discogs numbers are based on the latest 25 Discogs orders — the true totals over these windows may be higher."
+msgstr ""
+
+#: includes/class-orders-tab.php:426
+msgid "Shop numbers count processing and completed orders."
+msgstr ""
+
+#: includes/class-orders-tab.php:539
+msgid "Slow movers"
+msgstr ""
+
+#: includes/class-orders-tab.php:543
+msgid "No listed records in stock yet — nothing to show."
+msgstr ""
+
+#: includes/class-orders-tab.php:550
+msgid "Your ten longest-standing records — consider a price drop or a promotion."
+msgstr ""
+
+#: includes/class-orders-tab.php:556
+msgid "In stock since"
+msgstr ""
+
+#: includes/class-orders-tab.php:557
+msgid "Age"
 msgstr ""
 
 #: includes/class-product-ui.php:51
@@ -738,10 +915,6 @@ msgstr ""
 
 #: includes/class-sync-tab.php:210
 msgid "Last reconcile"
-msgstr ""
-
-#: includes/class-sync-tab.php:213
-msgid "Status"
 msgstr ""
 
 #: includes/class-sync-tab.php:234
@@ -1096,10 +1269,6 @@ msgstr ""
 
 #: includes/class-vat-tab.php:501
 msgid "Save carryover for next period"
-msgstr ""
-
-#: includes/class-vat-tab.php:517
-msgid "Items"
 msgstr ""
 
 #: includes/class-vat-tab.php:521

@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, import
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.3.0
+Stable tag: 0.4.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -29,7 +29,8 @@ RecordToko imports your Discogs marketplace inventory straight into WooCommerce,
 * Practice mode, on by default: the sync watches and logs everything but changes nothing until you switch it off — so you can see exactly what it would do first.
 * Per-record channel switch: mark any record "do not offer on Discogs" and the sync will never touch a listing for it.
 * VAT tools for second-hand sellers: margin-scheme support (correct no-VAT display with the mandatory legal mention per country), a margin report for your VAT return, purchase-price tracking, a small-business exemption mode and a turnover monitor.
-* List on Discogs: create Discogs listings straight from your shop products — always as a Draft first, through a review queue with Discogs' own price suggestions per condition, published only when you say so.
+* List on Discogs: create Discogs listings straight from your shop products — always as a Draft first, through a review queue with Discogs' own price suggestions per condition, published only when you say so. Need to list hundreds? One click queues Draft creation for your whole listable stock, processed in the background within Discogs' speed limits.
+* An Orders dashboard: your latest Discogs and shop orders side by side (read-only), 30/90-day totals per channel, and your ten longest-standing records so slow movers get noticed.
 * Shipping weight: the plugin reads the `weight` column from the Discogs inventory CSV (always in grams) and sets it on the WooCommerce product, converted to whatever weight unit your store is configured for (Settings → Products → General). If a listing's weight is blank, a weight you set by hand in WooCommerce is left untouched. The `format_quantity` ("counts as") column is stored as product meta for future shipping-class rules.
 
 **What you can do with it**
@@ -90,6 +91,12 @@ RecordToko imports your Discogs marketplace inventory straight into WooCommerce,
 * Records added by hand link to the Discogs catalogue with a built-in release search — no release number hunting.
 * Publishing is a separate, deliberate step: review your Drafts (in the plugin or on Discogs) and put them up for sale per record or in bulk.
 * Practice mode covers this too: while it is on, nothing is created on Discogs at all.
+
+*Keeping an eye on the business*
+
+* The Orders tab shows your newest Discogs and shop orders in one combined list — date, channel, buyer, items, total — without leaving WordPress. Managing them stays where it belongs: on Discogs and in WooCommerce.
+* Simple 30- and 90-day totals per channel show where your records actually sell.
+* The slow-movers list surfaces your ten longest-standing records, so you know what could use a price drop or a promotion.
 
 *Getting the VAT right*
 
@@ -170,6 +177,10 @@ The unmodified inventory export from Discogs (Marketplace - Export inventory). D
 
 The plugin throttles itself well below the official limits and pauses automatically when Discogs asks it to. Large imports simply take a little longer; adding a personal access token doubles your speed.
 
+= Will RecordToko support other marketplaces, like eBay? =
+
+Maybe — that depends on you. eBay is technically feasible (each seller would use their own free eBay developer keys, just like the Discogs token — no middleman, no costs). Vinted sadly has no open API, so that one is out of our hands for now. If you want eBay support, say so in the support forum: the next channel gets built when enough sellers ask for it.
+
 = Why is a dry run mandatory? =
 
 Because importing hundreds of records can create or overwrite a lot of products at once, the plugin always shows you a full preview — what will be created, what will be updated, what will be skipped, and any errors — before anything is written to your store. You confirm explicitly before the real import runs.
@@ -185,8 +196,12 @@ Because importing hundreds of records can create or overwrite a lot of products 
 7. The VAT tab: margin-scheme settings, the margin report and the five-country reference.
 8. Margin-scheme products show the mandatory mention instead of a VAT amount — on the product page and the order confirmation.
 9. The List on Discogs tab: pick conditions, compare with Discogs price suggestions and create Draft listings — publishing stays a deliberate step.
+10. The Orders dashboard: your latest Discogs and shop orders side by side, per-channel totals and your slowest movers.
 
 == Upgrade Notice ==
+
+= 0.4.0 =
+Bulk Draft creation for your whole stock, a combined Discogs+shop Orders dashboard with per-channel totals, and a slow-movers list. Practice mode still guards everything.
 
 = 0.3.0 =
 List your shop records on Discogs (Draft-first, with price suggestions) and lock hand-set prices against re-imports. Practice mode still protects everything.
@@ -198,6 +213,12 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.4.0 - 2026-08-26 =
+* Bulk listing: queue Draft creation for every listable record in one click — processed in the background, one record at a time, within Discogs' rate limits; records without a linked release are skipped and logged.
+* New Orders tab: your latest Discogs and shop orders combined in one read-only overview, with 30/90-day order counts and revenue per channel.
+* Slow movers: the ten records that have been in stock the longest, with their age.
+* New FAQ: which marketplace next? Voting happens in the support forum (eBay is the frontrunner; Vinted has no open API).
 
 = 0.3.0 - 2026-08-26 =
 * New "List on Discogs" tab: create Discogs listings from shop products — always as Draft first, with a review queue, per-condition price suggestions from Discogs, a built-in release search for hand-added records, and separate deliberate publishing (per record or in bulk).

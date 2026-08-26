@@ -90,7 +90,7 @@ class RecordToko_Admin {
             wp_die( esc_html__( 'You do not have permission to access this page.', 'recordtoko' ) );
         }
 
-        $valid = array( 'settings', 'import', 'listings', 'sync', 'vat' );
+        $valid = array( 'settings', 'import', 'listings', 'orders', 'sync', 'vat' );
         $tab   = 'settings'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only view switch, no state change.
         if ( isset( $_GET['tab'] ) && in_array( $_GET['tab'], $valid, true ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
             $tab = sanitize_key( wp_unslash( $_GET['tab'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
@@ -101,6 +101,9 @@ class RecordToko_Admin {
                 break;
             case 'listings':
                 $notices = RecordToko_Listings_Tab::handle_actions();
+                break;
+            case 'orders':
+                $notices = RecordToko_Orders_Tab::handle_actions();
                 break;
             case 'sync':
                 $notices = RecordToko_Sync_Tab::handle_actions();
@@ -137,6 +140,9 @@ class RecordToko_Admin {
             case 'listings':
                 RecordToko_Listings_Tab::render();
                 break;
+            case 'orders':
+                RecordToko_Orders_Tab::render();
+                break;
             case 'sync':
                 RecordToko_Sync_Tab::render();
                 break;
@@ -154,6 +160,7 @@ class RecordToko_Admin {
             'settings' => __( 'Settings', 'recordtoko' ),
             'import'   => __( 'Import', 'recordtoko' ),
             'listings' => __( 'List on Discogs', 'recordtoko' ),
+            'orders'   => __( 'Orders', 'recordtoko' ),
             'sync'     => __( 'Sync', 'recordtoko' ),
             'vat'      => __( 'VAT', 'recordtoko' ),
         );
