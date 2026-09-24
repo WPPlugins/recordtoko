@@ -8,6 +8,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 class RecordToko_Sync_Scheduler {
     const POLL_HOOK      = 'recordtoko_poll_orders';
     const RECONCILE_HOOK = 'recordtoko_reconcile';
+    const SNAPSHOT_HOOK  = 'recordtoko_snapshot';
     const GROUP          = 'recordtoko';
 
     public static function init(): void {
@@ -21,10 +22,17 @@ class RecordToko_Sync_Scheduler {
 
     /** Single source of truth for the sync settings and their defaults. */
     public static function sync_settings(): array {
+        $stored = (array) get_option( 'recordtoko_sync_settings', array() );
+        // 0.5.0 split practice mode per direction. Installs from before that
+        // inherit their old single switch, so an update never changes behaviour.
+        if ( ! isset( $stored['practice_pull'] ) ) {
+            $stored['practice_pull'] = isset( $stored['practice'] ) ? (string) $stored['practice'] : '1';
+        }
         return wp_parse_args(
-            (array) get_option( 'recordtoko_sync_settings', array() ),
+            $stored,
             array(
-                'practice'     => '1', // practice mode ON by default: log everything, write nothing.
+                'practice'      => '1', // Discogs writes: log only (ON by default)
+                'practice_pull' => '1', // shop stock changes from Discogs: log only (ON by default)
                 'enabled_pull' => '1', // Discogs -> shop (orders + reconcile)
                 'enabled_push' => '1', // shop -> Discogs (pause listing on sale)
                 'price_push'   => '0', // shop price changes -> Discogs (off: price rules lead)
@@ -57,6 +65,11 @@ class RecordToko_Sync_Scheduler {
         if ( false === as_has_scheduled_action( self::RECONCILE_HOOK, array(), self::GROUP ) ) {
             as_schedule_recurring_action( time() + DAY_IN_SECONDS, DAY_IN_SECONDS, self::RECONCILE_HOOK, array(), self::GROUP, true );
         }
+        // Daily restore point, scheduled an hour before the reconcile so the
+        // snapshot shows the state the reconcile started from.
+        if ( false === as_has_scheduled_action( self::SNAPSHOT_HOOK, array(), self::GROUP ) ) {
+            as_schedule_recurring_action( time() + DAY_IN_SECONDS - HOUR_IN_SECONDS, DAY_IN_SECONDS, self::SNAPSHOT_HOOK, array(), self::GROUP, true );
+        }
     }
 
     public static function unschedule(): void {
@@ -65,6 +78,7 @@ class RecordToko_Sync_Scheduler {
         }
         as_unschedule_all_actions( self::POLL_HOOK, array(), self::GROUP );
         as_unschedule_all_actions( self::RECONCILE_HOOK, array(), self::GROUP );
+        as_unschedule_all_actions( self::SNAPSHOT_HOOK, array(), self::GROUP );
         delete_option( 'recordtoko_sync_interval_applied' );
     }
 
@@ -109,8 +123,9 @@ class RecordToko_Sync_Scheduler {
                 $c['logger']->log( '-', 'sync-error', 'Reconcile skipped: could not determine the Discogs username.' );
                 return;
             }
-            $c['reconciler']->run( $username );
+            $summary = $c['reconciler']->run( $username );
             $state->set( 'last_reconcile', gmdate( 'c' ) );
+            $state->set( 'shop_sold_open', (string) (int) ( $summary['shop_sold_open'] ?? 0 ) );
         } catch ( \Throwable $e ) {
             $c['logger']->log( '-', 'sync-error', 'Reconcile failed: ' . $e->getMessage() );
         } finally {

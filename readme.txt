@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, import
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.4.1
+Stable tag: 0.5.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -25,7 +25,8 @@ RecordToko imports your Discogs marketplace inventory straight into WooCommerce,
 * A dry-run preview is mandatory before anything is written — see exactly what will be created, updated, or skipped, and review any errors, before a single product changes.
 * A change log records every create/update action so you can see what happened and when.
 * Your own product photos always take priority — the plugin never overwrites a photo you added yourself with a Discogs cover image.
-* Two-way sync: a sale on Discogs sets your shop stock to 0 within minutes, and a paid shop order takes the record offline on Discogs (reversibly). A daily reconciliation repairs any drift.
+* Two-way sync that understands copies: your shop stock follows the number of copies on each Discogs listing. A sale on Discogs lowers the shop stock by one within minutes; a paid shop order lowers the Discogs quantity (or takes a single-copy listing offline, reversibly). A daily reconciliation repairs any drift.
+* Sold is sold: the plugin never puts a record back on sale by itself. Stock only goes up when the number of copies on Discogs goes up — because you added or relisted them.
 * Practice mode, on by default: the sync watches and logs everything but changes nothing until you switch it off — so you can see exactly what it would do first.
 * Per-record channel switch: mark any record "do not offer on Discogs" and the sync will never touch a listing for it.
 * VAT tools for second-hand sellers: margin-scheme support (correct no-VAT display with the mandatory legal mention per country), a margin report for your VAT return, purchase-price tracking, a small-business exemption mode and a turnover monitor.
@@ -77,9 +78,11 @@ RecordToko imports your Discogs marketplace inventory straight into WooCommerce,
 
 *Keeping both channels in sync*
 
-* Sold on Discogs? The order poll (every 5 minutes by default) sets the shop stock to 0, so the record cannot be sold twice.
-* Sold in your shop? The Discogs listing is set to Draft — off the marketplace, but reversible. If the shop order is cancelled or refunded, the listing comes back automatically. Prefer permanent deletion? That is a separate, explicit option.
+* Sold on Discogs? The order poll (every 5 minutes by default) lowers the shop stock by one copy, so the record cannot be sold twice. When the last copy sells, the listing is done on Discogs and the plugin unlinks it — the record can be listed again the moment stock returns.
+* Sold in your shop? For a single-copy listing the Discogs listing is set to Draft — off the marketplace, but reversible; a cancelled or refunded shop order brings it back. For a multi-copy listing the plugin tries to lower the Discogs quantity and checks the result; if Discogs does not accept that (its API does not officially support it), you get a clear reminder to lower it by hand — and the daily reconciliation notices when you have.
+* Sold is sold: a record you sold or took off sale in the shop is never restocked by an import or a reconciliation. Only a higher number of copies on Discogs — added by you — raises the stock. Returns work the same way: put the copy back in stock yourself and the plugin follows.
 * A daily reconciliation compares your whole Discogs inventory with the shop and repairs any difference — it also catches sales that happened while the plugin was in practice mode.
+* A daily restore point saves stock, price and status of every RecordToko record for 14 days; one click puts them back (it never touches Discogs).
 * Double sale in the same window? Stock never goes negative; the first paid order wins, the conflict is logged prominently and you decide about the other order yourself. RecordToko never cancels a Discogs order on its own.
 * Optionally push shop price changes to Discogs (off by default — the price rules stay in charge unless you say otherwise).
 * Everything the sync does — or, in practice mode, would do — is written to the change log.
@@ -159,7 +162,11 @@ Only when you ask it to, and never by surprise. The sync starts in practice mode
 
 = What is practice mode? =
 
-A safety net, on by default. In practice mode the sync runs exactly as it would live — polling Discogs orders, reacting to shop sales — but writes nothing: not to Discogs and not to your stock. Every action it would have taken is written to the change log with a "(practice mode)" marker, so you can watch it for a few days and switch it off when you trust what you see.
+A safety net, on by default and separate per direction. "Practice mode — Discogs" means RecordToko never writes to Discogs; "practice mode — shop stock" means Discogs sales and the daily reconciliation do not change your stock. In both cases every action it would have taken is written to the change log with a "(practice mode)" marker. Start by switching off the shop-stock one: it only touches your own shop, and while it is on, records sold on Discogs stay for sale in your shop — wp-admin warns you about that.
+
+= I sell several copies of the same record. Does that work? =
+
+Yes. RecordToko reads the number of copies on each Discogs listing and keeps the shop stock in step with it: one Discogs sale = one copy less in the shop, one shop sale = one copy less on Discogs (lowered automatically where Discogs allows it, otherwise with a reminder). Returned records or extra copies: raise the stock yourself, or raise the quantity on Discogs, and the other side follows.
 
 = Does RecordToko handle VAT for second-hand records? =
 
@@ -200,6 +207,9 @@ Because importing hundreds of records can create or overwrite a lot of products 
 
 == Upgrade Notice ==
 
+= 0.5.0 =
+Sync now follows the number of copies per Discogs listing and never restocks a sold record by itself. Practice mode is split per direction; both stay on after the update — review the Sync tab. Daily restore points added.
+
 = 0.4.1 =
 Small polish: the Listen tab with YouTube previews is now optional (Settings).
 
@@ -216,6 +226,15 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.5.0 - 2026-09-24 =
+* Copies: the sync reads the quantity of every Discogs listing; a Discogs sale lowers the shop stock by one instead of to zero; a shop sale lowers the Discogs quantity where Discogs accepts it and otherwise asks you to (single-copy listings are still set to Draft).
+* Sold is sold: imports and the daily reconciliation never raise the stock of a record you sold or took off sale in the shop; stock only rises when the number of copies on Discogs rises. Existing shop stock is taken as the truth on the first run after this update.
+* Listings that sold out on Discogs are unlinked from the product, so a returned or restocked record can be listed again.
+* Practice mode split per direction (Discogs writes / shop stock), with an admin-wide warning while Discogs sales are not applied and a list of shop sales not yet reflected on Discogs.
+* Daily restore points (stock, price, status; 14 days) with one-click restore and CSV download.
+* Imports understand both Discogs inventory export formats, including the newer one with condition codes.
+* Fix: products listed from the shop without an RTK SKU are now found by the sync.
 
 = 0.4.1 - 2026-08-26 =
 * The "Listen" tab (YouTube previews from the Discogs release) can now be switched off under Settings; it stays on by default.

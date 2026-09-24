@@ -28,6 +28,7 @@ class ImportRunner {
                 if ( $existing && ! empty( $existing['has_own_photo'] ) ) {
                     unset( $def['image_url'] ); // fotoprioriteit: eigen foto wint altijd
                 }
+                $def = $this->decideStock( $sku, $def, $existing );
                 if ( $dryRun ) {
                     $this->log->log( $sku, 'would-' . $action, $def['name'] );
                 } elseif ( $existing ) {
@@ -45,5 +46,56 @@ class ImportRunner {
             }
         }
         return $sum;
+    }
+
+    /**
+     * Exemplarenmodel: bepaalt $def['stock'] vóór create/update.
+     *
+     * N = Discogs-aantal (quantity); alleen een For Sale-listing (status publish)
+     * telt mee, anders is de doelvoorraad 0. Doelvoorraad = max( 0, N − pending ).
+     *
+     * Dezelfde verrekening als ReconcileRunner: een daling van N die niet door
+     * gepolde Discogs-verkopen (sales_since) verklaard wordt, betekent dat de
+     * verkoper shopverkopen op Discogs verwerkt heeft — pending gaat evenveel
+     * omlaag vóór de doelvoorraad berekend wordt.
+     *
+     * "Verkocht is verkocht": de shopvoorraad wordt alleen verhóógd als N op
+     * Discogs echt gestegen is boven het laatst gelezen aantal. Is de listing nog
+     * nooit gelezen (last_qty 0), dan houden we de bestaande voorraad aan (de
+     * verzoening initialiseert pending). Verlagen mag altijd.
+     *
+     * De bookkeeping (pending, last_qty, sales_since) is van de verzoening; de
+     * import leest haar alleen. Voor een bestaand product stuurt de import dus
+     * géén last_qty mee: bij 0 moet de first-read van de reconcile nog kunnen
+     * draaien, en een vers last_qty zónder bijgewerkte pending/sales_since zou
+     * de volgende verzoening op het verkeerde been zetten. Alleen een nieuw
+     * product start met last_qty = N (de store zet pending op 0).
+     */
+    private function decideStock( string $sku, array $def, ?array $existing ): array {
+        $n      = (int) $def['quantity'];
+        $target = 'publish' === $def['status'] ? $n : 0;
+        if ( ! $existing ) {
+            $def['stock']    = $target;
+            $def['last_qty'] = $n;
+            return $def;
+        }
+        $current    = (int) ( $existing['stock'] ?? 0 );
+        $lastQty    = max( 0, (int) ( $existing['last_qty'] ?? 0 ) );
+        $pending    = max( 0, (int) ( $existing['pending'] ?? 0 ) );
+        $salesSince = max( 0, (int) ( $existing['sales_since'] ?? 0 ) );
+        if ( $lastQty > 0 ) {
+            $adjustment = max( 0, ( $lastQty - $n ) - $salesSince );
+            $pending    = max( 0, $pending - $adjustment );
+        }
+        $target = max( 0, $target - $pending );
+        if ( $target > $current && ! ( $lastQty > 0 && $n > $lastQty ) ) {
+            $target = $current;
+            $this->log->log( $sku, 'import-hold', sprintf( 'shop stock kept at %d — %s', $current, 0 === $lastQty
+                ? sprintf( 'listing never read before; reconcile will initialise pending to %d', max( 0, $n - $current ) )
+                : 'Discogs quantity did not rise (sold is sold)' ) );
+        }
+        $def['stock'] = $target;
+        unset( $def['last_qty'] );
+        return $def;
     }
 }

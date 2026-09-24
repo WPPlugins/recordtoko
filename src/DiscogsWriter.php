@@ -38,7 +38,8 @@ class DiscogsWriter {
                 $this->log->log( $sku, 'sync-skip', 'already draft' );
                 return 'skip';
             }
-            $detail = 'shop sale — listing set to Draft';
+            $copies = $this->quantity( $listing );
+            $detail = sprintf( 'shop sale — listing set to Draft (%d %s)', $copies, 1 === $copies ? 'copy' : 'copies' );
             if ( $this->practice ) {
                 $this->log->log( $sku, 'end-listing (practice mode)', $detail );
                 return 'practice';
@@ -51,6 +52,84 @@ class DiscogsWriter {
         } catch ( \RuntimeException $e ) {
             return $this->fail( $sku, $e );
         }
+    }
+
+    /**
+     * Shop sale of one copy of a multi-copy listing: lower the Discogs
+     * quantity so the listing stays For Sale with the remaining copies.
+     *
+     * The Discogs API does not document a quantity parameter on the edit
+     * endpoint, so this is a try-and-verify: after the write the listing is
+     * re-read, and only a matching quantity counts as success. Anything else
+     * is reported as 'unsupported' with a sync-attention entry so the seller
+     * can lower it by hand — never silently assumed.
+     */
+    public function lowerQuantity( int $listingId, int $newQty, int $productId ): string {
+        $sku    = 'RTK-' . $listingId;
+        $newQty = max( 0, $newQty );
+        try {
+            $listing = $this->client->getListing( $listingId );
+            $status  = (string) ( $listing['status'] ?? '' );
+            if ( 'For Sale' !== $status ) {
+                $this->log->log( $sku, 'sync-skip', sprintf( 'status "%s" is not For Sale — quantity not lowered', $status ) );
+                return 'skip';
+            }
+            $current = $this->quantity( $listing );
+            if ( $newQty >= $current ) {
+                // Lowering only: never raise a listing's quantity through this path, and skip a no-op edit.
+                $this->log->log( $sku, 'sync-skip', sprintf( 'listing %d holds %d, target %d is not lower — quantity left untouched', $listingId, $current, $newQty ) );
+                return 'skip';
+            }
+            if ( $this->practice ) {
+                $this->log->log( $sku, 'quantity-push (practice mode)', sprintf( 'would lower quantity of listing %d from %d to %d', $listingId, $current, $newQty ) );
+                return 'practice';
+            }
+            $fields             = $this->editFields( $listing, $productId, $status );
+            $fields['quantity'] = $newQty;
+            $this->client->editListing( $listingId, $fields );
+
+            $after    = $this->client->getListing( $listingId );
+            $afterQty = (int) ( $after['quantity'] ?? -1 );
+            if ( $afterQty === $newQty ) {
+                $this->log->log( $sku, 'quantity-push', sprintf( 'quantity of listing %d lowered %d → %d', $listingId, $current, $newQty ) );
+                return 'ok';
+            }
+            $still = $afterQty >= 0 ? $afterQty : $current;
+            $this->log->log( $sku, 'sync-attention', sprintf( 'Discogs did not accept a quantity change for listing %d (still %d) — lower it to %d by hand', $listingId, $still, $newQty ) );
+            return 'unsupported';
+        } catch ( RateLimitedException $e ) {
+            throw $e; // hard rate-limit: abort the whole batch, do not keep hammering
+        } catch ( \RuntimeException $e ) {
+            return $this->fail( $sku, $e );
+        }
+    }
+
+    /**
+     * Lowers a listing's quantity BY a number of copies, measured against the
+     * quantity Discogs reports right now — not against a stored value. If the
+     * seller added copies on Discogs in the meantime, those are kept.
+     *
+     * @return array{outcome:string,quantity:int} outcome as lowerQuantity();
+     *         quantity = the listing's copies after this call (fresh on skip/
+     *         unsupported, target on ok, -1 when Discogs could not be read)
+     */
+    public function lowerQuantityBy( int $listingId, int $by, int $productId ): array {
+        $sku = 'RTK-' . $listingId;
+        if ( $by <= 0 ) {
+            $this->log->log( $sku, 'sync-skip', 'nothing to lower (no open shop-side removals)' );
+            return array( 'outcome' => 'skip', 'quantity' => -1 );
+        }
+        try {
+            $listing = $this->client->getListing( $listingId );
+        } catch ( RateLimitedException $e ) {
+            throw $e;
+        } catch ( \RuntimeException $e ) {
+            return array( 'outcome' => $this->fail( $sku, $e ), 'quantity' => -1 );
+        }
+        $current = $this->quantity( $listing );
+        $target  = max( 0, $current - $by );
+        $outcome = $this->lowerQuantity( $listingId, $target, $productId );
+        return array( 'outcome' => $outcome, 'quantity' => 'ok' === $outcome ? $target : $current );
     }
 
     /** Shop order cancelled or refunded: put the Draft listing back on sale. */
@@ -149,6 +228,11 @@ class DiscogsWriter {
             $fields['sleeve_condition'] = (string) $listing['sleeve_condition'];
         }
         return $fields;
+    }
+
+    /** Number of copies the listing holds; Discogs omits the field for single-copy listings, so default 1. */
+    private function quantity( array $listing ): int {
+        return (int) ( $listing['quantity'] ?? 1 );
     }
 
     /** Price in the seller's own currency: original_price.value when present, price.value otherwise. */

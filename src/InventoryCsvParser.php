@@ -3,7 +3,51 @@ namespace RecordToko;
 
 // phpcs:disable WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.WP.AlternativeFunctions.file_system_operations_fwrite, WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- php://memory stream used purely for fgetcsv parsing of an in-memory string; no filesystem is touched.
 // phpcs:disable WordPress.Security.EscapeOutput.ExceptionNotEscaped -- exception messages carry CSV field values as plain data; the admin layer escapes them with esc_html() before display.
+/**
+ * Parses a Discogs inventory export into a uniform row structure.
+ *
+ * Two export layouts exist in the wild:
+ *  - the classic one (columns such as status, weight, comments, currency, with
+ *    human-readable values like "For Sale" and "Near Mint (NM or M-)"), and
+ *  - the 2024+ one (weight_grams, public_notes, currency_id, and upper-case
+ *    codes like FOR_SALE / NEAR_MINT).
+ *
+ * The new layout is detected on the header line and normalised to the classic
+ * column names and values before the shared row builder runs, so callers see
+ * exactly the same rows whichever export they were given.
+ */
 class InventoryCsvParser {
+    /** Header columns that exist only in the 2024+ export; any one of them marks the new layout. */
+    private const NEW_FORMAT_MARKERS = array( 'weight_grams', 'public_notes', 'currency_id' );
+
+    /** 2024+ status codes → classic status labels. Unknown codes pass through unchanged. */
+    private const STATUS_CODES = array(
+        'FOR_SALE'  => 'For Sale',
+        'DRAFT'     => 'Draft',
+        'SOLD'      => 'Sold',
+        'EXPIRED'   => 'Expired',
+        // Rare in an export, but named the way the API (and ReconcileRunner) name them.
+        'DELETED'   => 'Deleted',
+        'SUSPENDED' => 'Suspended',
+        'VIOLATION' => 'Violation',
+    );
+
+    /** 2024+ condition codes → full Discogs grade names. Unknown codes pass through unchanged. */
+    private const CONDITION_CODES = array(
+        'MINT'           => 'Mint (M)',
+        'NEAR_MINT'      => 'Near Mint (NM or M-)',
+        'VERY_GOOD_PLUS' => 'Very Good Plus (VG+)',
+        'VERY_GOOD'      => 'Very Good (VG)',
+        'GOOD_PLUS'      => 'Good Plus (G+)',
+        'GOOD'           => 'Good (G)',
+        'FAIR'           => 'Fair (F)',
+        'POOR'           => 'Poor (P)',
+        // Sleeve-only grades.
+        'GENERIC'        => 'Generic',
+        'NOT_GRADED'     => 'Not Graded',
+        'NO_COVER'       => 'No Cover',
+    );
+
     public function parse( string $csvText ): array {
         $handle = fopen( 'php://memory', 'r+' );
         fwrite( $handle, $csvText );
@@ -12,11 +56,15 @@ class InventoryCsvParser {
         if ( false === $header || ! in_array( 'release_id', $header, true ) || ! in_array( 'listing_id', $header, true ) ) {
             throw new CsvFormatException( 'CSV is missing required columns listing_id/release_id.' );
         }
-        $rows = array();
+        $isNewFormat = $this->isNewFormat( $header );
+        $rows        = array();
         while ( ( $cols = fgetcsv( $handle, 0, ',', '"', '\\' ) ) !== false ) {
             if ( array( null ) === $cols ) { continue; }
             $cols = array_slice( $cols, 0, count( $header ) );
             $r = array_combine( $header, array_pad( $cols, count( $header ), '' ) );
+            if ( $isNewFormat ) {
+                $r = $this->normalizeNewFormatRow( $r );
+            }
             $rawPrice = trim( $r['price'] ?? '' );
             if ( '' !== $rawPrice && ! preg_match( '/^\d+(\.\d{1,2})?$/', $rawPrice ) ) {
                 // Komma-decimalen ("9,99") of duizendtallen ("1.234,56") zouden door een
@@ -35,10 +83,55 @@ class InventoryCsvParser {
                 'location'         => $r['location'] ?? '',
                 'weight'           => $this->parseNullableFloat( $r['weight'] ?? '' ),
                 'format_quantity'  => $this->parseNullableInt( $r['format_quantity'] ?? '' ),
+                // Copies offered under this listing; exports before 2022 have no column → 1.
+                'quantity'         => max( 0, (int) ( $this->parseNullableInt( $r['quantity'] ?? '' ) ?? 1 ) ),
             );
         }
         fclose( $handle );
         return $rows;
+    }
+
+    private function isNewFormat( array $header ): bool {
+        foreach ( self::NEW_FORMAT_MARKERS as $marker ) {
+            if ( in_array( $marker, $header, true ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Rewrites a 2024+ row into the classic column names and values, so the
+     * row builder in parse() needs no knowledge of the new layout. Columns the
+     * classic layout never had (selling_fee, created_at, title, ...) are dropped.
+     *
+     * currency_id is a numeric identifier whose mapping Discogs does not
+     * document, so currency stays unknown ('') unless the file also carries a
+     * literal 'currency' column.
+     */
+    private function normalizeNewFormatRow( array $r ): array {
+        return array(
+            'listing_id'       => $r['listing_id'] ?? '',
+            'release_id'       => $r['release_id'] ?? '',
+            'price'            => $r['price'] ?? '',
+            'currency'         => $r['currency'] ?? '',
+            'media_condition'  => $this->conditionName( $r['media_condition'] ?? '' ),
+            'sleeve_condition' => $this->conditionName( $r['sleeve_condition'] ?? '' ),
+            'status'           => $this->statusName( $r['status'] ?? '' ),
+            'comments'         => $r['public_notes'] ?? '',
+            'location'         => $r['location'] ?? '',
+            'weight'           => $r['weight_grams'] ?? '',
+            'format_quantity'  => $r['format_quantity'] ?? '',
+            'quantity'         => $r['quantity'] ?? '',
+        );
+    }
+
+    private function statusName( string $code ): string {
+        return self::STATUS_CODES[ strtoupper( trim( $code ) ) ] ?? $code;
+    }
+
+    private function conditionName( string $code ): string {
+        return self::CONDITION_CODES[ strtoupper( trim( $code ) ) ] ?? $code;
     }
 
     /**

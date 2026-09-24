@@ -32,7 +32,17 @@ class RecordToko_Sync_Tab {
         'relist',
         'price-push',
         'delete-listing',
+        'quantity-push',
+        'reconcile-init',
+        'listing-detached',
+        'import-hold',
+        'sync-attention',
+        'snapshot',
+        'restore',
     );
+
+    /** Maximum number of products shown in the "Unreflected shop sales" table. */
+    const UNREFLECTED_CAP = 50;
 
     /* ------------------------------------------------------------------ */
     /* POST handling                                                      */
@@ -45,6 +55,7 @@ class RecordToko_Sync_Tab {
      */
     public static function handle_actions(): array {
         $notices = array();
+        $notices = array_merge( $notices, RecordToko_Restore_Points::handle_actions() );
 
         // phpcs:disable WordPress.Security.NonceVerification.Missing -- isset() checks below only route to the matching handler; each handler verifies its own nonce via check_admin_referer() before processing anything.
         if ( isset( $_POST['recordtoko_sync_settings_nonce'] ) ) {
@@ -78,12 +89,13 @@ class RecordToko_Sync_Tab {
         }
 
         $settings = array(
-            'practice'     => isset( $_POST['recordtoko_practice'] ) ? '1' : '0',
-            'enabled_pull' => isset( $_POST['recordtoko_enabled_pull'] ) ? '1' : '0',
-            'enabled_push' => isset( $_POST['recordtoko_enabled_push'] ) ? '1' : '0',
-            'price_push'   => isset( $_POST['recordtoko_price_push'] ) ? '1' : '0',
-            'delete_mode'  => isset( $_POST['recordtoko_delete_mode'] ) ? '1' : '0',
-            'interval'     => $interval,
+            'practice'      => isset( $_POST['recordtoko_practice'] ) ? '1' : '0',
+            'practice_pull' => isset( $_POST['recordtoko_practice_pull'] ) ? '1' : '0',
+            'enabled_pull'  => isset( $_POST['recordtoko_enabled_pull'] ) ? '1' : '0',
+            'enabled_push'  => isset( $_POST['recordtoko_enabled_push'] ) ? '1' : '0',
+            'price_push'    => isset( $_POST['recordtoko_price_push'] ) ? '1' : '0',
+            'delete_mode'   => isset( $_POST['recordtoko_delete_mode'] ) ? '1' : '0',
+            'interval'      => $interval,
         );
         update_option( 'recordtoko_sync_settings', $settings, false );
 
@@ -143,26 +155,47 @@ class RecordToko_Sync_Tab {
         self::render_status_block();
         self::render_settings_form( $settings );
         self::render_run_now_forms();
+        self::render_unreflected_block();
         self::render_conflicts_block();
         self::render_activity_block();
+
+        RecordToko_Restore_Points::render_section();
     }
 
-    /** Prominent yellow banner while practice mode is on; subtle green line when live. */
+    /**
+     * One line per direction. Shop-stock practice mode is the dangerous
+     * one (records sold on Discogs stay for sale here), so it gets the
+     * prominent yellow treatment; Discogs practice mode is harmless and
+     * shown in grey. Both off: a single green line.
+     */
     private static function render_practice_banner( array $settings ): void {
-        if ( '1' === $settings['practice'] ) {
+        $practice_pull = '1' === ( $settings['practice_pull'] ?? '1' );
+        $practice      = '1' === ( $settings['practice'] ?? '1' );
+
+        if ( ! $practice_pull && ! $practice ) {
             ?>
-            <div class="notice notice-warning" style="border-left-width: 6px; border-left-color: #dba617; background: #fcf9e8; padding: 12px 16px;">
-                <p style="font-size: 14px; margin: 0;">
-                    <strong><?php esc_html_e( 'Practice mode is ON.', 'recordtoko' ); ?></strong>
-                    <?php esc_html_e( 'RecordToko watches and logs everything but changes nothing — not on Discogs and not in your stock. Review the activity below, then switch practice mode off when you trust what you see.', 'recordtoko' ); ?>
-                </p>
-            </div>
+            <p style="color: #008a20; font-weight: 600;"><?php esc_html_e( 'Live in both directions.', 'recordtoko' ); ?></p>
             <?php
             return;
         }
-        ?>
-        <p style="color: #008a20; font-weight: 600;"><?php esc_html_e( 'Live sync is active.', 'recordtoko' ); ?></p>
-        <?php
+
+        if ( $practice_pull ) {
+            ?>
+            <div class="notice notice-warning" style="border-left-width: 6px; border-left-color: #dba617; background: #fcf9e8; padding: 12px 16px;">
+                <p style="font-size: 14px; margin: 0;">
+                    <strong><?php esc_html_e( 'Shop stock is in practice mode — Discogs sales are NOT applied to your stock.', 'recordtoko' ); ?></strong>
+                </p>
+            </div>
+            <?php
+        }
+
+        if ( $practice ) {
+            ?>
+            <div class="notice" style="border-left-width: 6px; border-left-color: #8c8f94; background: #f6f7f7; padding: 8px 16px;">
+                <p style="margin: 0; color: #50575e;"><?php esc_html_e( 'Discogs writes are in practice mode (nothing is sent to Discogs).', 'recordtoko' ); ?></p>
+            </div>
+            <?php
+        }
     }
 
     /** Warns when the token or Action Scheduler is missing. */
@@ -265,13 +298,22 @@ class RecordToko_Sync_Tab {
             <?php wp_nonce_field( 'recordtoko_save_sync_settings', 'recordtoko_sync_settings_nonce' ); ?>
             <table class="form-table" role="presentation">
                 <tr>
-                    <th scope="row"><?php esc_html_e( 'Practice mode', 'recordtoko' ); ?></th>
+                    <th scope="row"><?php esc_html_e( 'Practice mode — Discogs', 'recordtoko' ); ?></th>
                     <td>
                         <label for="recordtoko_practice">
-                            <input type="checkbox" id="recordtoko_practice" name="recordtoko_practice" value="1" <?php checked( '1', $settings['practice'] ); ?> />
-                            <?php esc_html_e( 'Watch and log only — change nothing', 'recordtoko' ); ?>
+                            <input type="checkbox" id="recordtoko_practice" name="recordtoko_practice" value="1" <?php checked( '1', $settings['practice'] ?? '1' ); ?> />
+                            <?php esc_html_e( 'Never write to Discogs: no listing changes, no quantity changes, no drafts. Everything that would happen is logged.', 'recordtoko' ); ?>
                         </label>
-                        <p class="description"><?php esc_html_e( 'While practice mode is on, RecordToko logs what it would do but writes nothing — not on Discogs and not in your stock. Recommended for the first days after setup.', 'recordtoko' ); ?></p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row"><?php esc_html_e( 'Practice mode — shop stock', 'recordtoko' ); ?></th>
+                    <td>
+                        <label for="recordtoko_practice_pull">
+                            <input type="checkbox" id="recordtoko_practice_pull" name="recordtoko_practice_pull" value="1" <?php checked( '1', $settings['practice_pull'] ?? '1' ); ?> />
+                            <?php esc_html_e( 'Do not change shop stock from Discogs sales or the daily reconciliation; only log what would happen.', 'recordtoko' ); ?>
+                        </label>
+                        <p class="description"><?php esc_html_e( "Both are on after installation. Switch off 'shop stock' first — that is the safe direction (it only touches your own shop). Keep 'Discogs' on until you have reviewed the log.", 'recordtoko' ); ?></p>
                     </td>
                 </tr>
                 <tr>
@@ -281,7 +323,7 @@ class RecordToko_Sync_Tab {
                             <input type="checkbox" id="recordtoko_enabled_pull" name="recordtoko_enabled_pull" value="1" <?php checked( '1', $settings['enabled_pull'] ); ?> />
                             <?php esc_html_e( 'Follow Discogs sales in the shop', 'recordtoko' ); ?>
                         </label>
-                        <p class="description"><?php esc_html_e( 'A sale on Discogs sets the shop stock to 0 within minutes; a daily check repairs any drift.', 'recordtoko' ); ?></p>
+                        <p class="description"><?php esc_html_e( 'A sale on Discogs lowers the shop stock by one copy within minutes; a daily check repairs any drift and never restocks a record you sold or took off sale yourself.', 'recordtoko' ); ?></p>
                     </td>
                 </tr>
                 <tr>
@@ -291,7 +333,7 @@ class RecordToko_Sync_Tab {
                             <input type="checkbox" id="recordtoko_enabled_push" name="recordtoko_enabled_push" value="1" <?php checked( '1', $settings['enabled_push'] ); ?> />
                             <?php esc_html_e( 'Follow shop sales on Discogs', 'recordtoko' ); ?>
                         </label>
-                        <p class="description"><?php esc_html_e( 'A paid shop order takes the record offline on Discogs (listing becomes Draft — reversible).', 'recordtoko' ); ?></p>
+                        <p class="description"><?php esc_html_e( 'A paid shop order lowers the Discogs quantity by one copy where Discogs accepts it (otherwise you get a reminder); a single-copy listing is set to Draft — reversible.', 'recordtoko' ); ?></p>
                     </td>
                 </tr>
                 <tr>
@@ -351,6 +393,119 @@ class RecordToko_Sync_Tab {
             <?php wp_nonce_field( 'recordtoko_run_reconcile', 'recordtoko_run_reconcile_nonce' ); ?>
             <?php submit_button( __( 'Run full reconcile now', 'recordtoko' ), 'secondary', 'submit', false ); ?>
         </form>
+        <?php
+    }
+
+    /**
+     * Products whose shop sales are not reflected on Discogs yet
+     * (_recordtoko_pending > 0), with the advice per row. "Sold is sold":
+     * the seller lowers the Discogs quantity by hand when the plugin could
+     * not (or was not allowed to) do it.
+     */
+    private static function render_unreflected_block(): void {
+        $state          = recordtoko_container()['sync_state'];
+        $shop_sold_open = (int) $state->get( 'shop_sold_open' );
+        $last_reconcile = self::format_state_date( $state->get( 'last_reconcile' ), __( 'not run yet', 'recordtoko' ) );
+
+        $query = new WP_Query(
+            array(
+                'post_type'      => 'product',
+                'post_status'    => 'any',
+                'posts_per_page' => self::UNREFLECTED_CAP,
+                'orderby'        => 'title',
+                'order'          => 'ASC',
+                'fields'         => 'ids',
+                'no_found_rows'  => true,
+                // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- admin-only overview capped at 50 rows; filtering on the plugin's own meta is the point.
+                'meta_query'     => array(
+                    array(
+                        'key'     => '_recordtoko_pending',
+                        'value'   => 0,
+                        'compare' => '>',
+                        'type'    => 'NUMERIC',
+                    ),
+                ),
+            )
+        );
+        ?>
+        <h2><?php esc_html_e( 'Unreflected shop sales', 'recordtoko' ); ?></h2>
+        <p class="description">
+            <?php
+            printf(
+                /* translators: 1: number of open shop sales counted at the last reconcile, 2: date/time of the last reconcile */
+                esc_html__( 'Open at last reconcile: %1$d — last reconcile: %2$s.', 'recordtoko' ),
+                (int) $shop_sold_open,
+                esc_html( $last_reconcile )
+            );
+            ?>
+        </p>
+        <?php
+        if ( empty( $query->posts ) ) {
+            ?>
+            <p style="color: #008a20;"><?php esc_html_e( 'None — Discogs reflects every shop sale.', 'recordtoko' ); ?></p>
+            <?php
+            return;
+        }
+        ?>
+        <div style="overflow-x:auto;">
+            <table class="widefat striped" style="max-width: 1000px;">
+                <thead>
+                    <tr>
+                        <th><?php esc_html_e( 'Record', 'recordtoko' ); ?></th>
+                        <th><?php esc_html_e( 'Discogs listing', 'recordtoko' ); ?></th>
+                        <th><?php esc_html_e( 'Discogs quantity', 'recordtoko' ); ?></th>
+                        <th><?php esc_html_e( 'Shop stock', 'recordtoko' ); ?></th>
+                        <th><?php esc_html_e( 'Open', 'recordtoko' ); ?></th>
+                        <th><?php esc_html_e( 'Advice', 'recordtoko' ); ?></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ( $query->posts as $product_id ) : ?>
+                        <?php
+                        $product_id = (int) $product_id;
+                        $product    = wc_get_product( $product_id );
+                        if ( ! $product ) {
+                            continue;
+                        }
+                        $listing_id = (int) get_post_meta( $product_id, '_recordtoko_listing_id', true );
+                        $last_qty   = (int) get_post_meta( $product_id, '_recordtoko_last_qty', true );
+                        $pending    = (int) get_post_meta( $product_id, '_recordtoko_pending', true );
+                        $stock      = $product->get_stock_quantity();
+                        $edit_url   = (string) get_edit_post_link( $product_id );
+                        if ( $last_qty <= 1 ) {
+                            $advice = __( 'take the listing offline on Discogs', 'recordtoko' );
+                        } else {
+                            $advice = sprintf(
+                                /* translators: %d: the Discogs quantity the seller should set */
+                                __( 'lower the Discogs quantity to %d', 'recordtoko' ),
+                                max( 0, $last_qty - $pending )
+                            );
+                        }
+                        ?>
+                        <tr>
+                            <td>
+                                <?php if ( '' !== $edit_url ) : ?>
+                                    <a href="<?php echo esc_url( $edit_url ); ?>"><?php echo esc_html( $product->get_name() ); ?></a>
+                                <?php else : ?>
+                                    <?php echo esc_html( $product->get_name() ); ?>
+                                <?php endif; ?>
+                            </td>
+                            <td>
+                                <?php if ( $listing_id > 0 ) : ?>
+                                    <a href="<?php echo esc_url( 'https://www.discogs.com/sell/item/' . $listing_id ); ?>" target="_blank" rel="noopener noreferrer">#<?php echo (int) $listing_id; ?></a>
+                                <?php else : ?>
+                                    &mdash;
+                                <?php endif; ?>
+                            </td>
+                            <td><?php echo (int) $last_qty; ?></td>
+                            <td><?php echo null === $stock ? '&mdash;' : (int) $stock; ?></td>
+                            <td><strong><?php echo (int) $pending; ?></strong></td>
+                            <td><?php echo esc_html( $advice ); ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
         <?php
     }
 

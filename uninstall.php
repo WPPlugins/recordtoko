@@ -30,6 +30,7 @@ function recordtoko_uninstall_site() {
 		'recordtoko_vat_settings',
 		'recordtoko_margin_carryover',
 		'recordtoko_listen_tab',
+		'recordtoko_snapshots',
 	);
 	foreach ( $options as $option ) {
 		delete_option( $option );

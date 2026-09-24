@@ -42,6 +42,7 @@ class ProductMapper {
             'status'           => 'For Sale' === $listing['status'] ? 'publish' : 'draft',
             'weight'           => $listing['weight'] ?? null,
             'format_quantity'  => $listing['format_quantity'] ?? null,
+            'quantity'         => max( 0, (int) ( $listing['quantity'] ?? 1 ) ),
         );
     }
 }

@@ -4,13 +4,20 @@ namespace RecordToko;
 /**
  * Applies sale events from the OrderPoller to the shop.
  *
- * Regels:
- * - Eén plaat = voorraad 1; een Discogs-verkoop zet de voorraad altijd op 0
- *   (nooit stock-1, dus nooit negatief).
- * - Dubbelverkoop (al uitverkocht in de shop) wordt alleen gemeld — de engine
- *   annuleert NOOIT zelf een order; dat blijft een menselijke beslissing.
- * - Practice mode: geen enkele muterende actie, alleen dezelfde logregel met
- *   " (practice mode)" achter de action.
+ * Regels (exemplarenmodel):
+ * - Eén event = één orderregel = één verkocht exemplaar: de shopvoorraad gaat
+ *   met 1 omlaag (3 → 2), pas het laatste exemplaar maakt de voorraad 0.
+ *   Hetzelfde listing-ID kan in één order herhaald voorkomen; elke event wordt
+ *   apart verwerkt en ziet de voorraad zoals de vorige event die achterliet.
+ * - De voorraad wordt nooit negatief: bij stock <= 0 is elke verkoop een
+ *   conflict (dubbelverkoop). Die wordt alleen gemeld — de engine annuleert
+ *   NOOIT zelf een order; dat blijft een menselijke beslissing.
+ * - Bookkeeping: elke verwerkte Discogs-verkoop (ook een conflict) verhoogt
+ *   sales_since met 1, zodat de dagelijkse verzoening de daling van N op
+ *   Discogs kan verklaren en niet als "onbekend verschil" ziet.
+ * - Practice mode: geen stock-writes, wél bookkeeping (de tellers moeten ook
+ *   in de oefenstand kloppen), en dezelfde logregel met " (practice mode)"
+ *   achter de action.
  */
 class SyncEngine {
     private ProductStore $store;
@@ -49,18 +56,27 @@ class SyncEngine {
             return 'foreign';
         }
 
-        if ( $existing['stock'] <= 0 ) {
+        $id         = (int) $existing['id'];
+        $stock      = (int) $existing['stock'];
+        $salesSince = (int) ( $existing['sales_since'] ?? 0 );
+
+        if ( $stock <= 0 ) {
+            // Discogs verkocht er wél één: tellen, anders kan de verzoening de
+            // N-daling op Discogs niet verklaren. Voorraad blijft ongemoeid.
+            $this->store->updateSyncState( $id, array( 'sales_since' => $salesSince + 1 ) );
             $this->log->log( $sku, 'sync-conflict', 'sold on Discogs but already sold out in the shop — first paid wins — consider cancelling Discogs order ' . $orderId . ' (Item Unavailable) if the shop order was paid first' );
             return 'conflict';
         }
 
+        // Eén exemplaar per orderregel; stock > 0 hier, dus nooit negatief.
+        $newStock = $stock - 1;
         if ( $this->practice ) {
-            $this->log->log( $sku, 'discogs-sale (practice mode)', 'sold on Discogs (order ' . $orderId . ') — would set stock to 0' );
+            $this->log->log( $sku, 'discogs-sale (practice mode)', 'sold on Discogs (order ' . $orderId . ') — would set stock ' . $stock . ' → ' . $newStock );
         } else {
-            // Altijd naar 0, nooit stock-1: voorraad kan zo nooit negatief worden.
-            $this->store->setStock( $existing['id'], 0 );
-            $this->log->log( $sku, 'discogs-sale', 'sold on Discogs (order ' . $orderId . ') — stock set to 0' );
+            $this->store->setStock( $id, $newStock );
+            $this->log->log( $sku, 'discogs-sale', 'sold on Discogs (order ' . $orderId . ') — stock ' . $stock . ' → ' . $newStock );
         }
+        $this->store->updateSyncState( $id, array( 'sales_since' => $salesSince + 1 ) );
         return 'sold';
     }
 

@@ -12,6 +12,8 @@ require_once __DIR__ . '/class-sync-tab.php';
 require_once __DIR__ . '/class-listings-tab.php';
 require_once __DIR__ . '/class-orders-tab.php';
 require_once __DIR__ . '/class-bulk-lister.php';
+require_once __DIR__ . '/class-notices.php';
+require_once __DIR__ . '/class-restore-points.php';
 require_once __DIR__ . '/class-vat.php';
 require_once __DIR__ . '/class-vat-tab.php';
 require_once __DIR__ . '/class-product-ui.php';
@@ -26,6 +28,8 @@ RecordToko_Vat_Tab::init(); // admin_init hook: streams the margin-report CSV be
 RecordToko_Listings_Tab::init();
 RecordToko_Orders_Tab::init();
 RecordToko_Bulk_Lister::init();
+RecordToko_Notices::init();
+RecordToko_Restore_Points::init();
 RecordToko_Product_Ui::init();
 
 register_activation_hook( RECORDTOKO_PLUGIN_FILE, 'recordtoko_activate' );
@@ -119,8 +123,9 @@ function recordtoko_container(): array {
     $logger    = new RecordToko_WP_Change_Logger();
     $runner    = new \RecordToko\ImportRunner( $enricher, $mapper, $store, $logger );
 
-    $sync       = RecordToko_Sync_Scheduler::sync_settings();
-    $practice   = '1' === $sync['practice'];
+    $sync          = RecordToko_Sync_Scheduler::sync_settings();
+    $practice      = '1' === $sync['practice'];      // Discogs writes
+    $practice_pull = '1' === $sync['practice_pull']; // shop stock writes
     $sync_state = new RecordToko_Sync_State_Store();
 
     $container = array(
@@ -134,8 +139,8 @@ function recordtoko_container(): array {
         'runner'     => $runner,
         'sync_state' => $sync_state,
         'poller'     => new \RecordToko\OrderPoller( $client, $sync_state, $logger ),
-        'sync_engine' => new \RecordToko\SyncEngine( $store, $logger, $practice ),
-        'reconciler' => new \RecordToko\ReconcileRunner( $client, $store, $logger, $practice ),
+        'sync_engine' => new \RecordToko\SyncEngine( $store, $logger, $practice_pull ),
+        'reconciler' => new \RecordToko\ReconcileRunner( $client, $store, $logger, $practice_pull ),
         'writer'     => new \RecordToko\DiscogsWriter( $client, $logger, $practice ),
         'margin'     => new \RecordToko\MarginCalculator(),
         'composer'   => new \RecordToko\ListingComposer(),
