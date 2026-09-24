@@ -184,6 +184,9 @@ class DiscogsClient {
                 call_user_func( $this->sleeper, 2 * ( $attempt + 1 ) );
                 continue;
             }
+            if ( 404 === $res['status'] ) {
+                throw new NotFoundException( sprintf( 'Discogs API error HTTP 404 on %s', $url ) );
+            }
             if ( $res['status'] >= 400 ) {
                 throw new \RuntimeException( sprintf( 'Discogs API error HTTP %d on %s', $res['status'], $url ) );
             }

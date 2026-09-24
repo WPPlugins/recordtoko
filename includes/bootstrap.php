@@ -123,10 +123,11 @@ function recordtoko_container(): array {
     $logger    = new RecordToko_WP_Change_Logger();
     $runner    = new \RecordToko\ImportRunner( $enricher, $mapper, $store, $logger );
 
-    $sync          = RecordToko_Sync_Scheduler::sync_settings();
-    $practice      = '1' === $sync['practice'];      // Discogs writes
-    $practice_pull = '1' === $sync['practice_pull']; // shop stock writes
-    $sync_state = new RecordToko_Sync_State_Store();
+    $sync             = RecordToko_Sync_Scheduler::sync_settings();
+    $practice         = '1' === $sync['practice'];      // Discogs writes
+    $practice_pull    = '1' === $sync['practice_pull']; // shop stock writes
+    $offline_sold_out = '1' === ( $sync['offline_sold_out'] ?? '0' ); // Draft/Expired on Discogs = sold out in the shop
+    $sync_state       = new RecordToko_Sync_State_Store();
 
     $container = array(
         'transport'  => $transport,
@@ -140,7 +141,8 @@ function recordtoko_container(): array {
         'sync_state' => $sync_state,
         'poller'     => new \RecordToko\OrderPoller( $client, $sync_state, $logger ),
         'sync_engine' => new \RecordToko\SyncEngine( $store, $logger, $practice_pull ),
-        'reconciler' => new \RecordToko\ReconcileRunner( $client, $store, $logger, $practice_pull ),
+        // Constructor order: ( DiscogsClient, ProductStore, ChangeLogger, bool $practice, bool $offlineMeansSoldOut = false ).
+        'reconciler' => new \RecordToko\ReconcileRunner( $client, $store, $logger, $practice_pull, $offline_sold_out ),
         'writer'     => new \RecordToko\DiscogsWriter( $client, $logger, $practice ),
         'margin'     => new \RecordToko\MarginCalculator(),
         'composer'   => new \RecordToko\ListingComposer(),

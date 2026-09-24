@@ -37,6 +37,7 @@ class RecordToko_Sync_Scheduler {
                 'enabled_push' => '1', // shop -> Discogs (pause listing on sale)
                 'price_push'   => '0', // shop price changes -> Discogs (off: price rules lead)
                 'delete_mode'  => '0', // '1' = delete listing on shop sale instead of Draft
+                'offline_sold_out' => '0', // '1' = Draft/Expired on Discogs counts as sold out in the shop (deleted listings always do)
                 'interval'     => 5,   // poll interval in minutes
             )
         );
@@ -126,6 +127,12 @@ class RecordToko_Sync_Scheduler {
             $summary = $c['reconciler']->run( $username );
             $state->set( 'last_reconcile', gmdate( 'c' ) );
             $state->set( 'shop_sold_open', (string) (int) ( $summary['shop_sold_open'] ?? 0 ) );
+            // Missing-listing pass (0.5.1): 'brake' = unusually many linked
+            // listings were missing from the inventory, so the run changed
+            // nothing (admin notice until the next clean run); 'gone' = how
+            // many listings Discogs confirmed deleted (shown on the Sync tab).
+            $state->set( 'reconcile_brake', ! empty( $summary['brake'] ) ? '1' : '0' );
+            $state->set( 'reconcile_gone', (string) (int) ( $summary['gone'] ?? 0 ) );
         } catch ( \Throwable $e ) {
             $c['logger']->log( '-', 'sync-error', 'Reconcile failed: ' . $e->getMessage() );
         } finally {

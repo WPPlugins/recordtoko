@@ -38,6 +38,9 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
             'pending'       => $this->counter( $id, 'pending' ),
             'last_qty'      => $this->counter( $id, 'last_qty' ),
             'sales_since'   => $this->counter( $id, 'sales_since' ),
+            // 'draft' is written by the List tab / bulk lister on creation and flipped to
+            // 'for_sale' on publish; the import never sets it (see fill()).
+            'in_review'     => 'draft' === (string) get_post_meta( $id, '_recordtoko_listing_status', true ),
         );
     }
 
@@ -128,6 +131,79 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
         ) as $meta_key ) {
             delete_post_meta( $id, $meta_key );
         }
+    }
+
+    /** Upper bound for linkedProducts(); a shop with more linked records than this is out of scope for the daily pass. */
+    const LINKED_CAP = 5000;
+
+    /**
+     * Every product linked to a Discogs listing (_recordtoko_listing_id set
+     * and not empty), for the reconcile's missing-listing pass. Trashed and
+     * auto-draft products are left out (post_status 'any'), like everywhere
+     * else in this adapter.
+     *
+     * Two queries in total, whatever the shop size: WP_Query fetches only
+     * the ids (it does not prime the meta cache in 'ids' mode), then
+     * update_meta_cache() loads the postmeta of all those ids in one go, so
+     * the get_post_meta() reads per product below are served from memory.
+     * wc_get_product() per row was rejected on purpose: 5000 product
+     * objects for four meta values is far heavier than one meta query.
+     *
+     * sku is the product's own WooCommerce SKU; a linked product without one
+     * (possible for a record listed from the shop) gets the RTK-{listing_id}
+     * form instead, so findBySku() resolves every returned sku.
+     *
+     * @return array<int,array{id:int,sku:string,listing_id:int,stock:int}>
+     */
+    public function linkedProducts(): array {
+        $query = new WP_Query(
+            array(
+                'post_type'      => 'product',
+                'post_status'    => 'any', // every status except trash and auto-draft
+                'posts_per_page' => self::LINKED_CAP,
+                'orderby'        => 'ID',
+                'order'          => 'ASC',
+                'fields'         => 'ids',
+                'no_found_rows'  => true,
+                // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- once a day, on the plugin's own link key; selecting linked products is the point of this query.
+                'meta_query'     => array(
+                    'relation' => 'AND',
+                    array(
+                        'key'     => '_recordtoko_listing_id',
+                        'compare' => 'EXISTS',
+                    ),
+                    array(
+                        'key'     => '_recordtoko_listing_id',
+                        'value'   => '',
+                        'compare' => '!=',
+                    ),
+                ),
+            )
+        );
+        $ids = array_map( 'intval', (array) $query->posts );
+        if ( empty( $ids ) ) {
+            return array();
+        }
+        update_meta_cache( 'post', $ids );
+
+        $out = array();
+        foreach ( $ids as $id ) {
+            $listing_id = (int) get_post_meta( $id, '_recordtoko_listing_id', true );
+            if ( $listing_id <= 0 ) {
+                continue; // non-numeric leftovers are not a link
+            }
+            $sku = (string) get_post_meta( $id, '_sku', true );
+            if ( '' === $sku ) {
+                $sku = 'RTK-' . $listing_id;
+            }
+            $out[] = array(
+                'id'         => $id,
+                'sku'        => $sku,
+                'listing_id' => $listing_id,
+                'stock'      => max( 0, (int) get_post_meta( $id, '_stock', true ) ),
+            );
+        }
+        return $out;
     }
 
     public function create( array $def ): int {

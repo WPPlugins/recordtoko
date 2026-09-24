@@ -10,8 +10,13 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *  2. Shop sales are not reflected on Discogs yet (sync_state
  *     'shop_sold_open' > 0): the seller has to lower the quantity or take
  *     the listing offline by hand.
+ *  3. The daily reconciliation hit its safety brake (sync_state
+ *     'reconcile_brake' = '1'): unusually many linked listings were missing
+ *     from the Discogs inventory, which smells like an API hiccup rather
+ *     than real deletions, so the run changed nothing. Cleared by the next
+ *     run that completes without the brake.
  *
- * Nothing here is cached on purpose: both checks are a couple of cheap
+ * Nothing here is cached on purpose: all checks are a couple of cheap
  * option reads, and a stale notice would be worse than none. On the
  * RecordToko screen itself the Sync tab already shows both, so the
  * notices are skipped there to avoid saying it twice.
@@ -72,6 +77,15 @@ class RecordToko_Notices {
                         $open
                     )
                 ),
+                esc_url( $sync_url ),
+                esc_html__( 'Open the Sync tab', 'recordtoko' )
+            );
+        }
+
+        if ( '1' === $state->get( 'reconcile_brake' ) ) {
+            printf(
+                '<div class="notice notice-warning"><p>%s <a href="%s">%s</a></p></div>',
+                esc_html__( 'RecordToko: the daily reconciliation found unusually many records missing from your Discogs inventory and changed nothing — check the Sync tab log.', 'recordtoko' ),
                 esc_url( $sync_url ),
                 esc_html__( 'Open the Sync tab', 'recordtoko' )
             );

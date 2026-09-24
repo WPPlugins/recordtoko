@@ -2,14 +2,14 @@
 # This file is distributed under the GPL-2.0-or-later.
 msgid ""
 msgstr ""
-"Project-Id-Version: RecordToko 0.5.0\n"
+"Project-Id-Version: RecordToko 0.5.1\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/recordtoko\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-09-23T21:38:48+00:00\n"
+"POT-Creation-Date: 2026-09-24T13:23:26+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: recordtoko\n"
@@ -102,8 +102,8 @@ msgstr ""
 #: includes/class-restore-points.php:208
 #: includes/class-restore-points.php:314
 #: includes/class-restore-points.php:338
-#: includes/class-sync-tab.php:83
-#: includes/class-sync-tab.php:124
+#: includes/class-sync-tab.php:84
+#: includes/class-sync-tab.php:126
 #: includes/class-vat-tab.php:59
 #: includes/class-vat-tab.php:100
 #: includes/class-vat-tab.php:126
@@ -347,13 +347,13 @@ msgid "To create: %1$d — To update: %2$d"
 msgstr ""
 
 #: includes/class-admin.php:659
-#: includes/class-sync-tab.php:580
+#: includes/class-sync-tab.php:602
 msgid "Action"
 msgstr ""
 
 #: includes/class-admin.php:660
 #: includes/class-listings-tab.php:814
-#: includes/class-sync-tab.php:579
+#: includes/class-sync-tab.php:601
 msgid "SKU"
 msgstr ""
 
@@ -545,7 +545,7 @@ msgstr ""
 
 #: includes/class-listings-tab.php:608
 #: includes/class-orders-tab.php:145
-#: includes/class-sync-tab.php:215
+#: includes/class-sync-tab.php:217
 msgid "Add one on the Settings tab."
 msgstr ""
 
@@ -594,7 +594,7 @@ msgstr ""
 #: includes/class-listings-tab.php:813
 #: includes/class-listings-tab.php:1040
 #: includes/class-orders-tab.php:554
-#: includes/class-sync-tab.php:454
+#: includes/class-sync-tab.php:476
 msgid "Record"
 msgstr ""
 
@@ -682,7 +682,7 @@ msgstr ""
 
 #: includes/class-listings-tab.php:1041
 #: includes/class-product-ui.php:60
-#: includes/class-sync-tab.php:455
+#: includes/class-sync-tab.php:477
 msgid "Discogs listing"
 msgstr ""
 
@@ -701,24 +701,29 @@ msgstr ""
 msgid "Publish selected drafts (For Sale)"
 msgstr ""
 
-#: includes/class-notices.php:52
+#: includes/class-notices.php:57
 msgid "RecordToko: Discogs sales are NOT being applied to your shop stock — records sold on Discogs stay for sale here. Shop-stock practice mode is on."
 msgstr ""
 
-#: includes/class-notices.php:54
+#: includes/class-notices.php:59
 msgid "Review the Sync settings"
 msgstr ""
 
 #. translators: %d: number of shop sales not yet reflected on Discogs
-#: includes/class-notices.php:66
+#: includes/class-notices.php:71
 #, php-format
 msgid "RecordToko: %d shop sale is not reflected on Discogs yet — lower the quantity or take the listing offline there."
 msgid_plural "RecordToko: %d shop sales are not reflected on Discogs yet — lower the quantity or take the listing offline there."
 msgstr[0] ""
 msgstr[1] ""
 
-#: includes/class-notices.php:76
+#: includes/class-notices.php:81
+#: includes/class-notices.php:90
 msgid "Open the Sync tab"
+msgstr ""
+
+#: includes/class-notices.php:88
+msgid "RecordToko: the daily reconciliation found unusually many records missing from your Discogs inventory and changed nothing — check the Sync tab log."
 msgstr ""
 
 #: includes/class-orders-tab.php:76
@@ -775,7 +780,7 @@ msgid "Total"
 msgstr ""
 
 #: includes/class-orders-tab.php:183
-#: includes/class-sync-tab.php:246
+#: includes/class-sync-tab.php:254
 msgid "Status"
 msgstr ""
 
@@ -985,238 +990,258 @@ msgstr ""
 msgid "Download CSV"
 msgstr ""
 
-#: includes/class-sync-tab.php:65
+#: includes/class-sync-tab.php:66
 msgid "Order check queued — refresh in a moment to see the log."
 msgstr ""
 
-#: includes/class-sync-tab.php:68
+#: includes/class-sync-tab.php:69
 msgid "Full reconcile queued — refresh in a moment to see the log."
 msgstr ""
 
-#: includes/class-sync-tab.php:107
+#: includes/class-sync-tab.php:109
 msgid "Sync settings saved."
 msgstr ""
 
-#: includes/class-sync-tab.php:131
-#: includes/class-sync-tab.php:221
+#: includes/class-sync-tab.php:133
+#: includes/class-sync-tab.php:223
 msgid "WooCommerce's background scheduler is unavailable."
 msgstr ""
 
-#: includes/class-sync-tab.php:177
+#: includes/class-sync-tab.php:179
 msgid "Live in both directions."
 msgstr ""
 
-#: includes/class-sync-tab.php:186
+#: includes/class-sync-tab.php:188
 msgid "Shop stock is in practice mode — Discogs sales are NOT applied to your stock."
 msgstr ""
 
-#: includes/class-sync-tab.php:195
+#: includes/class-sync-tab.php:197
 msgid "Discogs writes are in practice mode (nothing is sent to Discogs)."
 msgstr ""
 
-#: includes/class-sync-tab.php:213
+#: includes/class-sync-tab.php:215
 msgid "Sync needs a Discogs access token to talk to Discogs."
 msgstr ""
 
-#: includes/class-sync-tab.php:239
+#: includes/class-sync-tab.php:241
 msgid "Discogs user"
 msgstr ""
 
-#: includes/class-sync-tab.php:240
+#: includes/class-sync-tab.php:242
 msgid "Next order check"
 msgstr ""
 
-#: includes/class-sync-tab.php:241
+#: includes/class-sync-tab.php:243
 msgid "Next reconcile"
 msgstr ""
 
-#: includes/class-sync-tab.php:242
+#: includes/class-sync-tab.php:244
 msgid "Last processed order"
 msgstr ""
 
-#: includes/class-sync-tab.php:242
+#: includes/class-sync-tab.php:244
 msgid "no orders processed yet"
 msgstr ""
 
-#: includes/class-sync-tab.php:243
+#: includes/class-sync-tab.php:245
 msgid "Last reconcile"
 msgstr ""
 
-#: includes/class-sync-tab.php:267
+#: includes/class-sync-tab.php:251
+msgid "Listings deleted on Discogs (last reconcile)"
+msgstr ""
+
+#: includes/class-sync-tab.php:257
+msgid "The last reconciliation hit the safety brake: unusually many records were missing from your Discogs inventory, so nothing was changed. Check the log below; the next clean run clears this."
+msgstr ""
+
+#: includes/class-sync-tab.php:279
 msgid "running now"
 msgstr ""
 
-#: includes/class-sync-tab.php:270
+#: includes/class-sync-tab.php:282
 msgid "not scheduled"
 msgstr ""
 
-#: includes/class-sync-tab.php:296
+#: includes/class-sync-tab.php:308
 msgid "Sync settings"
 msgstr ""
 
-#: includes/class-sync-tab.php:301
+#: includes/class-sync-tab.php:313
 msgid "Practice mode — Discogs"
 msgstr ""
 
-#: includes/class-sync-tab.php:305
+#: includes/class-sync-tab.php:317
 msgid "Never write to Discogs: no listing changes, no quantity changes, no drafts. Everything that would happen is logged."
 msgstr ""
 
-#: includes/class-sync-tab.php:310
+#: includes/class-sync-tab.php:322
 msgid "Practice mode — shop stock"
 msgstr ""
 
-#: includes/class-sync-tab.php:314
+#: includes/class-sync-tab.php:326
 msgid "Do not change shop stock from Discogs sales or the daily reconciliation; only log what would happen."
 msgstr ""
 
-#: includes/class-sync-tab.php:316
+#: includes/class-sync-tab.php:328
 msgid "Both are on after installation. Switch off 'shop stock' first — that is the safe direction (it only touches your own shop). Keep 'Discogs' on until you have reviewed the log."
 msgstr ""
 
-#: includes/class-sync-tab.php:320
+#: includes/class-sync-tab.php:332
 msgid "Discogs → shop"
 msgstr ""
 
-#: includes/class-sync-tab.php:324
+#: includes/class-sync-tab.php:336
 msgid "Follow Discogs sales in the shop"
 msgstr ""
 
-#: includes/class-sync-tab.php:326
+#: includes/class-sync-tab.php:338
 msgid "A sale on Discogs lowers the shop stock by one copy within minutes; a daily check repairs any drift and never restocks a record you sold or took off sale yourself."
 msgstr ""
 
-#: includes/class-sync-tab.php:330
+#: includes/class-sync-tab.php:342
 msgid "Shop → Discogs"
 msgstr ""
 
-#: includes/class-sync-tab.php:334
+#: includes/class-sync-tab.php:346
 msgid "Follow shop sales on Discogs"
 msgstr ""
 
-#: includes/class-sync-tab.php:336
+#: includes/class-sync-tab.php:348
 msgid "A paid shop order lowers the Discogs quantity by one copy where Discogs accepts it (otherwise you get a reminder); a single-copy listing is set to Draft — reversible."
 msgstr ""
 
-#: includes/class-sync-tab.php:340
+#: includes/class-sync-tab.php:352
 msgid "Price changes"
 msgstr ""
 
-#: includes/class-sync-tab.php:344
+#: includes/class-sync-tab.php:356
 msgid "Also push shop price changes to Discogs"
 msgstr ""
 
-#: includes/class-sync-tab.php:346
+#: includes/class-sync-tab.php:358
 msgid "Off by default. Normally your price rules lead: Discogs is the source and the shop price is derived from it. Only enable this if you deliberately edit prices in the shop and want Discogs to follow."
 msgstr ""
 
-#: includes/class-sync-tab.php:350
+#: includes/class-sync-tab.php:362
 msgid "Sold-out handling"
 msgstr ""
 
-#: includes/class-sync-tab.php:354
+#: includes/class-sync-tab.php:366
 msgid "Delete the Discogs listing instead of setting it to Draft"
 msgstr ""
 
-#: includes/class-sync-tab.php:356
+#: includes/class-sync-tab.php:368
 msgid "Warning: deleting a listing is permanent — cannot be undone. Leave this off to keep the reversible Draft behaviour."
 msgstr ""
 
-#: includes/class-sync-tab.php:360
+#: includes/class-sync-tab.php:372
+msgid "Offline on Discogs"
+msgstr ""
+
+#: includes/class-sync-tab.php:376
+msgid "Treat Draft/Expired listings as sold out"
+msgstr ""
+
+#: includes/class-sync-tab.php:378
+msgid "When you set a listing to Draft on Discogs (or it expires), the record goes out of stock in the shop too. Off by default: Draft can be temporary. Note: deleted listings are always treated as sold out."
+msgstr ""
+
+#: includes/class-sync-tab.php:382
 msgid "Check interval"
 msgstr ""
 
 #. translators: %d: number of minutes between order checks
-#: includes/class-sync-tab.php:368
+#: includes/class-sync-tab.php:390
 #, php-format
 msgid "%d minutes"
 msgstr ""
 
-#: includes/class-sync-tab.php:375
+#: includes/class-sync-tab.php:397
 msgid "How often RecordToko checks Discogs for new orders."
 msgstr ""
 
-#: includes/class-sync-tab.php:379
+#: includes/class-sync-tab.php:401
 msgid "Save sync settings"
 msgstr ""
 
-#: includes/class-sync-tab.php:387
+#: includes/class-sync-tab.php:409
 msgid "Run manually"
 msgstr ""
 
-#: includes/class-sync-tab.php:390
+#: includes/class-sync-tab.php:412
 msgid "Run order check now"
 msgstr ""
 
-#: includes/class-sync-tab.php:394
+#: includes/class-sync-tab.php:416
 msgid "Run full reconcile now"
 msgstr ""
 
-#: includes/class-sync-tab.php:408
+#: includes/class-sync-tab.php:430
 msgid "not run yet"
 msgstr ""
 
-#: includes/class-sync-tab.php:431
+#: includes/class-sync-tab.php:453
 msgid "Unreflected shop sales"
 msgstr ""
 
 #. translators: 1: number of open shop sales counted at the last reconcile, 2: date/time of the last reconcile
-#: includes/class-sync-tab.php:436
+#: includes/class-sync-tab.php:458
 #, php-format
 msgid "Open at last reconcile: %1$d — last reconcile: %2$s."
 msgstr ""
 
-#: includes/class-sync-tab.php:445
+#: includes/class-sync-tab.php:467
 msgid "None — Discogs reflects every shop sale."
 msgstr ""
 
-#: includes/class-sync-tab.php:456
+#: includes/class-sync-tab.php:478
 msgid "Discogs quantity"
 msgstr ""
 
-#: includes/class-sync-tab.php:457
+#: includes/class-sync-tab.php:479
 msgid "Shop stock"
 msgstr ""
 
-#: includes/class-sync-tab.php:458
+#: includes/class-sync-tab.php:480
 msgid "Open"
 msgstr ""
 
-#: includes/class-sync-tab.php:459
+#: includes/class-sync-tab.php:481
 msgid "Advice"
 msgstr ""
 
-#: includes/class-sync-tab.php:476
+#: includes/class-sync-tab.php:498
 msgid "take the listing offline on Discogs"
 msgstr ""
 
 #. translators: %d: the Discogs quantity the seller should set
-#: includes/class-sync-tab.php:480
+#: includes/class-sync-tab.php:502
 #, php-format
 msgid "lower the Discogs quantity to %d"
 msgstr ""
 
-#: includes/class-sync-tab.php:524
+#: includes/class-sync-tab.php:546
 msgid "Conflicts"
 msgstr ""
 
-#: includes/class-sync-tab.php:528
+#: includes/class-sync-tab.php:550
 msgid "No conflicts — good."
 msgstr ""
 
-#: includes/class-sync-tab.php:566
+#: includes/class-sync-tab.php:588
 msgid "Recent sync activity"
 msgstr ""
 
-#: includes/class-sync-tab.php:570
+#: includes/class-sync-tab.php:592
 msgid "No sync activity yet."
 msgstr ""
 
-#: includes/class-sync-tab.php:578
+#: includes/class-sync-tab.php:600
 msgid "Time"
 msgstr ""
 
-#: includes/class-sync-tab.php:581
+#: includes/class-sync-tab.php:603
 msgid "Detail"
 msgstr ""
 

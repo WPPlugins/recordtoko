@@ -299,6 +299,39 @@ class RecordToko_Order_Listener {
     /* ---- background handlers (run via Action Scheduler) ---- */
 
     /**
+     * The writer reported 'gone': Discogs answered 404, so the seller deleted
+     * the listing (typically after selling the record at home). That is a
+     * normal event, not an error — the writer already logged 'listing-gone'.
+     * Close the product on the shop side: archive the link, reset the
+     * counters (a listing that no longer exists holds no copies and nothing
+     * is open on it any more), and log the archive. After this nothing may
+     * touch the product for that listing id: the link is gone.
+     *
+     * Deliberately NOT gated by practice mode: nothing is written to Discogs
+     * here, and a link to a listing that does not exist is wrong in every
+     * mode. Stock is left alone — the seller already set it (that is what
+     * queued this push); the daily reconcile handles the case where the
+     * stock is still positive.
+     *
+     * Only the link that still points at THIS listing is archived. The push
+     * runs in the background with the listing id it was queued with; by the
+     * time it runs the reconcile may already have archived that link, or the
+     * record may have been relisted under a new id — archiving that new link
+     * on the strength of an old 404 would be wrong.
+     */
+    private static function detach_gone( int $listing_id, int $product_id ): void {
+        if ( (string) $listing_id !== (string) get_post_meta( $product_id, '_recordtoko_listing_id', true ) ) {
+            return; // the link already moved on: nothing of this listing is left to archive
+        }
+        $c = recordtoko_container();
+        $c['store']->updateSyncState( $product_id, array( 'detach' => true, 'pending' => 0, 'last_qty' => 0, 'sales_since' => 0 ) );
+        $c['logger']->log( 'RTK-' . $listing_id, 'listing-detached', sprintf(
+            'listing %d was deleted on Discogs — link archived',
+            $listing_id
+        ) );
+    }
+
+    /**
      * Single-copy listing sold in the shop: take it offline (or delete it in
      * delete mode). When Discogs confirms, it now reflects that sale, so one
      * open copy is settled. Practice mode, skips and errors leave pending
@@ -308,6 +341,8 @@ class RecordToko_Order_Listener {
      * A deleted listing is gone for good, like a Sold one: the link is
      * archived (counters included) so the record is listable again when
      * stock returns, instead of pointing at a listing that no longer exists.
+     * That holds both when this plugin deleted it (delete mode, 'ok') and
+     * when the seller already had ('gone').
      */
     public static function push_pause( $listing_id, $product_id ): void {
         $c          = recordtoko_container();
@@ -317,7 +352,10 @@ class RecordToko_Order_Listener {
         self::$suppress = true;
         try {
             if ( '1' === $s['delete_mode'] ) {
-                if ( 'ok' === $c['writer']->removeListing( $listing_id ) ) {
+                $r = $c['writer']->removeListing( $listing_id );
+                if ( 'gone' === $r ) {
+                    self::detach_gone( $listing_id, $product_id );
+                } elseif ( 'ok' === $r ) {
                     $c['store']->updateSyncState( $product_id, array( 'detach' => true, 'pending' => 0, 'last_qty' => 0, 'sales_since' => 0 ) );
                     $c['logger']->log( 'RTK-' . $listing_id, 'listing-detached', sprintf(
                         'listing %d deleted after a shop sale — link archived; the record can be listed again when stock returns',
@@ -326,7 +364,12 @@ class RecordToko_Order_Listener {
                 }
                 return;
             }
-            if ( 'ok' === $c['writer']->pauseListing( $listing_id, $product_id ) && self::copies( $product_id ) <= 1 ) {
+            $r = $c['writer']->pauseListing( $listing_id, $product_id );
+            if ( 'gone' === $r ) {
+                self::detach_gone( $listing_id, $product_id );
+                return;
+            }
+            if ( 'ok' === $r && self::copies( $product_id ) <= 1 ) {
                 self::set_pending( $product_id, self::pending( $product_id ) - 1 );
             }
         } finally {
@@ -337,13 +380,18 @@ class RecordToko_Order_Listener {
     /**
      * Single-copy listing back in stock: put it back on sale. Pending is not
      * touched here — the stock restore (order hook or hand edit) already
-     * took the copy out of pending.
+     * took the copy out of pending. A listing that no longer exists cannot
+     * be relisted: the link is archived and the record can be listed anew.
      */
     public static function push_resume( $listing_id, $product_id ): void {
-        $c = recordtoko_container();
+        $c          = recordtoko_container();
+        $listing_id = (int) $listing_id;
+        $product_id = (int) $product_id;
         self::$suppress = true;
         try {
-            $c['writer']->resumeListing( (int) $listing_id, (int) $product_id );
+            if ( 'gone' === $c['writer']->resumeListing( $listing_id, $product_id ) ) {
+                self::detach_gone( $listing_id, $product_id );
+            }
         } finally {
             self::$suppress = false;
         }
@@ -372,6 +420,12 @@ class RecordToko_Order_Listener {
         self::$suppress = true;
         try {
             $r = $c['writer']->lowerQuantityBy( (int) $listing_id, $by, $product_id );
+            if ( 'gone' === $r['outcome'] ) {
+                // Return before the last_qty write below: detach removed that
+                // meta, and re-creating it would leave a half link behind.
+                self::detach_gone( (int) $listing_id, $product_id );
+                return;
+            }
             if ( 'ok' === $r['outcome'] ) {
                 // Settle exactly what was pushed; a sale booked while the
                 // Discogs call was in flight stays open for the next push.
@@ -399,7 +453,12 @@ class RecordToko_Order_Listener {
         $c = recordtoko_container();
         self::$suppress = true;
         try {
-            if ( 'ok' === $c['writer']->pushPrice( $listing, $price, (int) $product_id ) ) {
+            $r = $c['writer']->pushPrice( $listing, $price, (int) $product_id );
+            if ( 'gone' === $r ) {
+                self::detach_gone( $listing, (int) $product_id );
+                return;
+            }
+            if ( 'ok' === $r ) {
                 $product->update_meta_data( '_recordtoko_last_pushed_price', (string) $price );
                 $product->save();
             }

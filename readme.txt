@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, import
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.5.0
+Stable tag: 0.5.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -81,6 +81,8 @@ RecordToko imports your Discogs marketplace inventory straight into WooCommerce,
 * Sold on Discogs? The order poll (every 5 minutes by default) lowers the shop stock by one copy, so the record cannot be sold twice. When the last copy sells, the listing is done on Discogs and the plugin unlinks it — the record can be listed again the moment stock returns.
 * Sold in your shop? For a single-copy listing the Discogs listing is set to Draft — off the marketplace, but reversible; a cancelled or refunded shop order brings it back. For a multi-copy listing the plugin tries to lower the Discogs quantity and checks the result; if Discogs does not accept that (its API does not officially support it), you get a clear reminder to lower it by hand — and the daily reconciliation notices when you have.
 * Sold is sold: a record you sold or took off sale in the shop is never restocked by an import or a reconciliation. Only a higher number of copies on Discogs — added by you — raises the stock. Returns work the same way: put the copy back in stock yourself and the plugin follows.
+* Sold it at home and deleted the listing on Discogs? The daily reconciliation notices the listing is gone, sets the shop stock to 0 and unlinks it — with a safety brake: if unusually many listings go missing at once (which smells like an API hiccup), nothing is changed and you are told.
+* Optional: treat listings you set to Draft (or that expired) on Discogs as sold out in the shop too; off by default because a Draft can be temporary.
 * A daily reconciliation compares your whole Discogs inventory with the shop and repairs any difference — it also catches sales that happened while the plugin was in practice mode.
 * A daily restore point saves stock, price and status of every RecordToko record for 14 days; one click puts them back (it never touches Discogs).
 * Double sale in the same window? Stock never goes negative; the first paid order wins, the conflict is logged prominently and you decide about the other order yourself. RecordToko never cancels a Discogs order on its own.
@@ -207,6 +209,9 @@ Because importing hundreds of records can create or overwrite a lot of products 
 
 == Upgrade Notice ==
 
+= 0.5.1 =
+Listings deleted on Discogs now take the record out of stock in the shop (with a safety brake), a deleted listing is no longer logged as an error, and Draft/Expired can optionally count as sold out.
+
 = 0.5.0 =
 Sync now follows the number of copies per Discogs listing and never restocks a sold record by itself. Practice mode is split per direction; both stay on after the update — review the Sync tab. Daily restore points added.
 
@@ -226,6 +231,12 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.5.1 - 2026-09-24 =
+* Reconciliation now finds linked records whose listing has disappeared from your Discogs inventory, checks each one, and sets stock to 0 + unlinks it when Discogs confirms the listing is gone. A safety brake leaves everything untouched when unusually many listings are missing at once.
+* A listing that no longer exists on Discogs is logged as "listing gone" instead of an error when a shop sale tries to reach it; the link is archived so the record can be listed again.
+* New setting "Treat Draft/Expired listings as sold out" (off by default).
+* New admin warning when the reconciliation hit the safety brake.
 
 = 0.5.0 - 2026-09-24 =
 * Copies: the sync reads the quantity of every Discogs listing; a Discogs sale lowers the shop stock by one instead of to zero; a shop sale lowers the Discogs quantity where Discogs accepts it and otherwise asks you to (single-copy listings are still set to Draft).

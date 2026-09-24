@@ -20,7 +20,12 @@ class DiscogsWriter {
         $this->practice = $practice;
     }
 
-    /** Product sold in the shop: take the Discogs listing offline (status Draft). */
+    /**
+     * Product sold in the shop: take the Discogs listing offline (status Draft).
+     *
+     * @return string 'ok' | 'practice' | 'skip' | 'conflict' | 'error' |
+     *         'gone' (the listing no longer exists on Discogs — nothing to pause, not an error)
+     */
     public function pauseListing( int $listingId, int $productId ): string {
         $sku = 'RTK-' . $listingId;
         try {
@@ -49,6 +54,8 @@ class DiscogsWriter {
             return 'ok';
         } catch ( RateLimitedException $e ) {
             throw $e; // hard rate-limit: abort the whole batch, do not keep hammering
+        } catch ( NotFoundException $e ) {
+            return $this->gone( $sku, $listingId, 'pause' ); // must precede the RuntimeException catch: NotFoundException extends it
         } catch ( \RuntimeException $e ) {
             return $this->fail( $sku, $e );
         }
@@ -63,6 +70,9 @@ class DiscogsWriter {
      * re-read, and only a matching quantity counts as success. Anything else
      * is reported as 'unsupported' with a sync-attention entry so the seller
      * can lower it by hand — never silently assumed.
+     *
+     * @return string 'ok' | 'practice' | 'skip' | 'unsupported' | 'error' |
+     *         'gone' (the listing no longer exists on Discogs — nothing to lower, not an error)
      */
     public function lowerQuantity( int $listingId, int $newQty, int $productId ): string {
         $sku    = 'RTK-' . $listingId;
@@ -99,6 +109,8 @@ class DiscogsWriter {
             return 'unsupported';
         } catch ( RateLimitedException $e ) {
             throw $e; // hard rate-limit: abort the whole batch, do not keep hammering
+        } catch ( NotFoundException $e ) {
+            return $this->gone( $sku, $listingId, 'lower' ); // must precede the RuntimeException catch: NotFoundException extends it
         } catch ( \RuntimeException $e ) {
             return $this->fail( $sku, $e );
         }
@@ -111,7 +123,9 @@ class DiscogsWriter {
      *
      * @return array{outcome:string,quantity:int} outcome as lowerQuantity();
      *         quantity = the listing's copies after this call (fresh on skip/
-     *         unsupported, target on ok, -1 when Discogs could not be read)
+     *         unsupported, target on ok, 0 on 'gone' — the listing no longer
+     *         exists on Discogs, so it holds no copies — and -1 when Discogs
+     *         could not be read)
      */
     public function lowerQuantityBy( int $listingId, int $by, int $productId ): array {
         $sku = 'RTK-' . $listingId;
@@ -123,6 +137,8 @@ class DiscogsWriter {
             $listing = $this->client->getListing( $listingId );
         } catch ( RateLimitedException $e ) {
             throw $e;
+        } catch ( NotFoundException $e ) {
+            return array( 'outcome' => $this->gone( $sku, $listingId, 'lower' ), 'quantity' => 0 ); // before the RuntimeException catch
         } catch ( \RuntimeException $e ) {
             return array( 'outcome' => $this->fail( $sku, $e ), 'quantity' => -1 );
         }
@@ -132,7 +148,12 @@ class DiscogsWriter {
         return array( 'outcome' => $outcome, 'quantity' => 'ok' === $outcome ? $target : $current );
     }
 
-    /** Shop order cancelled or refunded: put the Draft listing back on sale. */
+    /**
+     * Shop order cancelled or refunded: put the Draft listing back on sale.
+     *
+     * @return string 'ok' | 'practice' | 'skip' | 'error' |
+     *         'gone' (the listing no longer exists on Discogs — nothing to relist, not an error)
+     */
     public function resumeListing( int $listingId, int $productId ): string {
         $sku = 'RTK-' . $listingId;
         try {
@@ -152,12 +173,19 @@ class DiscogsWriter {
             return 'ok';
         } catch ( RateLimitedException $e ) {
             throw $e; // hard rate-limit: abort the whole batch, do not keep hammering
+        } catch ( NotFoundException $e ) {
+            return $this->gone( $sku, $listingId, 'relist' ); // must precede the RuntimeException catch: NotFoundException extends it
         } catch ( \RuntimeException $e ) {
             return $this->fail( $sku, $e );
         }
     }
 
-    /** Push a new shop price to the Discogs listing, keeping its current status. */
+    /**
+     * Push a new shop price to the Discogs listing, keeping its current status.
+     *
+     * @return string 'ok' | 'practice' | 'skip' | 'error' |
+     *         'gone' (the listing no longer exists on Discogs — nothing to reprice, not an error)
+     */
     public function pushPrice( int $listingId, float $newPrice, int $productId ): string {
         $sku = 'RTK-' . $listingId;
         try {
@@ -178,12 +206,19 @@ class DiscogsWriter {
             return 'ok';
         } catch ( RateLimitedException $e ) {
             throw $e; // hard rate-limit: abort the whole batch, do not keep hammering
+        } catch ( NotFoundException $e ) {
+            return $this->gone( $sku, $listingId, 'reprice' ); // must precede the RuntimeException catch: NotFoundException extends it
         } catch ( \RuntimeException $e ) {
             return $this->fail( $sku, $e );
         }
     }
 
-    /** Permanent removal — only ever triggered by an explicit user action in the adapter. */
+    /**
+     * Permanent removal — only ever triggered by an explicit user action in the adapter.
+     *
+     * @return string 'ok' | 'practice' | 'error' |
+     *         'gone' (the listing no longer exists on Discogs — nothing to remove, not an error)
+     */
     public function removeListing( int $listingId ): string {
         $sku = 'RTK-' . $listingId;
         try {
@@ -197,6 +232,8 @@ class DiscogsWriter {
             return 'ok';
         } catch ( RateLimitedException $e ) {
             throw $e; // hard rate-limit: abort the whole batch, do not keep hammering
+        } catch ( NotFoundException $e ) {
+            return $this->gone( $sku, $listingId, 'remove' ); // must precede the RuntimeException catch: NotFoundException extends it
         } catch ( \RuntimeException $e ) {
             return $this->fail( $sku, $e );
         }
@@ -204,12 +241,27 @@ class DiscogsWriter {
 
     /**
      * One failed listing must never kill a batch: log and report 'error'.
-     * Exception: RateLimitedException is rethrown by the callers above,
-     * because a hard rate-limit means every next write would fail too.
+     * Exceptions: RateLimitedException is rethrown by the callers above,
+     * because a hard rate-limit means every next write would fail too; and
+     * NotFoundException is routed to gone() first, because a listing the
+     * seller removed on Discogs is not a failure at all.
      */
     private function fail( string $sku, \RuntimeException $e ): string {
         $this->log->log( $sku, 'sync-error', $e->getMessage() );
         return 'error';
+    }
+
+    /**
+     * Discogs answered 404: the seller deleted the listing (typically after a
+     * sale at home). That is a normal event, not a sync error — log it as
+     * 'listing-gone' and report 'gone' so the caller can close the product
+     * on the shop side instead of retrying a write that can never succeed.
+     *
+     * @param string $verb what the call wanted to do: pause/relist/reprice/lower/remove
+     */
+    private function gone( string $sku, int $listingId, string $verb ): string {
+        $this->log->log( $sku, 'listing-gone', sprintf( 'listing %d no longer exists on Discogs — nothing to %s', $listingId, $verb ) );
+        return 'gone';
     }
 
     /**

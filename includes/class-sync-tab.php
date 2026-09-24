@@ -35,6 +35,7 @@ class RecordToko_Sync_Tab {
         'quantity-push',
         'reconcile-init',
         'listing-detached',
+        'listing-gone',
         'import-hold',
         'sync-attention',
         'snapshot',
@@ -95,6 +96,7 @@ class RecordToko_Sync_Tab {
             'enabled_push'  => isset( $_POST['recordtoko_enabled_push'] ) ? '1' : '0',
             'price_push'    => isset( $_POST['recordtoko_price_push'] ) ? '1' : '0',
             'delete_mode'   => isset( $_POST['recordtoko_delete_mode'] ) ? '1' : '0',
+            'offline_sold_out' => isset( $_POST['recordtoko_offline_sold_out'] ) ? '1' : '0',
             'interval'      => $interval,
         );
         update_option( 'recordtoko_sync_settings', $settings, false );
@@ -242,8 +244,18 @@ class RecordToko_Sync_Tab {
             array( __( 'Last processed order', 'recordtoko' ), self::format_state_date( $state->get( 'orders_cursor' ), __( 'no orders processed yet', 'recordtoko' ) ) ),
             array( __( 'Last reconcile', 'recordtoko' ), self::format_state_date( $state->get( 'last_reconcile' ), '—' ) ),
         );
+        // Listings the last reconcile found deleted on Discogs (sold at home
+        // and removed): only worth a row when there were any.
+        $gone = (int) $state->get( 'reconcile_gone' );
+        if ( $gone > 0 ) {
+            $rows[] = array( __( 'Listings deleted on Discogs (last reconcile)', 'recordtoko' ), (string) $gone );
+        }
         ?>
         <h2><?php esc_html_e( 'Status', 'recordtoko' ); ?></h2>
+        <?php if ( '1' === $state->get( 'reconcile_brake' ) ) : ?>
+            <?php // The site-wide notice is suppressed on this screen, so the brake is repeated here. ?>
+            <div class="notice notice-warning inline"><p><strong><?php esc_html_e( 'The last reconciliation hit the safety brake: unusually many records were missing from your Discogs inventory, so nothing was changed. Check the log below; the next clean run clears this.', 'recordtoko' ); ?></strong></p></div>
+        <?php endif; ?>
         <table class="widefat striped" style="max-width: 640px;">
             <tbody>
                 <?php foreach ( $rows as $row ) : ?>
@@ -354,6 +366,16 @@ class RecordToko_Sync_Tab {
                             <?php esc_html_e( 'Delete the Discogs listing instead of setting it to Draft', 'recordtoko' ); ?>
                         </label>
                         <p class="description"><?php esc_html_e( 'Warning: deleting a listing is permanent — cannot be undone. Leave this off to keep the reversible Draft behaviour.', 'recordtoko' ); ?></p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row"><?php esc_html_e( 'Offline on Discogs', 'recordtoko' ); ?></th>
+                    <td>
+                        <label for="recordtoko_offline_sold_out">
+                            <input type="checkbox" id="recordtoko_offline_sold_out" name="recordtoko_offline_sold_out" value="1" <?php checked( '1', $settings['offline_sold_out'] ?? '0' ); ?> />
+                            <?php esc_html_e( 'Treat Draft/Expired listings as sold out', 'recordtoko' ); ?>
+                        </label>
+                        <p class="description"><?php esc_html_e( 'When you set a listing to Draft on Discogs (or it expires), the record goes out of stock in the shop too. Off by default: Draft can be temporary. Note: deleted listings are always treated as sold out.', 'recordtoko' ); ?></p>
                     </td>
                 </tr>
                 <tr>
