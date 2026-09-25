@@ -221,6 +221,7 @@ class RecordToko_Listings_Tab {
             if ( 'ok' === $result['outcome'] ) {
                 update_post_meta( $product_id, '_recordtoko_listing_id', (int) $result['listing_id'] );
                 update_post_meta( $product_id, '_recordtoko_listing_status', 'draft' );
+                RecordToko_Order_Listener::prepare_linked_product( $product_id );
                 $created++;
             } elseif ( 'practice' === $result['outcome'] ) {
                 $practice++;
@@ -338,6 +339,18 @@ class RecordToko_Listings_Tab {
             $status     = (string) get_post_meta( $product_id, '_recordtoko_listing_status', true );
             if ( ! $product || $listing_id <= 0 || 'draft' !== $status ) {
                 $skipped++;
+                continue;
+            }
+            // Sold since the Draft was made (a shop order, a sale at home): nothing left to
+            // put on sale. Publishing would offer a record the shop knows is gone.
+            $open = max( 0, (int) get_post_meta( $product_id, '_recordtoko_pending', true ) );
+            if ( (int) $product->get_stock_quantity() - $open < 1 ) {
+                $skipped++;
+                $notices[] = array(
+                    'type'    => 'warning',
+                    /* translators: %s: product name */
+                    'message' => sprintf( __( '%s: not published — it sold since the draft was made (no copy left in the shop).', 'recordtoko' ), $product->get_name() ),
+                );
                 continue;
             }
 

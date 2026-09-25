@@ -21,6 +21,7 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
         'pending'     => '_recordtoko_pending',
         'last_qty'    => '_recordtoko_last_qty',
         'sales_since' => '_recordtoko_sales_since',
+        'took_since'  => '_recordtoko_took_since',
     );
 
     public function findBySku( string $sku ): ?array {
@@ -38,9 +39,15 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
             'pending'       => $this->counter( $id, 'pending' ),
             'last_qty'      => $this->counter( $id, 'last_qty' ),
             'sales_since'   => $this->counter( $id, 'sales_since' ),
+            'took_since'    => $this->counter( $id, 'took_since' ),
+            'managed'       => $p ? (bool) $p->get_manage_stock() : true,
+            'published'     => 'publish' === get_post_status( $id ),
+            'in_stock'      => $p ? 'outofstock' !== $p->get_stock_status() : true, // on backorder can be bought too
             // 'draft' is written by the List tab / bulk lister on creation and flipped to
             // 'for_sale' on publish; the import never sets it (see fill()).
             'in_review'     => 'draft' === (string) get_post_meta( $id, '_recordtoko_listing_status', true ),
+            // The listing this product belongs to now; a relisted record keeps its old RTK SKU.
+            'listing_id'    => max( 0, (int) get_post_meta( $id, '_recordtoko_listing_id', true ) ),
         );
     }
 
@@ -97,6 +104,10 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
     }
 
     public function updateSyncState( int $id, array $fields ): void {
+        // took_since is a part of sales_since: starting sales_since afresh starts it afresh too.
+        if ( array_key_exists( 'sales_since', $fields ) && ! array_key_exists( 'took_since', $fields ) && 0 === (int) $fields['sales_since'] ) {
+            $fields['took_since'] = 0;
+        }
         foreach ( self::COUNTER_META as $field => $meta_key ) {
             if ( array_key_exists( $field, $fields ) ) {
                 update_post_meta( $id, $meta_key, max( 0, (int) $fields[ $field ] ) );
@@ -121,6 +132,9 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
             $history[] = array( 'listing_id' => (int) $listing_id, 'detached_at' => gmdate( 'c' ) );
             update_post_meta( $id, '_recordtoko_listing_history', wp_slash( wp_json_encode( array_values( $history ) ) ) );
         }
+        // The stock baseline goes too: while the product is unlinked nothing keeps it
+        // current, and a stale one would swallow the first hand edit after a relist
+        // (RecordToko_Order_Listener::capture_baseline() sets a fresh one then).
         foreach ( array(
             '_recordtoko_listing_id',
             '_recordtoko_listing_status',
@@ -128,6 +142,8 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
             '_recordtoko_pending',
             '_recordtoko_last_qty',
             '_recordtoko_sales_since',
+            '_recordtoko_took_since',
+            '_recordtoko_last_shop_stock',
         ) as $meta_key ) {
             delete_post_meta( $id, $meta_key );
         }
@@ -201,6 +217,180 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
                 'sku'        => $sku,
                 'listing_id' => $listing_id,
                 'stock'      => max( 0, (int) get_post_meta( $id, '_stock', true ) ),
+                'managed'    => 'no' !== (string) get_post_meta( $id, '_manage_stock', true ),
+                'in_stock'   => 'outofstock' !== (string) get_post_meta( $id, '_stock_status', true ),
+            );
+        }
+        return $out;
+    }
+
+    /** @var array<int,array<int,array{item:int,reduced:int,created:int}>>|null product id → unbooked order lines; read once per request. */
+    private $unbooked_lines = null;
+
+    /**
+     * See ProductStore::unbookedShopSales(). An unbooked line is a line item
+     * of an order that is not unpaid, cancelled, refunded or failed, that
+     * WooCommerce took stock out for (_reduced_stock: a cancellation deletes
+     * it, a refund with restock lowers it), and that the order listener never
+     * saw (no _recordtoko_booked). Since 0.6.0 the listener marks every line
+     * it books, linked product or not, so these are orders from before 0.5.0
+     * — or lines of a product that was not linked yet under 0.5.x, which the
+     * link bound (see link_bound()) leaves out.
+     *
+     * The first read asks for this once per listing, but after an upgrade
+     * that can be every linked record in one reconcile, so all unbooked
+     * lines of linked products are read in one query, with the order status
+     * and date from the order table itself (HPOS or posts), and kept for the
+     * request.
+     */
+    public function unbookedShopSales( int $id, ?string $since ): int {
+        $count = 0;
+        foreach ( $this->unbooked_for_link( $id, $since ) as $line ) {
+            $count += $line['reduced'];
+        }
+        return $count;
+    }
+
+    public function markShopSalesBooked( int $id, ?string $since ): void {
+        $listing = (int) get_post_meta( $id, '_recordtoko_listing_id', true );
+        foreach ( $this->unbooked_for_link( $id, $since ) as $key => $line ) {
+            wc_update_order_item_meta( $line['item'], '_recordtoko_booked', $line['reduced'] );
+            wc_update_order_item_meta( $line['item'], '_recordtoko_booked_listing', $listing );
+            unset( $this->unbooked_lines[ $id ][ $key ] );
+        }
+    }
+
+    /** The unbooked lines of a product that belong to its current link. */
+    private function unbooked_for_link( int $id, ?string $since ): array {
+        if ( null === $this->unbooked_lines ) {
+            $this->unbooked_lines = $this->load_unbooked_lines();
+        }
+        $bound = $this->link_bound( $id, $since );
+        $lines = array();
+        foreach ( $this->unbooked_lines[ $id ] ?? array() as $key => $line ) {
+            if ( $bound > 0 && $line['created'] > 0 && $line['created'] < $bound ) {
+                continue; // placed before the current link existed: not a sale of it
+            }
+            $lines[ $key ] = $line;
+        }
+        return $lines;
+    }
+
+    /**
+     * From when the product's current link exists, as a timestamp (0 = since
+     * the product itself: every order counts).
+     *   - A record imported and linked since creation (no archived link, not
+     *     listed from the shop): 0.
+     *   - A relisted record: the moment its last link was archived.
+     *   - A record listed from the shop: the moment that listing was created
+     *     (the 'create-listing' log line), or else the date Discogs gives the
+     *     listing ($since). That date is only a fallback: Discogs moves it
+     *     when a Draft is put back on sale.
+     * The later of the archive moment and the listing moment wins.
+     */
+    private function link_bound( int $id, ?string $since ): int {
+        $bound   = 0;
+        $history = json_decode( (string) get_post_meta( $id, '_recordtoko_listing_history', true ), true );
+        foreach ( is_array( $history ) ? $history : array() as $entry ) {
+            $t = isset( $entry['detached_at'] ) ? strtotime( (string) $entry['detached_at'] ) : false;
+            if ( false !== $t && $t > $bound ) {
+                $bound = $t;
+            }
+        }
+        if ( '' === (string) get_post_meta( $id, '_recordtoko_listing_status', true ) ) {
+            return $bound;
+        }
+        global $wpdb;
+        $listing = (int) get_post_meta( $id, '_recordtoko_listing_id', true );
+        $action  = 'create-listing';
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- own log table, indexed on (sku, action); first read only.
+        $created = $wpdb->get_var( $wpdb->prepare( "SELECT MIN(time) FROM {$wpdb->prefix}recordtoko_log WHERE sku = %s AND action = %s", 'RTK-' . $listing, $action ) );
+        $t       = $created ? strtotime( get_gmt_from_date( (string) $created ) . ' UTC' ) : ( null !== $since && '' !== $since ? strtotime( $since ) : false );
+        return false !== $t && $t > $bound ? (int) $t : $bound;
+    }
+
+    public function removedListing( int $listingId ): ?int {
+        $open = (array) get_option( RecordToko_Auto_Import::REMOVED_OPEN, array() );
+        if ( array_key_exists( $listingId, $open ) ) {
+            return max( 0, (int) $open[ $listingId ] ); // removed from the shop; open removals then
+        }
+        global $wpdb;
+        // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the plugin's own meta keys; only asked before an import creates a product.
+        // A product in the trash that still carries this link: its open removals now.
+        $trashed = $wpdb->get_var( $wpdb->prepare(
+            "SELECT COALESCE( MAX( CAST( pd.meta_value AS SIGNED ) ), 0 ) FROM {$wpdb->postmeta} pm
+             INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+             LEFT JOIN {$wpdb->postmeta} pd ON pd.post_id = pm.post_id AND pd.meta_key = %s
+             WHERE pm.meta_key = %s AND pm.meta_value = %s AND p.post_status = %s",
+            '_recordtoko_pending',
+            '_recordtoko_listing_id',
+            (string) $listingId,
+            'trash'
+        ) );
+        $in_trash = (bool) $wpdb->get_var( $wpdb->prepare(
+            "SELECT 1 FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND pm.meta_value = %s AND p.post_status = %s LIMIT 1",
+            '_recordtoko_listing_id',
+            (string) $listingId,
+            'trash'
+        ) );
+        $archived = (bool) $wpdb->get_var( $wpdb->prepare(
+            "SELECT 1 FROM {$wpdb->postmeta} WHERE meta_key = %s AND ( meta_value LIKE %s OR meta_value LIKE %s ) LIMIT 1",
+            '_recordtoko_listing_history',
+            '%' . $wpdb->esc_like( '"listing_id":' . $listingId . ',' ) . '%',
+            '%' . $wpdb->esc_like( '"listing_id":' . $listingId . '}' ) . '%'
+        ) );
+        // phpcs:enable
+        if ( $in_trash ) {
+            return max( 0, (int) $trashed );
+        }
+        if ( $archived || in_array( $listingId, RecordToko_Auto_Import::skip_list(), true ) ) {
+            return 0;
+        }
+        return null;
+    }
+
+    /** @return array<int,array<int,array{item:int,reduced:int,created:int}>> */
+    private function load_unbooked_lines(): array {
+        global $wpdb;
+        $hpos = class_exists( \Automattic\WooCommerce\Utilities\OrderUtil::class )
+            && \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
+        // Every order the copy left the shop for: anything but unpaid, cancelled, refunded
+        // or failed (custom statuses such as "shipped" included).
+        $statuses = array( 'wc-pending', 'wc-cancelled', 'wc-refunded', 'wc-failed', 'wc-checkout-draft', 'trash', 'draft', 'auto-draft' );
+        $in       = implode( ',', array_fill( 0, count( $statuses ), '%s' ) );
+        // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare -- WooCommerce's own order item tables (no API filters on item meta); table names from $wpdb, the IN list is built from placeholders; read once per request.
+        if ( $hpos ) {
+            $sql = "SELECT pid.meta_value AS product_id, oi.order_item_id AS item_id, rs.meta_value AS reduced, o.date_created_gmt AS created
+                FROM {$wpdb->prefix}woocommerce_order_items oi
+                INNER JOIN {$wpdb->prefix}woocommerce_order_itemmeta pid ON pid.order_item_id = oi.order_item_id AND pid.meta_key = '_product_id'
+                INNER JOIN {$wpdb->prefix}woocommerce_order_itemmeta rs ON rs.order_item_id = oi.order_item_id AND rs.meta_key = '_reduced_stock'
+                INNER JOIN {$wpdb->postmeta} lk ON lk.post_id = pid.meta_value AND lk.meta_key = '_recordtoko_listing_id' AND lk.meta_value <> ''
+                INNER JOIN {$wpdb->prefix}wc_orders o ON o.id = oi.order_id AND o.type = 'shop_order'
+                LEFT JOIN {$wpdb->prefix}woocommerce_order_itemmeta bk ON bk.order_item_id = oi.order_item_id AND bk.meta_key = '_recordtoko_booked'
+                WHERE oi.order_item_type = 'line_item' AND bk.meta_id IS NULL AND o.status NOT IN ($in)";
+        } else {
+            $sql = "SELECT pid.meta_value AS product_id, oi.order_item_id AS item_id, rs.meta_value AS reduced, o.post_date_gmt AS created
+                FROM {$wpdb->prefix}woocommerce_order_items oi
+                INNER JOIN {$wpdb->prefix}woocommerce_order_itemmeta pid ON pid.order_item_id = oi.order_item_id AND pid.meta_key = '_product_id'
+                INNER JOIN {$wpdb->prefix}woocommerce_order_itemmeta rs ON rs.order_item_id = oi.order_item_id AND rs.meta_key = '_reduced_stock'
+                INNER JOIN {$wpdb->postmeta} lk ON lk.post_id = pid.meta_value AND lk.meta_key = '_recordtoko_listing_id' AND lk.meta_value <> ''
+                INNER JOIN {$wpdb->posts} o ON o.ID = oi.order_id AND o.post_type = 'shop_order'
+                LEFT JOIN {$wpdb->prefix}woocommerce_order_itemmeta bk ON bk.order_item_id = oi.order_item_id AND bk.meta_key = '_recordtoko_booked'
+                WHERE oi.order_item_type = 'line_item' AND bk.meta_id IS NULL AND o.post_status NOT IN ($in)";
+        }
+        $rows = $wpdb->get_results( $wpdb->prepare( $sql, $statuses ), ARRAY_A );
+        // phpcs:enable
+        $out = array();
+        foreach ( (array) $rows as $row ) {
+            $reduced = max( 0, (int) $row['reduced'] );
+            if ( 0 === $reduced ) {
+                continue;
+            }
+            $created                            = strtotime( (string) $row['created'] . ' UTC' );
+            $out[ (int) $row['product_id'] ][] = array(
+                'item'    => (int) $row['item_id'],
+                'reduced' => $reduced,
+                'created' => false === $created ? 0 : (int) $created,
             );
         }
         return $out;
@@ -266,7 +456,8 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
             $p->update_meta_data( '_recordtoko_last_qty', max( 0, (int) $def['last_qty'] ) );
         }
         if ( $is_new ) {
-            $p->update_meta_data( '_recordtoko_pending', 0 );
+            // A record that comes back after it left the shop keeps its open shop sales.
+            $p->update_meta_data( '_recordtoko_pending', max( 0, (int) ( $def['pending'] ?? 0 ) ) );
         }
         if ( ! $listed_from_shop ) {
             $p->set_category_ids( $this->term_ids( $def['categories'] ) );

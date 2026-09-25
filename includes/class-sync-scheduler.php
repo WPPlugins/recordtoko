@@ -38,6 +38,7 @@ class RecordToko_Sync_Scheduler {
                 'price_push'   => '0', // shop price changes -> Discogs (off: price rules lead)
                 'delete_mode'  => '0', // '1' = delete listing on shop sale instead of Draft
                 'offline_sold_out' => '0', // '1' = Draft/Expired on Discogs counts as sold out in the shop (deleted listings always do)
+                'auto_import'  => '0', // '1' = the daily reconcile adds new Discogs listings to the shop
                 'interval'     => 5,   // poll interval in minutes
             )
         );
@@ -113,11 +114,18 @@ class RecordToko_Sync_Scheduler {
         RecordToko_Order_Listener::$suppress = true;
         try {
             $state    = $c['sync_state'];
-            $username = (string) $state->get( 'username' );
+            // The username belongs to the token it was looked up with: a new token may
+            // be another Discogs account, whose public inventory must never be read as ours.
+            $username  = (string) $state->get( 'username' );
+            $token_tag = substr( md5( (string) get_option( 'recordtoko_token', '' ) ), 0, 12 );
+            if ( '' !== $username && $token_tag !== (string) $state->get( 'username_for' ) ) {
+                $username = '';
+            }
             if ( '' === $username ) {
                 $username = (string) ( $c['client']->getIdentity()['username'] ?? '' );
                 if ( '' !== $username ) {
                     $state->set( 'username', $username );
+                    $state->set( 'username_for', $token_tag );
                 }
             }
             if ( '' === $username ) {
@@ -133,6 +141,10 @@ class RecordToko_Sync_Scheduler {
             // many listings Discogs confirmed deleted (shown on the Sync tab).
             $state->set( 'reconcile_brake', ! empty( $summary['brake'] ) ? '1' : '0' );
             $state->set( 'reconcile_gone', (string) (int) ( $summary['gone'] ?? 0 ) );
+            // Not after a brake: an inventory that looks wrong is no base for adding records.
+            if ( '1' === $s['auto_import'] && empty( $summary['brake'] ) ) {
+                RecordToko_Auto_Import::run( $c, '1' === $s['practice_pull'], $username );
+            }
         } catch ( \Throwable $e ) {
             $c['logger']->log( '-', 'sync-error', 'Reconcile failed: ' . $e->getMessage() );
         } finally {

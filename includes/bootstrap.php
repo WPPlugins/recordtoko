@@ -8,6 +8,8 @@ require_once __DIR__ . '/class-wp-change-logger.php';
 require_once __DIR__ . '/class-sync-state-store.php';
 require_once __DIR__ . '/class-sync-scheduler.php';
 require_once __DIR__ . '/class-order-listener.php';
+require_once __DIR__ . '/class-auto-import.php';
+require_once __DIR__ . '/class-upgrade.php';
 require_once __DIR__ . '/class-sync-tab.php';
 require_once __DIR__ . '/class-listings-tab.php';
 require_once __DIR__ . '/class-orders-tab.php';
@@ -23,6 +25,7 @@ RecordToko_Admin::init();
 RecordToko_Video_Tab::init();
 RecordToko_Sync_Scheduler::init();
 RecordToko_Order_Listener::init();
+RecordToko_Auto_Import::init();
 RecordToko_Vat::init();
 RecordToko_Vat_Tab::init(); // admin_init hook: streams the margin-report CSV before admin-header.php sends output.
 RecordToko_Listings_Tab::init();
@@ -44,11 +47,18 @@ add_action( 'admin_init', 'recordtoko_maybe_upgrade_schema' );
  * Creates/updates the log table once per site per plugin version.
  */
 function recordtoko_maybe_upgrade_schema() {
+    // admin_init also fires for anonymous admin-ajax.php requests: leave the
+    // upgrade work to a signed-in shop manager or administrator.
+    if ( ! current_user_can( 'manage_woocommerce' ) && ! current_user_can( 'activate_plugins' ) ) {
+        return;
+    }
     if ( get_option( 'recordtoko_db_version' ) === RECORDTOKO_VERSION ) {
+        RecordToko_Upgrade::resume(); // a repair an earlier request could not finish
         return;
     }
     recordtoko_activate();
     update_option( 'recordtoko_db_version', RECORDTOKO_VERSION, false );
+    RecordToko_Upgrade::run();
 }
 
 /**
@@ -65,7 +75,8 @@ function recordtoko_activate() {
         sku VARCHAR(64) NOT NULL,
         action VARCHAR(32) NOT NULL,
         detail TEXT NOT NULL,
-        PRIMARY KEY  (id)
+        PRIMARY KEY  (id),
+        KEY sku_action (sku,action)
     ) {$charset_collate};";
 
     require_once ABSPATH . 'wp-admin/includes/upgrade.php';
@@ -121,7 +132,7 @@ function recordtoko_container(): array {
     $mapper    = new \RecordToko\ProductMapper( new \RecordToko\PriceEngine( $price_rule ) );
     $store     = new RecordToko_WC_Product_Store();
     $logger    = new RecordToko_WP_Change_Logger();
-    $runner    = new \RecordToko\ImportRunner( $enricher, $mapper, $store, $logger );
+    $runner    = new \RecordToko\ImportRunner( $enricher, $mapper, $store, $logger, $client );
 
     $sync             = RecordToko_Sync_Scheduler::sync_settings();
     $practice         = '1' === $sync['practice'];      // Discogs writes
@@ -143,6 +154,7 @@ function recordtoko_container(): array {
         'sync_engine' => new \RecordToko\SyncEngine( $store, $logger, $practice_pull ),
         // Constructor order: ( DiscogsClient, ProductStore, ChangeLogger, bool $practice, bool $offlineMeansSoldOut = false ).
         'reconciler' => new \RecordToko\ReconcileRunner( $client, $store, $logger, $practice_pull, $offline_sold_out ),
+        'new_listings' => new \RecordToko\NewListingImporter( $runner, $logger, $client ),
         'writer'     => new \RecordToko\DiscogsWriter( $client, $logger, $practice ),
         'margin'     => new \RecordToko\MarginCalculator(),
         'composer'   => new \RecordToko\ListingComposer(),

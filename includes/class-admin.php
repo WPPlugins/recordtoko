@@ -126,7 +126,7 @@ class RecordToko_Admin {
         }
 
         foreach ( $notices as $notice ) {
-            $class = 'notice notice-' . ( 'error' === $notice['type'] ? 'error' : 'success' );
+            $class = 'notice notice-' . ( in_array( $notice['type'], array( 'error', 'warning', 'info' ), true ) ? $notice['type'] : 'success' );
             if ( ! empty( $notice['prominent'] ) ) {
                 $class .= ' recordtoko-notice-prominent';
             }
@@ -209,8 +209,30 @@ class RecordToko_Admin {
             wp_die( esc_html__( 'You do not have permission to do this.', 'recordtoko' ) );
         }
 
+        // The saved token is never sent back to the browser: an empty field keeps it,
+        // the remove box clears it. A different token may belong to another Discogs
+        // account, so the cached username is dropped and looked up again.
         $token = sanitize_text_field( wp_unslash( $_POST['recordtoko_token'] ?? '' ) );
-        update_option( 'recordtoko_token', $token );
+        $old   = (string) get_option( 'recordtoko_token', '' );
+        if ( isset( $_POST['recordtoko_token_remove'] ) ) {
+            $token = '';
+        } elseif ( '' === $token ) {
+            $token = $old;
+        } elseif ( ! preg_match( '/^[A-Za-z0-9]{20,64}$/', $token ) ) {
+            // Not a Discogs token (letters and digits only) — perhaps a password a browser
+            // filled in. Never send that to Discogs: keep the saved token.
+            $notices[] = array(
+                'type'    => 'error',
+                'message' => __( 'That does not look like a Discogs personal access token (letters and digits only), so the saved token was kept.', 'recordtoko' ),
+            );
+            $token = $old;
+        }
+        if ( $token !== $old ) {
+            update_option( 'recordtoko_token', $token );
+            $state = (array) get_option( 'recordtoko_sync_state', array() );
+            unset( $state['username'] );
+            update_option( 'recordtoko_sync_state', $state, false );
+        }
 
         update_option( 'recordtoko_listen_tab', isset( $_POST['recordtoko_listen_tab'] ) ? '1' : '0' );
 
@@ -257,7 +279,11 @@ class RecordToko_Admin {
                 <tr>
                     <th scope="row"><label for="recordtoko_token"><?php esc_html_e( 'Access token', 'recordtoko' ); ?></label></th>
                     <td>
-                        <input type="password" id="recordtoko_token" name="recordtoko_token" class="regular-text" autocomplete="off" value="<?php echo esc_attr( $token ); ?>" />
+                        <input type="password" id="recordtoko_token" name="recordtoko_token" class="regular-text" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" value=""
+                            placeholder="<?php echo esc_attr( '' === $token ? '' : sprintf( /* translators: %s: last four characters of the saved token */ __( 'Saved (ends in %s) — leave empty to keep it', 'recordtoko' ), substr( $token, -4 ) ) ); ?>" />
+                        <?php if ( '' !== $token ) : ?>
+                            <p><label for="recordtoko_token_remove"><input type="checkbox" id="recordtoko_token_remove" name="recordtoko_token_remove" value="1" /> <?php esc_html_e( 'Remove the saved token', 'recordtoko' ); ?></label></p>
+                        <?php endif; ?>
                     </td>
                 </tr>
             </table>
@@ -465,6 +491,7 @@ class RecordToko_Admin {
             $started = (int) get_option( self::OPT_STARTED, 0 );
             if ( $started > 0 && ( time() - $started ) > HOUR_IN_SECONDS ) {
                 $rows = (array) get_option( self::OPT_PENDING, array() );
+                $this->restore_high_water_if_incomplete();
                 $this->clear_import_state();
                 update_option( self::OPT_PENDING, $rows, false );
                 recordtoko_container()['logger']->log( 'import', 'error', __( 'Stale import state (older than 1 hour) was cleared automatically.', 'recordtoko' ) );
@@ -492,6 +519,17 @@ class RecordToko_Admin {
         update_option( self::OPT_BATCHES_EXPECTED, $batches_expected, false );
         update_option( self::OPT_BATCHES_DONE, 0, false );
 
+        // Everything in this export counts as covered from now on: the
+        // automatic import of new listings only looks at listings above it.
+        // The mark as it was is kept, so a reset before the batches ran can
+        // hand those listings back to the automatic import.
+        update_option( RecordToko_Auto_Import::HIGH_WATER_BEFORE, RecordToko_Auto_Import::high_water(), false );
+        $highest = 0;
+        foreach ( $rows as $row ) {
+            $highest = max( $highest, (int) ( $row['listing_id'] ?? 0 ) );
+        }
+        RecordToko_Auto_Import::raise_high_water( $highest );
+
         for ( $offset = 0; $offset < $total; $offset += self::BATCH_SIZE ) {
             as_enqueue_async_action( 'recordtoko_import_batch', array( 'offset' => $offset ), 'recordtoko' );
         }
@@ -506,8 +544,21 @@ class RecordToko_Admin {
             wp_die( esc_html__( 'You do not have permission to do this.', 'recordtoko' ) );
         }
 
+        $this->restore_high_water_if_incomplete();
         $this->clear_import_state();
         return array( array( 'type' => 'success', 'message' => __( 'Import state cleared. You can start a new import.', 'recordtoko' ) ) );
+    }
+
+    /**
+     * An import that is reset (or cleared as stale) before all its batches
+     * ran: put the high-water mark back where it was, so the listings it
+     * never reached stay candidates for the automatic import.
+     */
+    private function restore_high_water_if_incomplete(): void {
+        $before = get_option( RecordToko_Auto_Import::HIGH_WATER_BEFORE, false );
+        if ( false !== $before && (int) get_option( self::OPT_BATCHES_DONE, 0 ) < (int) get_option( self::OPT_BATCHES_EXPECTED, 0 ) ) {
+            update_option( RecordToko_Auto_Import::HIGH_WATER, (int) $before, false );
+        }
     }
 
     /**
@@ -519,6 +570,7 @@ class RecordToko_Admin {
         delete_option( self::OPT_BATCHES_EXPECTED );
         delete_option( self::OPT_BATCHES_DONE );
         delete_option( self::OPT_STARTED );
+        delete_option( RecordToko_Auto_Import::HIGH_WATER_BEFORE );
     }
 
     /**
@@ -558,7 +610,14 @@ class RecordToko_Admin {
 
         $slice = array_slice( $rows, $offset, self::BATCH_SIZE );
         if ( ! empty( $slice ) ) {
-            recordtoko_container()['runner']->run( $slice, false );
+            // The slice sits below the raised high-water mark: it goes on the retry list first,
+            // so rows a dying batch never reaches stay candidates for the automatic import,
+            // and comes off again for every row that did get processed without an error.
+            $ids = array_map( static function ( $row ) { return (int) ( $row['listing_id'] ?? 0 ); }, $slice );
+            RecordToko_Auto_Import::add_retries( $ids );
+            $result = recordtoko_container()['runner']->run( $slice, false );
+            $failed = array_map( static function ( $sku ) { return (int) substr( (string) $sku, 4 ); }, array_keys( $result['errors'] ) );
+            RecordToko_Auto_Import::remove_retries( array_diff( $ids, $failed ) );
         }
 
         $batches_done = ( (int) get_option( self::OPT_BATCHES_DONE, 0 ) ) + 1;
@@ -618,8 +677,12 @@ class RecordToko_Admin {
 
     private function render_dry_run_preview( array $rows ): void {
         // Compute counts without API: for each row, generate SKU and check if it exists.
+        // The same decisions as ImportRunner, without Discogs calls.
+        $store  = recordtoko_container()['store'];
         $create = 0;
         $update = 0;
+        $skip   = 0;
+        $check  = 0;
         $seen   = array();
         foreach ( $rows as $row ) {
             $sku = 'RTK-' . $row['listing_id'];
@@ -629,9 +692,17 @@ class RecordToko_Admin {
                 continue;
             }
             $seen[ $sku ] = true;
-            $existing = recordtoko_container()['store']->findBySku( $sku );
+            $existing = $store->findBySku( $sku );
             if ( null === $existing ) {
-                $create++;
+                if ( 'Sold' === ( $row['status'] ?? '' ) ) {
+                    $skip++;
+                } elseif ( null !== $store->removedListing( (int) $row['listing_id'] ) ) {
+                    $check++; // left the shop before: created only if Discogs, read live, shows it for sale
+                } else {
+                    $create++;
+                }
+            } elseif ( empty( $existing['owned'] ) || ( ! empty( $existing['listing_id'] ) && (int) $existing['listing_id'] !== (int) $row['listing_id'] ) ) {
+                $skip++;
             } else {
                 $update++;
             }
@@ -646,10 +717,12 @@ class RecordToko_Admin {
         <p>
             <?php
             printf(
-                /* translators: 1: create count, 2: update count */
-                esc_html__( 'To create: %1$d — To update: %2$d', 'recordtoko' ),
+                /* translators: 1: create count, 2: update count, 3: rows left alone, 4: rows checked on Discogs first */
+                esc_html__( 'To create: %1$d — To update: %2$d — Left alone: %3$d — Checked on Discogs first (they left the shop before): %4$d', 'recordtoko' ),
                 (int) $create,
-                (int) $update
+                (int) $update,
+                (int) $skip,
+                (int) $check
             );
             ?>
         </p>

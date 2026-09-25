@@ -1,0 +1,221 @@
+<?php
+namespace RecordToko;
+
+/**
+ * Automatic import of new Discogs listings (setting "auto_import", off by
+ * default).
+ *
+ * The daily reconcile reads the whole Discogs inventory anyway; the For Sale
+ * listings no product knows (ReconcileRunner::newListings()) come here. One
+ * is added to the shop when it is newer than everything the seller's imports
+ * have covered (the high-water mark: the highest listing id an import has
+ * seen) and it is not on the skip list: products the seller deleted from the
+ * shop, links archived after a sale, and listings created from the shop (a
+ * record listed from the shop whose product is gone was deleted on purpose).
+ * An older unknown listing was part of an earlier import and was deleted from
+ * the shop on purpose, so it is never brought back — unless a manual import
+ * failed on it (the retry list). A hard Discogs rate limit stops the run;
+ * the rest follows next time, and so do two failures in a row (a Discogs
+ * hiccup is not worth a blocked queue). Each candidate is read again with
+ * getListing() right before it is created, so a record that sold between
+ * the inventory read and now is never put in the shop, and listings that
+ * failed before go to the back of the queue so they cannot block new ones.
+ *
+ * Adding goes through the ImportRunner, so a new record gets exactly what an
+ * import gives it: price rules, photo, track list, the Discogs quantity as
+ * stock. At most DAILY_CAP per run, oldest first — each one costs a release
+ * lookup from the shared budget of 60 Discogs requests a minute; the rest
+ * follow on the next run.
+ *
+ * Practice mode for the shop: nothing is created and nothing is fetched; one
+ * line per listing says what would have been added.
+ * No import yet (high-water mark 0): nothing happens. The first import stays
+ * a deliberate step with a preview, on the Import tab.
+ */
+final class NewListingImporter {
+    public const DAILY_CAP = 25;
+
+    private ImportRunner $runner;
+    private ChangeLogger $log;
+    private ?DiscogsClient $client;
+
+    public function __construct( ImportRunner $runner, ChangeLogger $log, ?DiscogsClient $client = null ) {
+        $this->runner = $runner;
+        $this->log    = $log;
+        $this->client = $client;
+    }
+
+    /**
+     * @param array<int,array> $listings  raw inventory listings (ReconcileRunner::newListings())
+     * @param int              $highWater highest listing id an import has covered; 0 = never imported
+     * @param int[]            $skip      listing ids never to add: products the seller deleted from the
+     *                                    shop, archived links, listings created from the shop
+     * @param bool             $practice  practice mode for the shop: log only
+     * @param array            $opts      retry: listing ids below the mark that a manual import failed
+     *                                    on (still candidates); failed_before: listing ids that failed
+     *                                    on earlier runs (tried after the others); seller: the Discogs
+     *                                    username the listings must belong to ('' = no check)
+     * @return array{candidates:int,added:int,failed:int,waiting:int,stopped:bool,failures:array<int,string>,stop_reason:string}
+     *   candidates new listings found; added created (or, in practice mode, would be);
+     *   failed could not be imported now (tried again next run); waiting over the daily cap;
+     *   stopped: Discogs asked for a long pause, the rest follows next run;
+     *   failures: listing id → reason
+     */
+    public function run( array $listings, int $highWater, array $skip, bool $practice, array $opts = array() ): array {
+        $sum     = array( 'candidates' => 0, 'added' => 0, 'failed' => 0, 'waiting' => 0, 'stopped' => false, 'failures' => array(), 'stop_reason' => '' );
+        $retried = array_flip( array_map( 'intval', (array) ( $opts['retry'] ?? array() ) ) );
+        $failed  = array_flip( array_map( 'intval', (array) ( $opts['failed_before'] ?? array() ) ) );
+        $seller  = strtolower( (string) ( $opts['seller'] ?? '' ) );
+        if ( $highWater <= 0 && empty( $retried ) ) {
+            if ( ! empty( $listings ) ) {
+                $this->log->log( '-', 'auto-import', 'no import has run yet — new Discogs listings are added automatically once a first import is done on the Import tab' );
+            }
+            return $sum;
+        }
+        $skipped    = array_flip( array_map( 'intval', $skip ) );
+        $candidates = array();
+        foreach ( $listings as $listing ) {
+            $id = (int) ( $listing['id'] ?? 0 );
+            if ( $id <= 0 || isset( $skipped[ $id ] ) || 'For Sale' !== ( $listing['status'] ?? '' ) ) {
+                continue;
+            }
+            $owner = strtolower( (string) ( $listing['seller']['username'] ?? '' ) );
+            if ( '' !== $seller && '' !== $owner && $owner !== $seller ) {
+                continue; // someone else's listing: never ours to sell
+            }
+            if ( ( $highWater > 0 && $id > $highWater ) || isset( $retried[ $id ] ) ) {
+                $candidates[ $id ] = $listing;
+            }
+        }
+        if ( empty( $candidates ) ) {
+            return $sum;
+        }
+        // Oldest first, but listings that failed on earlier runs after the fresh ones.
+        uksort( $candidates, static function ( $a, $b ) use ( $failed ) {
+            $fa = isset( $failed[ $a ] ) ? 1 : 0;
+            $fb = isset( $failed[ $b ] ) ? 1 : 0;
+            return $fa !== $fb ? $fa - $fb : $a - $b;
+        } );
+        $batch             = array_slice( $candidates, 0, self::DAILY_CAP, true );
+        $sum['candidates'] = count( $candidates );
+        $sum['waiting']    = count( $candidates ) - count( $batch );
+
+        if ( $practice ) {
+            foreach ( $batch as $id => $listing ) {
+                $this->log->log( 'RTK-' . $id, 'would-create', sprintf(
+                    'new Discogs listing %d would be added to the shop (%s) — practice mode',
+                    $id, (string) ( $listing['release']['description'] ?? 'release ' . (int) ( $listing['release']['id'] ?? 0 ) )
+                ) );
+            }
+            $sum['added'] = count( $batch );
+            $this->log->log( '-', 'auto-import (practice mode)', $this->summary( $sum, true ) );
+            return $sum;
+        }
+
+        $done     = 0;
+        $inARow   = 0;
+        foreach ( $batch as $id => $listing ) {
+            try {
+                $fresh = $this->fresh( $id, $listing );
+                if ( null === $fresh ) {
+                    $done++; // sold or gone since the inventory was read: nothing to add
+                    continue;
+                }
+                $result = $this->runner->run( array( self::toRow( $fresh ) ), false, true );
+            } catch ( RateLimitedException $e ) {
+                $sum['stopped']     = true;
+                $sum['stop_reason'] = 'rate_limited';
+                break;
+            } catch ( \RuntimeException $e ) {
+                $result = array( 'create' => 0, 'update' => 0, 'errors' => array( 'RTK-' . $id => $e->getMessage() ) );
+            }
+            $done++;
+            if ( (int) $result['create'] + (int) $result['update'] > 0 ) {
+                $sum['added']++;
+                $inARow = 0;
+                continue;
+            }
+            $sum['failed']++;
+            $sum['failures'][ $id ] = (string) ( reset( $result['errors'] ) ?: 'skipped' );
+            if ( ++$inARow >= 2 ) {
+                $sum['stopped']     = true; // Discogs is struggling: do not block the queue for hours
+                $sum['stop_reason'] = 'failing';
+                break;
+            }
+        }
+        $sum['waiting'] += count( $batch ) - $done;
+        $this->log->log( '-', 'auto-import', $this->summary( $sum, false ) );
+        return $sum;
+    }
+
+    /**
+     * The candidate as Discogs has it right now, or null when it is no longer
+     * for sale (sold, drafted or deleted since the inventory was read).
+     * Without a client (tests, practice) the inventory copy is used.
+     */
+    private function fresh( int $id, array $listing ): ?array {
+        if ( null === $this->client ) {
+            return $listing;
+        }
+        try {
+            $fresh = $this->client->getListing( $id );
+        } catch ( NotFoundException $e ) {
+            return null;
+        }
+        if ( 'For Sale' !== ( $fresh['status'] ?? '' ) ) {
+            return null;
+        }
+        return array( 'id' => $id ) + $fresh;
+    }
+
+    /** The one summary line per run, readable in the Sync tab's activity list. */
+    private function summary( array $sum, bool $practice ): string {
+        $plural = 1 === $sum['added'] ? '' : 's';
+        if ( $practice ) {
+            $line = sprintf( '%d new Discogs listing%s would be added to the shop', $sum['added'], $plural );
+        } else {
+            $line = sprintf( '%d new Discogs listing%s added to the shop, %d failed (tried again next run)', $sum['added'], $plural, $sum['failed'] );
+            $shown = array();
+            foreach ( array_slice( $sum['failures'], 0, 3, true ) as $id => $reason ) {
+                $shown[] = sprintf( 'listing %d: %s', $id, $reason );
+            }
+            if ( ! empty( $shown ) ) {
+                $line .= ' — ' . implode( '; ', $shown );
+            }
+        }
+        if ( $sum['stopped'] ) {
+            $line .= 'rate_limited' === $sum['stop_reason']
+                ? '; stopped early: Discogs asked for a pause, the rest follows next run'
+                : '; stopped early after two failures in a row, the rest follows next run';
+        }
+        if ( $sum['waiting'] > 0 ) {
+            $line .= sprintf( '; %d more waiting for the next run (at most %d a day)', $sum['waiting'], self::DAILY_CAP );
+        }
+        return $line;
+    }
+
+    /**
+     * An inventory listing as the Discogs API returns it, in the row shape
+     * InventoryCsvParser produces, so the import treats both the same.
+     * original_price is the price in the seller's own currency (what the
+     * export holds); price may be converted, so it is only the fallback.
+     */
+    public static function toRow( array $listing ): array {
+        $price    = $listing['original_price']['value'] ?? ( $listing['price']['value'] ?? null );
+        $currency = $listing['original_price']['curr_abbr'] ?? ( $listing['price']['currency'] ?? null );
+        return array(
+            'listing_id'       => (string) (int) ( $listing['id'] ?? 0 ),
+            'release_id'       => (int) ( $listing['release']['id'] ?? 0 ),
+            'price'            => is_numeric( $price ) ? round( (float) $price, 2 ) : null,
+            'currency'         => null === $currency ? null : (string) $currency,
+            'condition'        => (string) ( $listing['condition'] ?? '' ),
+            'sleeve_condition' => (string) ( $listing['sleeve_condition'] ?? '' ),
+            'status'           => (string) ( $listing['status'] ?? '' ),
+            'comments'         => (string) ( $listing['comments'] ?? '' ),
+            'location'         => (string) ( $listing['location'] ?? '' ),
+            'weight'           => isset( $listing['weight'] ) && is_numeric( $listing['weight'] ) ? (float) $listing['weight'] : null,
+            'format_quantity'  => isset( $listing['format_quantity'] ) && is_numeric( $listing['format_quantity'] ) ? (int) $listing['format_quantity'] : null,
+            'quantity'         => isset( $listing['quantity'] ) ? max( 0, (int) $listing['quantity'] ) : 1,
+        );
+    }
+}

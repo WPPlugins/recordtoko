@@ -235,8 +235,24 @@ class RecordToko_Restore_Points {
                 $record  = $records[ $id ];
                 $changes = array();
 
+                // A record whose Discogs link changed since the snapshot (sold and archived,
+                // or relisted) keeps its stock: its old copies are gone, and nothing would
+                // ever correct a restored count for a link that no longer exists.
+                $linked_now  = (string) $product->get_meta( '_recordtoko_listing_id' );
+                $link_moved  = (string) ( $record['listing_id'] ?? '' ) !== $linked_now;
                 $stock = (int) ( $record['stock'] ?? 0 );
-                if ( $product->get_manage_stock() && (int) $product->get_stock_quantity() !== $stock ) {
+                $now   = (int) $product->get_stock_quantity();
+                if ( '' !== $linked_now && ! $link_moved && $stock > $now ) {
+                    // A restore never raises a linked record: copies may have sold since (in the
+                    // shop, at home, on Discogs), and the plugin may already have taken the listing
+                    // offline for it. More copies come back through a hand edit (booked and pushed)
+                    // or through the reconcile, when Discogs holds more.
+                    $changes[] = sprintf( 'stock held at %d instead of %d (a restore never raises a linked record — raise it by hand if copies came back)', $now, $stock );
+                    $stock     = $now;
+                }
+                if ( $link_moved && $now !== $stock ) {
+                    $changes[] = sprintf( 'stock kept at %d (the Discogs link changed since this restore point)', $now );
+                } elseif ( $product->get_manage_stock() && $now !== $stock ) {
                     $changes[] = sprintf( 'stock %d→%d', (int) $product->get_stock_quantity(), $stock );
                     $product->set_stock_quantity( $stock );
                     $product->set_stock_status( $stock > 0 ? 'instock' : 'outofstock' );

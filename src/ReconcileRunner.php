@@ -17,8 +17,12 @@ namespace RecordToko;
  *
  *   Sold      → definitive: stock to 0, listing link archived (detach),
  *               counters reset.
- *   For Sale  → first read (last_qty 0): take the shop as truth, record the
- *               difference as pending, touch no stock.
+ *   For Sale  → first read (last_qty 0, e.g. a record imported before
+ *               0.5.0): pending is built from evidence only — removals
+ *               already booked, copies in shop orders never booked, and an
+ *               empty shop without such a reason (versions up to 0.4 always
+ *               put one copy in the shop, so 0 means that copy was taken out
+ *               by hand). Then the stock follows Discogs: N − pending.
  *               Otherwise: drops in N not explained by Discogs sales mean
  *               the seller processed shop sales by hand → reduce pending;
  *               then fix stock to the target when it differs.
@@ -57,6 +61,8 @@ class ReconcileRunner {
     private ChangeLogger $log;
     private bool $practice;
     private bool $offlineMeansSoldOut;
+    /** @var array<int,array> For Sale listings of the last run that no product knows (raw inventory objects). */
+    private array $newListings = array();
 
     public function __construct( DiscogsClient $client, ProductStore $store, ChangeLogger $log, bool $practice, bool $offlineMeansSoldOut = false ) {
         $this->client              = $client;
@@ -77,6 +83,7 @@ class ReconcileRunner {
     public function run( string $username ): array {
         $sum  = array( 'checked' => 0, 'fixed' => 0, 'attention' => 0, 'unknown' => 0, 'detached' => 0, 'shop_sold_open' => 0, 'missing' => 0, 'gone' => 0, 'error' => 0, 'brake' => false );
         $seen = array();
+        $this->newListings = array();
         foreach ( $this->client->getUserInventory( $username ) as $listing ) {
             $listingId          = (int) ( $listing['id'] ?? 0 );
             $seen[ $listingId ] = true;
@@ -85,6 +92,18 @@ class ReconcileRunner {
         $this->missingPass( $seen, $sum );
         $this->log->log( '-', 'reconcile', $this->summaryLine( $sum ) );
         return $sum;
+    }
+
+    /**
+     * For Sale listings the last run() found in the inventory that no product
+     * in the shop knows: candidates for the automatic import of new listings.
+     * Listings whose SKU belongs to a product RecordToko does not manage are
+     * left out, like everywhere else.
+     *
+     * @return array<int,array> raw inventory listing objects, in inventory order
+     */
+    public function newListings(): array {
+        return $this->newListings;
     }
 
     /**
@@ -102,16 +121,28 @@ class ReconcileRunner {
         $product = $this->store->findBySku( $sku );
         if ( null === $product || ( array_key_exists( 'owned', $product ) && ! $product['owned'] ) ) {
             $sum['unknown']++; // summarised at the end, not logged per item
+            if ( null === $product && 'For Sale' === $status && $listingId > 0 ) {
+                $this->newListings[] = $listing;
+            }
+            return;
+        }
+        // A record relisted under a new listing keeps its old RTK-{old id} SKU, so the
+        // old (Sold) listing still finds it by SKU. That product belongs to its current
+        // listing now: acting on the old one would zero it and archive the new link.
+        $linkedTo = (int) ( $product['listing_id'] ?? 0 );
+        if ( $linkedTo > 0 && $linkedTo !== $listingId ) {
+            $sum['unknown']++;
             return;
         }
         $productId  = (int) $product['id'];
         $stock      = (int) ( $product['stock'] ?? 0 );
+        $posted     = isset( $listing['posted'] ) && '' !== (string) $listing['posted'] ? (string) $listing['posted'] : null;
         $pending    = max( 0, (int) ( $product['pending'] ?? 0 ) );
         $lastQty    = max( 0, (int) ( $product['last_qty'] ?? 0 ) );
         $salesSince = max( 0, (int) ( $product['sales_since'] ?? 0 ) );
 
         if ( 'Sold' === $status ) {
-            if ( $stock > 0 ) {
+            if ( $stock > 0 || $this->unmanagedInStock( $product ) ) {
                 $this->fix( $sku, $productId, 0, 'Discogs listing sold out — stock set to 0' );
                 $sum['fixed']++;
             }
@@ -125,23 +156,14 @@ class ReconcileRunner {
 
         if ( 'For Sale' === $status ) {
             if ( 0 === $lastQty ) {
-                // First read: the shop is taken as truth, nothing is restored or removed.
-                $newPending = max( 0, $qty - $stock );
-                $this->store->updateSyncState( $productId, array( 'pending' => $newPending, 'last_qty' => $qty, 'sales_since' => 0 ) );
-                if ( $newPending > 0 ) {
-                    $this->log->log( $sku, 'reconcile-init', sprintf(
-                        'first read: Discogs %d, shop %d → %s recorded',
-                        $qty, $stock, $this->removals( $newPending )
-                    ) );
-                }
-                $sum['shop_sold_open'] += $newPending;
+                $this->firstRead( $sku, $productId, $product, $qty, $stock, $pending, $posted, $sum );
                 return;
             }
             // Drops in N that Discogs sales do not explain = the seller applied shop sales on Discogs.
             $adjustment = max( 0, ( $lastQty - $qty ) - $salesSince );
             $newPending = max( 0, $pending - $adjustment );
             $target     = max( 0, $qty - $newPending );
-            if ( $stock !== $target ) {
+            if ( $stock !== $target && ! $this->mayNotRaise( $product, $stock, $target ) ) {
                 $this->fix( $sku, $productId, $target, sprintf(
                     'Discogs %d, %s → stock %d (was %d)',
                     $qty, $this->removals( $newPending ), $target, $stock
@@ -162,14 +184,14 @@ class ReconcileRunner {
             // A Draft created from the shop for review (in_review) is skipped here: that record
             // is for sale in the shop and was never for sale on Discogs, so "offline" says
             // nothing about a sale — it falls through to the attention rule below.
-            if ( $stock > 0 ) {
+            $this->offlineBookkeeping( $sku, $productId, $product, $status, $qty, $stock, $pending, $lastQty, $posted );
+            if ( $stock > 0 || $this->unmanagedInStock( $product ) ) {
                 $this->fix( $sku, $productId, 0, sprintf(
                     'listing is %s on Discogs — stock set to 0 (offline listings count as sold out)',
                     $status
                 ) );
                 $sum['fixed']++;
             }
-            $this->store->updateSyncState( $productId, array( 'last_qty' => $qty, 'sales_since' => 0 ) );
             return;
         }
 
@@ -181,7 +203,162 @@ class ReconcileRunner {
             ) );
             $sum['attention']++;
         }
-        $this->store->updateSyncState( $productId, array( 'last_qty' => $qty, 'sales_since' => 0 ) );
+        $this->offlineBookkeeping( $sku, $productId, $product, $status, $qty, $stock, $pending, $lastQty, $posted );
+    }
+
+    /**
+     * Applies the rules to one listing just read with getListing(), outside
+     * the daily run. The order listener uses it to do a listing's first read
+     * right before it pushes a shop sale for a listing it never read: the
+     * push then works from the evidence-based pending and the real number
+     * of copies, and the first read does not happen later on top of it.
+     */
+    public function readOne( int $listingId, array $listing ): void {
+        $sum = array( 'checked' => 0, 'fixed' => 0, 'attention' => 0, 'unknown' => 0, 'detached' => 0, 'shop_sold_open' => 0, 'missing' => 0, 'gone' => 0, 'error' => 0, 'brake' => false );
+        $this->processListing( $listingId, $listing, $sum );
+    }
+
+    /**
+     * Bookkeeping for a listing that is offline on Discogs: the quantity as
+     * read, and on the first sighting the evidence-based pending. Stored
+     * before any stock is touched, and the counted order lines are marked
+     * only after that, so an interruption never loses evidence.
+     */
+    private function offlineBookkeeping( string $sku, int $productId, array $product, string $status, int $qty, int $stock, int $pending, int $lastQty, ?string $posted ): void {
+        $fields = array( 'last_qty' => $qty, 'sales_since' => 0 );
+        $orders = 0;
+        if ( 0 === $lastQty ) {
+            list( $fields['pending'], $orders ) = $this->firstSightingOffline( $sku, $productId, $product, $status, $qty, $stock, $pending, $posted );
+        }
+        $this->store->updateSyncState( $productId, $fields );
+        if ( $orders > 0 ) {
+            $this->store->markShopSalesBooked( $productId, $posted );
+        }
+    }
+
+    /**
+     * First read of a For Sale listing (last_qty 0: never read — typically a
+     * record imported by a version before 0.5.0, which always put exactly one
+     * copy in the shop, whatever the Discogs quantity).
+     *
+     * A lower shop stock is NOT evidence of a sale: 1 copy in the shop next
+     * to 5 on Discogs is the old one-copy import, not 4 sales. Pending is
+     * built from evidence only (see evidence()). The stock then follows
+     * Discogs, N − pending, up or down. Sold is sold: every piece of
+     * evidence stays pending, so those copies never return.
+     */
+    private function firstRead( string $sku, int $productId, array $product, int $qty, int $stock, int $pending, ?string $posted, array &$sum ): void {
+        list( $newPending, $orders, $byHand ) = $this->evidence( $productId, $product, $qty, $stock, $pending, $posted );
+        $target = max( 0, $qty - $newPending );
+        // Bookkeeping first, then mark the counted order lines, then the stock:
+        // whatever interrupts the run, no evidence is lost and nothing counts twice.
+        $this->store->updateSyncState( $productId, array( 'pending' => $newPending, 'last_qty' => $qty, 'sales_since' => 0 ) );
+        if ( $orders > 0 ) {
+            $this->store->markShopSalesBooked( $productId, $posted );
+        }
+        $detail = sprintf(
+            'first read: Discogs %d, shop %d, %s → stock %d',
+            $qty, $stock, $this->why( $newPending, $orders, $byHand ), $target
+        );
+        if ( $this->mayNotRaise( $product, $stock, $target ) ) {
+            $this->log->log( $sku, 'reconcile-attention', sprintf(
+                'stock is not managed in WooCommerce for this record, so the shop cannot follow Discogs (%d) — turn on stock management on the product', $qty
+            ) );
+        } elseif ( $target !== $stock ) {
+            $this->fix( $sku, $productId, $target, $detail . sprintf( ' (was %d)', $stock ), 'reconcile-init' );
+            $sum['fixed']++;
+        } elseif ( $newPending > 0 ) {
+            $this->log->log( $sku, 'reconcile-init', $detail );
+        }
+        $sum['shop_sold_open'] += $newPending;
+    }
+
+    /**
+     * First sighting of a listing that is offline on Discogs (Draft, Expired,
+     * …). Versions up to 0.4 paused a whole multi-copy listing after a shop
+     * sale, so this is exactly where old sales hide: the evidence is recorded
+     * now, with the quantity, so it still counts when the listing comes back
+     * For Sale. The stock is left to the caller's rules.
+     *
+     * @return array{0:int,1:int} the new pending, of which from shop orders
+     */
+    private function firstSightingOffline( string $sku, int $productId, array $product, string $status, int $qty, int $stock, int $pending, ?string $posted ): array {
+        list( $newPending, $orders, $byHand ) = $this->evidence( $productId, $product, $qty, $stock, $pending, $posted );
+        if ( $newPending > 0 ) {
+            $this->log->log( $sku, 'reconcile-init', sprintf(
+                'first read: Discogs %d (%s), shop %d, %s',
+                $qty, $status, $stock, $this->why( $newPending, $orders, $byHand )
+            ) );
+        }
+        return array( $newPending, $orders );
+    }
+
+    /**
+     * Shop-side removals the first read can prove, in this order:
+     *   - removals already booked (pending: shop orders and hand edits since
+     *     0.5.0),
+     *   - copies in paid shop orders never booked that belong to the current
+     *     link (orders from before 0.5.0; see ProductStore::unbookedShopSales()),
+     *   - an empty shop that none of the above explains, nor a Discogs sale
+     *     that really took the shop copy (took_since: not a conflict, not
+     *     practice mode): the one copy an old import put there was taken out
+     *     by hand, so it counts as sold. Only for a published product that
+     *     manages its stock — 0.4 imported offline listings as unpublished
+     *     products with stock 0, and an unmanaged stock always reads 0.
+     * When in doubt, the copy stays sold.
+     *
+     * @return array{0:int,1:int,2:int} new pending, of which from orders, of which by hand
+     */
+    private function evidence( int $productId, array $product, int $qty, int $stock, int $pending, ?string $posted ): array {
+        $orders = max( 0, $this->store->unbookedShopSales( $productId, $posted ) );
+        $known  = $pending + $orders;
+        $byHand = 0;
+        if ( ( $product['managed'] ?? true ) && ( $product['published'] ?? true ) ) {
+            $took   = max( 0, (int) ( $product['took_since'] ?? 0 ) );
+            $byHand = max( 0, min( $qty, 1 ) - $stock - $known - $took );
+        }
+        return array( $known + $byHand, $orders, $byHand );
+    }
+
+    /**
+     * A product that does not manage its stock always reads 0: raising it
+     * would only flip it back to "in stock" whatever happened in the shop.
+     * The plugin never raises such a product; lowering (sold out) stays.
+     */
+    private function mayNotRaise( array $product, int $stock, int $target ): bool {
+        return $target > $stock && $this->unmanaged( $product );
+    }
+
+    /**
+     * Unmanaged stock reads 0 but may be "in stock": a sold or vanished listing must
+     * still set it out of stock (setStock(0) does that for an unmanaged product too).
+     */
+    private function unmanaged( array $product ): bool {
+        return false === ( $product['managed'] ?? true );
+    }
+
+    /** An unmanaged record still marked "in stock": the one case where 0 is not 0. */
+    private function unmanagedInStock( array $product ): bool {
+        return $this->unmanaged( $product ) && ( $product['in_stock'] ?? true );
+    }
+
+    /** Why the first read recorded what it recorded, for the log line. */
+    private function why( int $pending, int $orders, int $byHand ): string {
+        if ( 0 === $pending ) {
+            return 'no shop-side sales on record';
+        }
+        $why    = array();
+        $booked = $pending - $orders - $byHand;
+        if ( $booked > 0 ) {
+            $why[] = sprintf( '%d already booked', $booked );
+        }
+        if ( $orders > 0 ) {
+            $why[] = sprintf( '%d in shop orders from before 0.5.0', $orders );
+        }
+        if ( $byHand > 0 ) {
+            $why[] = 'shop stock 0 without an order';
+        }
+        return $this->removals( $pending ) . ' (' . implode( ', ', $why ) . ')';
     }
 
     /**
@@ -218,7 +395,7 @@ class ReconcileRunner {
             try {
                 $listing = $this->client->getListing( $listingId );
             } catch ( NotFoundException $e ) {
-                $this->gone( $sku, (int) $product['id'], $listingId, (int) ( $product['stock'] ?? 0 ) );
+                $this->gone( $sku, (int) $product['id'], $listingId, (int) ( $product['stock'] ?? 0 ), $this->unmanagedInStock( $product ) );
                 $sum['gone']++;
                 continue;
             } catch ( RateLimitedException $e ) {
@@ -237,8 +414,8 @@ class ReconcileRunner {
     }
 
     /** Listing deleted on Discogs (404): like Sold — stock 0 and the link archived. */
-    private function gone( string $sku, int $productId, int $listingId, int $stock ): void {
-        if ( $stock > 0 ) {
+    private function gone( string $sku, int $productId, int $listingId, int $stock, bool $unmanaged = false ): void {
+        if ( $stock > 0 || $unmanaged ) {
             $this->fix( $sku, $productId, 0, sprintf( 'listing %d no longer exists on Discogs — stock set to 0', $listingId ), 'listing-gone' );
         }
         $this->detach( $sku, $productId, sprintf(

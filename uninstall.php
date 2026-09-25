@@ -31,6 +31,16 @@ function recordtoko_uninstall_site() {
 		'recordtoko_margin_carryover',
 		'recordtoko_listen_tab',
 		'recordtoko_snapshots',
+		'recordtoko_import_high_water',
+		'recordtoko_auto_import_skip',
+		'recordtoko_first_read_repair',
+		'recordtoko_first_read_repair_lock',
+		'recordtoko_repair_review',
+		'recordtoko_legacy_lines_marked',
+		'recordtoko_auto_import_retry',
+		'recordtoko_auto_import_failures',
+		'recordtoko_removed_open',
+		'recordtoko_import_high_water_before',
 	);
 	foreach ( $options as $option ) {
 		delete_option( $option );

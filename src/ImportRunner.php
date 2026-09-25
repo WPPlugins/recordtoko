@@ -6,17 +6,25 @@ class ImportRunner {
     private ProductMapper $mapper;
     private ProductStore $store;
     private ChangeLogger $log;
+    private ?DiscogsClient $client;
 
-    public function __construct( ReleaseEnricher $e, ProductMapper $m, ProductStore $s, ChangeLogger $l ) {
-        $this->enricher = $e; $this->mapper = $m; $this->store = $s; $this->log = $l;
+    public function __construct( ReleaseEnricher $e, ProductMapper $m, ProductStore $s, ChangeLogger $l, ?DiscogsClient $client = null ) {
+        $this->enricher = $e; $this->mapper = $m; $this->store = $s; $this->log = $l; $this->client = $client;
     }
 
-    public function run( array $rows, bool $dryRun ): array {
-        $sum = array( 'create' => 0, 'update' => 0, 'skip' => 0, 'error' => 0, 'preview' => array() );
+    /**
+     * @param bool $stopOnRateLimit rethrow a hard Discogs rate limit instead of
+     *        logging it per row and carrying on (the automatic import stops
+     *        and tries the rest next run; the manual import keeps going)
+     * @return array{create:int,update:int,skip:int,error:int,preview:array,errors:array<string,string>}
+     *         errors: sku → reason, for every row that ended in 'error'
+     */
+    public function run( array $rows, bool $dryRun, bool $stopOnRateLimit = false ): array {
+        $sum = array( 'create' => 0, 'update' => 0, 'skip' => 0, 'error' => 0, 'preview' => array(), 'errors' => array() );
         foreach ( $rows as $row ) {
             $sku = 'RTK-' . $row['listing_id'];
             try {
-                $def      = $this->mapper->map( $row, $this->enricher->enrich( $row['release_id'] ) );
+                // Every check that can skip the row first: a skipped row costs no Discogs request.
                 $existing = $this->store->findBySku( $sku );
                 if ( $existing && array_key_exists( 'owned', $existing ) && ! $existing['owned'] ) {
                     // SKU bestaat maar hoort niet bij een RecordToko-product: nooit overschrijven.
@@ -24,11 +32,46 @@ class ImportRunner {
                     $this->log->log( $sku, $dryRun ? 'would-skip' : 'skip', 'SKU belongs to a product not managed by RecordToko — left untouched' );
                     continue;
                 }
+                $linkedTo = (int) ( $existing['listing_id'] ?? 0 );
+                if ( $existing && $linkedTo > 0 && $linkedTo !== (int) $row['listing_id'] ) {
+                    // A relisted record keeps its old RTK-{old id} SKU: this row is the old
+                    // listing, the product belongs to listing $linkedTo now. Never relink it back.
+                    $sum['skip']++;
+                    $this->log->log( $sku, $dryRun ? 'would-skip' : 'skip', sprintf( 'the record is linked to listing %d now — this older listing is left alone', $linkedTo ) );
+                    continue;
+                }
+                $carry = 0;
+                if ( ! $existing ) {
+                    if ( 'Sold' === ( $row['status'] ?? '' ) ) {
+                        $sum['skip']++;
+                        $this->log->log( $sku, $dryRun ? 'would-skip' : 'skip', 'listing is sold — no product created' );
+                        continue;
+                    }
+                    $removed = $this->store->removedListing( (int) $row['listing_id'] );
+                    if ( null !== $removed ) {
+                        // This record was in the shop before and left it. An export can be older
+                        // than that: only Discogs, read live, may say it is for sale again.
+                        $live = $this->liveForSale( (int) $row['listing_id'] );
+                        if ( null === $live ) {
+                            $sum['skip']++;
+                            $this->log->log( $sku, $dryRun ? 'would-skip' : 'skip', 'record was removed from the shop and is not for sale on Discogs now — no product created' );
+                            continue;
+                        }
+                        $row['status']   = 'For Sale';
+                        $row['quantity'] = max( 0, (int) ( $live['quantity'] ?? 1 ) );
+                        $carry           = max( 0, $removed ); // sold in the shop, still open on Discogs
+                    }
+                }
+                $def = $this->mapper->map( $row, $this->enricher->enrich( $row['release_id'] ) );
                 $action   = $existing ? 'update' : 'create';
                 if ( $existing && ! empty( $existing['has_own_photo'] ) ) {
                     unset( $def['image_url'] ); // fotoprioriteit: eigen foto wint altijd
                 }
                 $def = $this->decideStock( $sku, $def, $existing );
+                if ( $carry > 0 ) {
+                    $def['stock']   = max( 0, (int) $def['stock'] - $carry );
+                    $def['pending'] = $carry;
+                }
                 if ( $dryRun ) {
                     $this->log->log( $sku, 'would-' . $action, $def['name'] );
                 } elseif ( $existing ) {
@@ -41,11 +84,31 @@ class ImportRunner {
                 $sum[ $action ]++;
                 $sum['preview'][] = array( 'sku' => $sku, 'action' => $action, 'name' => $def['name'] );
             } catch ( \Throwable $e ) {
+                if ( $stopOnRateLimit && $e instanceof RateLimitedException ) {
+                    throw $e;
+                }
                 $sum['error']++;
+                $sum['errors'][ $sku ] = $e->getMessage();
                 $this->log->log( $sku, 'error', $e->getMessage() );
             }
         }
         return $sum;
+    }
+
+    /**
+     * The listing as Discogs has it now, when it is for sale; null when it is
+     * not (sold, draft, deleted) or cannot be read — then nothing is created.
+     */
+    private function liveForSale( int $listingId ): ?array {
+        if ( null === $this->client ) {
+            return null;
+        }
+        try {
+            $live = $this->client->getListing( $listingId );
+        } catch ( NotFoundException $e ) {
+            return null;
+        }
+        return 'For Sale' === ( $live['status'] ?? '' ) ? $live : null;
     }
 
     /**
@@ -59,17 +122,16 @@ class ImportRunner {
      * verkoper shopverkopen op Discogs verwerkt heeft — pending gaat evenveel
      * omlaag vóór de doelvoorraad berekend wordt.
      *
-     * "Verkocht is verkocht": de shopvoorraad wordt alleen verhóógd als N op
-     * Discogs echt gestegen is boven het laatst gelezen aantal. Is de listing nog
-     * nooit gelezen (last_qty 0), dan houden we de bestaande voorraad aan (de
-     * verzoening initialiseert pending). Verlagen mag altijd.
+     * "Verkocht is verkocht": de import verhoogt de voorraad van een bestaand
+     * product NOOIT. Een export kan ouder zijn dan de laatste verzoening (een
+     * CSV van vorige week, of de laatst klaargezette export): een hoger N in
+     * die export bewijst niet dat Discogs nu meer exemplaren heeft. Verhogen
+     * doet alleen de dagelijkse verzoening, die live leest. Verlagen mag altijd.
      *
      * De bookkeeping (pending, last_qty, sales_since) is van de verzoening; de
      * import leest haar alleen. Voor een bestaand product stuurt de import dus
-     * géén last_qty mee: bij 0 moet de first-read van de reconcile nog kunnen
-     * draaien, en een vers last_qty zónder bijgewerkte pending/sales_since zou
-     * de volgende verzoening op het verkeerde been zetten. Alleen een nieuw
-     * product start met last_qty = N (de store zet pending op 0).
+     * géén last_qty mee. Alleen een nieuw product start met last_qty = N (de
+     * store zet pending op 0).
      */
     private function decideStock( string $sku, array $def, ?array $existing ): array {
         $n      = (int) $def['quantity'];
@@ -88,11 +150,13 @@ class ImportRunner {
             $pending    = max( 0, $pending - $adjustment );
         }
         $target = max( 0, $target - $pending );
-        if ( $target > $current && ! ( $lastQty > 0 && $n > $lastQty ) ) {
+        if ( $target > $current ) {
             $target = $current;
             $this->log->log( $sku, 'import-hold', sprintf( 'shop stock kept at %d — %s', $current, 0 === $lastQty
-                ? sprintf( 'listing never read before; reconcile will initialise pending to %d', max( 0, $n - $current ) )
-                : 'Discogs quantity did not rise (sold is sold)' ) );
+                ? 'listing never read before; the daily reconcile sets the stock from the Discogs quantity and the shop sales on record'
+                : ( $n > $lastQty
+                    ? 'the export may be older than the last reconcile; the daily reconcile raises the stock when Discogs really holds more'
+                    : 'Discogs quantity did not rise (sold is sold)' ) ) );
         }
         $def['stock'] = $target;
         unset( $def['last_qty'] );

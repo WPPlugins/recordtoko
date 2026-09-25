@@ -59,6 +59,9 @@ class RecordToko_Bulk_Lister {
         if ( '' !== (string) $product->get_meta( '_recordtoko_listing_id' ) ) {
             return; // listed meanwhile (manual create or a second queue run)
         }
+        if ( $product->managing_stock() ? (int) $product->get_stock_quantity() < 1 : 'instock' !== $product->get_stock_status() ) {
+            return; // sold since it was queued: nothing to list
+        }
         if ( '0' === (string) $product->get_meta( '_recordtoko_sync_to_discogs' ) ) {
             return; // per-record "do not offer on Discogs"
         }
@@ -83,6 +86,7 @@ class RecordToko_Bulk_Lister {
         if ( 'ok' === $result['outcome'] ) {
             update_post_meta( $product->get_id(), '_recordtoko_listing_id', (string) $result['listing_id'] );
             update_post_meta( $product->get_id(), '_recordtoko_listing_status', 'draft' );
+            RecordToko_Order_Listener::prepare_linked_product( (int) $product->get_id() );
         }
     }
 }

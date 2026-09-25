@@ -126,8 +126,12 @@ class DiscogsWriter {
      *         unsupported, target on ok, 0 on 'gone' — the listing no longer
      *         exists on Discogs, so it holds no copies — and -1 when Discogs
      *         could not be read)
+     * @param bool $offlineWhenEmpty when lowering would leave no copies, change
+     *         nothing and answer 'last-copies' (quantity = what Discogs holds),
+     *         so the caller takes the listing offline instead — for a listing
+     *         whose number of copies was never read
      */
-    public function lowerQuantityBy( int $listingId, int $by, int $productId ): array {
+    public function lowerQuantityBy( int $listingId, int $by, int $productId, bool $offlineWhenEmpty = false ): array {
         $sku = 'RTK-' . $listingId;
         if ( $by <= 0 ) {
             $this->log->log( $sku, 'sync-skip', 'nothing to lower (no open shop-side removals)' );
@@ -143,6 +147,9 @@ class DiscogsWriter {
             return array( 'outcome' => $this->fail( $sku, $e ), 'quantity' => -1 );
         }
         $current = $this->quantity( $listing );
+        if ( $offlineWhenEmpty && $current <= $by ) {
+            return array( 'outcome' => 'last-copies', 'quantity' => $current );
+        }
         $target  = max( 0, $current - $by );
         $outcome = $this->lowerQuantity( $listingId, $target, $productId );
         return array( 'outcome' => $outcome, 'quantity' => 'ok' === $outcome ? $target : $current );
@@ -163,7 +170,7 @@ class DiscogsWriter {
                 $this->log->log( $sku, 'sync-skip', sprintf( 'status "%s" is not Draft — nothing to relist', $status ) );
                 return 'skip';
             }
-            $detail = 'shop order cancelled — listing back For Sale';
+            $detail = 'listing back For Sale';
             if ( $this->practice ) {
                 $this->log->log( $sku, 'relist (practice mode)', $detail );
                 return 'practice';

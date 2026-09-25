@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, import
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.5.1
+Stable tag: 0.6.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -26,6 +26,7 @@ RecordToko imports your Discogs marketplace inventory straight into WooCommerce,
 * A change log records every create/update action so you can see what happened and when.
 * Your own product photos always take priority — the plugin never overwrites a photo you added yourself with a Discogs cover image.
 * Two-way sync that understands copies: your shop stock follows the number of copies on each Discogs listing. A sale on Discogs lowers the shop stock by one within minutes; a paid shop order lowers the Discogs quantity (or takes a single-copy listing offline, reversibly). A daily reconciliation repairs any drift.
+* Optional: records you put up for sale on Discogs after your import are added to the shop automatically during the daily reconciliation, with your price rules, cover and track list. Records you delete from the shop stay out.
 * Sold is sold: the plugin never puts a record back on sale by itself. Stock only goes up when the number of copies on Discogs goes up — because you added or relisted them.
 * Practice mode, on by default: the sync watches and logs everything but changes nothing until you switch it off — so you can see exactly what it would do first.
 * Per-record channel switch: mark any record "do not offer on Discogs" and the sync will never touch a listing for it.
@@ -170,6 +171,10 @@ A safety net, on by default and separate per direction. "Practice mode — Disco
 
 Yes. RecordToko reads the number of copies on each Discogs listing and keeps the shop stock in step with it: one Discogs sale = one copy less in the shop, one shop sale = one copy less on Discogs (lowered automatically where Discogs allows it, otherwise with a reminder). Returned records or extra copies: raise the stock yourself, or raise the quantity on Discogs, and the other side follows.
 
+= Do new Discogs listings appear in my shop automatically? =
+
+Only when you want them to: tick "Add new Discogs listings to the shop automatically" on the Sync tab. Once a day, during the reconciliation, every record you put up for sale on Discogs after your last import is added to the shop exactly as an import would add it (up to 25 a day; the rest follow the next day). Records you deleted from the shop are never brought back. Without the setting, new listings come in with the next import on the Import tab.
+
 = Does RecordToko handle VAT for second-hand records? =
 
 Yes. Pick your situation on the VAT tab: normal VAT, the second-hand margin scheme (no VAT shown to customers, the mandatory legal mention added automatically, and a margin report that computes the VAT due for your return) or exempt for small-business schemes. It covers the Dutch, Belgian, German, French and UK rules out of the box. It is a bookkeeping aid, not tax advice.
@@ -209,6 +214,9 @@ Because importing hundreds of records can create or overwrite a lot of products 
 
 == Upgrade Notice ==
 
+= 0.6.0 =
+Fixes records with several copies that stayed at 1 in the shop after updating from 0.4 or earlier (repaired automatically where safe), and records sold at home or in wp-admin that could come back in stock. New: optional automatic import of new Discogs listings.
+
 = 0.5.1 =
 Listings deleted on Discogs now take the record out of stock in the shop (with a safety brake), a deleted listing is no longer logged as an error, and Draft/Expired can optionally count as sold out.
 
@@ -231,6 +239,20 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.6.0 - 2026-09-24 =
+* Fix: records imported by 0.4 or earlier (always 1 copy in the shop) no longer stay at 1 when Discogs holds more copies. The first reconciliation counts only real evidence as shop sales: shop orders of that record that were never booked, and an empty shop stock that no order or Discogs sale explains. The shop then follows the Discogs quantity. A shop sale of a listing that was never read does that first read on the spot.
+* Fix: sites that ran 0.5.0 or 0.5.1 are repaired once on update. Records untouched since then get their phantom "shop sales not yet reflected on Discogs" removed. Records that changed since keep every open sale and are listed in an admin notice for a count by hand. Every step is written to the log, and an interrupted repair continues on the next admin page.
+* Fix: every way a record leaves the shop by hand is booked now: the first hand edit (also after a relist), Products → Bulk edit, records added to or removed from an existing order in wp-admin, and orders that were still unpaid when you updated. Before, a record sold at home could be put back in stock by the next reconciliation.
+* Fix: a cancelled or refunded order only puts a Discogs listing back on sale when the copy is really back in the shop; a multi-copy listing that went offline because every copy sold stays offline, with a note to relist it by hand at the right quantity.
+* Fix: a record relisted from the shop after it sold out on Discogs is no longer set to 0 and unlinked by its old, sold listing, and a late Discogs order for the old listing no longer lands on it.
+* Fix: an import never raises the stock of an existing record any more (an export can be older than the last reconciliation, and would put copies sold on Discogs back); the daily reconciliation raises it when Discogs really holds more. An import no longer creates products for sold listings, and a record that was in the shop before and left it is only created again after Discogs confirms, live, that it is for sale — with any shop sales that were still open kept out.
+* Fix: WooCommerce's "Duplicate" no longer copies a record's Discogs link (the record data stays). Records listed from the shop get stock management turned on, so the shop can follow Discogs.
+* Fix: restoring a restore point never raises the stock of a record linked to Discogs (copies may have sold since); prices, statuses and unlinked products are restored as before. Raise a linked record by hand if copies came back.
+* Fix: "Publish selected drafts" skips a record that sold since its draft was made, and records linked from the shop without stock management (before 0.6.0) get stock management once, so a sale on Discogs takes them out of stock.
+* Fix: the VAT margin report no longer crashes in a month with a refund, and refunds (per line or for the whole order) now lower the margin sale; the turnover monitor and the Orders tab count refunds too.
+* Security: the Discogs token is no longer sent back to the browser on the Settings page (leave the field empty to keep it), a value that is not a Discogs token is refused, and a new token makes the plugin look up the Discogs account again.
+* New setting "Add new Discogs listings to the shop automatically" (off by default). Records put up for sale on Discogs after your last import are added during the daily reconciliation, at most 25 a day, each one checked on Discogs right before it is added. Records you delete from the shop and records you listed from the shop are skipped. Listings a manual import failed on are retried. Two failures in a row, a Discogs rate limit or a reconciliation that hit its safety brake stop it for the day. The Sync tab shows how the last run went. Practice mode only logs what would be added.
 
 = 0.5.1 - 2026-09-24 =
 * Reconciliation now finds linked records whose listing has disappeared from your Discogs inventory, checks each one, and sets stock to 0 + unlinks it when Discogs confirms the listing is gone. A safety brake leaves everything untouched when unusually many listings are missing at once.

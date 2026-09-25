@@ -223,8 +223,10 @@ class RecordToko_Vat_Tab {
         $start = $month . '-01';
         $end   = gmdate( 'Y-m-t', (int) strtotime( $month . '-15 12:00:00' ) );
 
+        // 'type' => 'shop_order': refunds carry status completed too, and are not orders.
         $orders = wc_get_orders(
             array(
+                'type'         => 'shop_order',
                 'status'       => array( 'processing', 'completed' ),
                 'date_created' => $start . '...' . $end,
                 'limit'        => self::REPORT_CAP + 1,
@@ -243,6 +245,27 @@ class RecordToko_Vat_Tab {
             $created = $order->get_date_created();
             $date    = $paid ? $paid->date( 'Y-m-d' ) : ( $created ? $created->date( 'Y-m-d' ) : '' );
 
+            // A refund entered as an amount for the whole order (not tied to any line —
+            // records, shipping or fees) is spread over the record lines still sold, in
+            // proportion to what is left of each. Shipping and fee refunds are tied to
+            // their own lines and never touch the records.
+            $line_level = 0.0;
+            $remaining  = array();
+            foreach ( array( 'line_item', 'shipping', 'fee' ) as $type ) {
+                foreach ( $order->get_items( $type ) as $line ) {
+                    $refund = (float) $order->get_total_refunded_for_item( (int) $line->get_id(), $type );
+                    foreach ( array_keys( (array) ( $line->get_taxes()['total'] ?? array() ) ) as $tax_id ) {
+                        $refund += (float) $order->get_tax_refunded_for_item( (int) $line->get_id(), $tax_id, $type );
+                    }
+                    $line_level += $refund;
+                    if ( 'line_item' === $type ) {
+                        $remaining[ (int) $line->get_id() ] = max( 0.0, (float) $line->get_total() + (float) $line->get_total_tax() - $refund );
+                    }
+                }
+            }
+            $gross       = array_sum( $remaining );
+            $order_level = max( 0.0, (float) $order->get_total_refunded() - $line_level );
+
             foreach ( $order->get_items( 'line_item' ) as $item ) {
                 $product = is_callable( array( $item, 'get_product' ) ) ? $item->get_product() : null;
                 if ( ! $product ) {
@@ -252,10 +275,27 @@ class RecordToko_Vat_Tab {
                     continue;
                 }
 
-                $sale = (float) $item->get_total() + (float) $item->get_total_tax();
+                // Refunds on this line lower both what was sold and what it cost:
+                // a copy that came back is no margin sale.
+                $item_id  = (int) $item->get_id();
+                $qty      = max( 0, (int) $item->get_quantity() - abs( (int) $order->get_qty_refunded_for_item( $item_id ) ) );
+                $refunded = (float) $order->get_total_refunded_for_item( $item_id );
+                foreach ( array_keys( (array) ( $item->get_taxes()['total'] ?? array() ) ) as $tax_id ) {
+                    $refunded += (float) $order->get_tax_refunded_for_item( $item_id, $tax_id );
+                }
+                $line_gross = (float) $item->get_total() + (float) $item->get_total_tax();
+                if ( $order_level > 0.0 && $gross > 0.0 ) {
+                    $refunded += $order_level * ( $remaining[ $item_id ] ?? 0.0 ) / $gross;
+                }
+                $sale = $line_gross - $refunded;
+                if ( 0 === $qty && $sale <= 0.0 ) {
+                    continue; // fully refunded
+                }
+                // Copies that came back are in stock again: they carry no cost here. What the
+                // shop kept of a returned copy (a fee) is shown without a cost basis.
                 $cost = RecordToko_Vat::get_cost( $product );
                 if ( null !== $cost ) {
-                    $cost = round( $cost * max( 1, (int) $item->get_quantity() ), 2 );
+                    $cost = round( $cost * $qty, 2 );
                 }
 
                 $rows[] = array(
@@ -569,6 +609,7 @@ class RecordToko_Vat_Tab {
 
         $orders = wc_get_orders(
             array(
+                'type'         => 'shop_order',
                 'status'       => array( 'processing', 'completed' ),
                 'date_created' => $year . '-01-01...' . $year . '-12-31',
                 'limit'        => self::TURNOVER_CAP + 1,
@@ -583,7 +624,7 @@ class RecordToko_Vat_Tab {
 
         $turnover = 0.0;
         foreach ( $orders as $order ) {
-            $turnover += (float) $order->get_total();
+            $turnover += (float) $order->get_total() - (float) $order->get_total_refunded();
         }
         $pct = min( 100.0, ( $turnover / $threshold ) * 100 );
         ?>

@@ -40,6 +40,9 @@ class RecordToko_Sync_Tab {
         'sync-attention',
         'snapshot',
         'restore',
+        'auto-import',
+        'migration-fix',
+        'migration-review',
     );
 
     /** Maximum number of products shown in the "Unreflected shop sales" table. */
@@ -97,6 +100,7 @@ class RecordToko_Sync_Tab {
             'price_push'    => isset( $_POST['recordtoko_price_push'] ) ? '1' : '0',
             'delete_mode'   => isset( $_POST['recordtoko_delete_mode'] ) ? '1' : '0',
             'offline_sold_out' => isset( $_POST['recordtoko_offline_sold_out'] ) ? '1' : '0',
+            'auto_import'   => isset( $_POST['recordtoko_auto_import'] ) ? '1' : '0',
             'interval'      => $interval,
         );
         update_option( 'recordtoko_sync_settings', $settings, false );
@@ -226,6 +230,37 @@ class RecordToko_Sync_Tab {
     }
 
     /** Small status table: user, next runs, cursors. */
+    /** One line on how the last automatic import of new listings went. */
+    private static function auto_import_status( $state ): string {
+        $auto = json_decode( (string) $state->get( 'auto_import_last' ), true );
+        if ( ! is_array( $auto ) || ! isset( $auto['time'] ) ) {
+            return __( 'not run yet — runs with the next reconciliation', 'recordtoko' );
+        }
+        if ( ! empty( $auto['no_import'] ) ) {
+            return __( 'waiting for a first import on the Import tab', 'recordtoko' );
+        }
+        if ( ! empty( $auto['practice'] ) ) {
+            /* translators: %d: number of new Discogs listings that would have been added to the shop */
+            return sprintf( __( '%d would be added (practice mode: nothing was added)', 'recordtoko' ), (int) $auto['added'] );
+        }
+        $line = sprintf(
+            /* translators: 1: new listings added to the shop, 2: listings that failed (tried again next run), 3: listings waiting for the next run */
+            __( '%1$d added, %2$d failed, %3$d waiting for the next run', 'recordtoko' ),
+            (int) $auto['added'],
+            (int) $auto['failed'],
+            (int) $auto['waiting']
+        );
+        if ( ! empty( $auto['stopped'] ) ) {
+            $line .= ' — ' . ( 'rate_limited' === ( $auto['stop_reason'] ?? '' )
+                ? __( 'stopped early: Discogs asked for a pause', 'recordtoko' )
+                : __( 'stopped early after repeated failures', 'recordtoko' ) );
+        }
+        if ( (int) $auto['failed'] > 0 ) {
+            $line .= ' — ' . __( 'see "auto-import" in the activity log for the reasons', 'recordtoko' );
+        }
+        return $line;
+    }
+
     private static function render_status_block(): void {
         $state    = recordtoko_container()['sync_state'];
         $username = (string) $state->get( 'username' );
@@ -250,8 +285,13 @@ class RecordToko_Sync_Tab {
         if ( $gone > 0 ) {
             $rows[] = array( __( 'Listings deleted on Discogs (last reconcile)', 'recordtoko' ), (string) $gone );
         }
+        // Automatic import of new listings: only while the setting is on.
+        if ( '1' === ( RecordToko_Sync_Scheduler::sync_settings()['auto_import'] ?? '0' ) ) {
+            $rows[] = array( __( 'New Discogs listings (last reconcile)', 'recordtoko' ), self::auto_import_status( $state ) );
+        }
         ?>
         <h2><?php esc_html_e( 'Status', 'recordtoko' ); ?></h2>
+        <?php RecordToko_Notices::render_review_notice(); ?>
         <?php if ( '1' === $state->get( 'reconcile_brake' ) ) : ?>
             <?php // The site-wide notice is suppressed on this screen, so the brake is repeated here. ?>
             <div class="notice notice-warning inline"><p><strong><?php esc_html_e( 'The last reconciliation hit the safety brake: unusually many records were missing from your Discogs inventory, so nothing was changed. Check the log below; the next clean run clears this.', 'recordtoko' ); ?></strong></p></div>
@@ -376,6 +416,16 @@ class RecordToko_Sync_Tab {
                             <?php esc_html_e( 'Treat Draft/Expired listings as sold out', 'recordtoko' ); ?>
                         </label>
                         <p class="description"><?php esc_html_e( 'When you set a listing to Draft on Discogs (or it expires), the record goes out of stock in the shop too. Off by default: Draft can be temporary. Note: deleted listings are always treated as sold out.', 'recordtoko' ); ?></p>
+                    </td>
+                </tr>
+                <tr>
+                    <th scope="row"><?php esc_html_e( 'New Discogs listings', 'recordtoko' ); ?></th>
+                    <td>
+                        <label for="recordtoko_auto_import">
+                            <input type="checkbox" id="recordtoko_auto_import" name="recordtoko_auto_import" value="1" <?php checked( '1', $settings['auto_import'] ?? '0' ); ?> />
+                            <?php esc_html_e( 'Add new Discogs listings to the shop automatically', 'recordtoko' ); ?>
+                        </label>
+                        <p class="description"><?php esc_html_e( 'Once a day, during the reconciliation, records you put up for sale on Discogs after your last import are added to the shop, just like an import does it: price rules, photo, track list and the number of copies. At most 25 a day; the rest follow the next day. Records you delete from the shop are never added again. Needs one import on the Import tab first.', 'recordtoko' ); ?></p>
                     </td>
                 </tr>
                 <tr>

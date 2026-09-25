@@ -266,6 +266,7 @@ class RecordToko_Orders_Tab {
     private static function recent_shop_orders(): array {
         $orders = wc_get_orders(
             array(
+                'type'    => 'shop_order', // refunds are no orders (and carry status completed)
                 'limit'   => self::SHOP_FETCH,
                 'orderby' => 'date',
                 'order'   => 'DESC',
@@ -436,6 +437,7 @@ class RecordToko_Orders_Tab {
         $orders = wc_get_orders(
             array(
                 // Hard cap instead of -1: never load an unbounded set.
+                'type'         => 'shop_order',
                 'limit'        => self::INSIGHTS_CAP,
                 'status'       => array( 'processing', 'completed' ),
                 'date_created' => '>' . ( time() - $days * DAY_IN_SECONDS ),
@@ -449,7 +451,7 @@ class RecordToko_Orders_Tab {
                 continue;
             }
             $count++;
-            $total += (float) $order->get_total();
+            $total += (float) $order->get_total() - (float) $order->get_total_refunded();
         }
 
         return array(

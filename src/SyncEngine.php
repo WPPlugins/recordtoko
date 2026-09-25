@@ -56,9 +56,29 @@ class SyncEngine {
             return 'foreign';
         }
 
+        // A relisted record keeps its old RTK SKU: a late order for the old listing
+        // must not land on the new link.
+        $linkedTo = (int) ( $existing['listing_id'] ?? 0 );
+        if ( $linkedTo > 0 && $linkedTo !== (int) $event['listing_id'] ) {
+            $this->log->log( $sku, 'sync-skip', sprintf( 'the record is linked to listing %d now — order %s for the old listing left alone', $linkedTo, $orderId ) );
+            return 'unknown';
+        }
+
         $id         = (int) $existing['id'];
         $stock      = (int) $existing['stock'];
         $salesSince = (int) ( $existing['sales_since'] ?? 0 );
+        if ( false === ( $existing['managed'] ?? true ) && ( $existing['in_stock'] ?? true ) ) {
+            // Unmanaged stock reads 0 but is "in stock": count nothing, just take it off sale.
+            // (Unmanaged and out of stock falls through to the conflict below: sold twice.)
+            if ( $this->practice ) {
+                $this->log->log( $sku, 'discogs-sale (practice mode)', 'sold on Discogs (order ' . $orderId . ') — would set the record out of stock (stock not managed)' );
+            } else {
+                $this->store->setStock( $id, 0 );
+                $this->log->log( $sku, 'discogs-sale', 'sold on Discogs (order ' . $orderId . ') — record set out of stock (stock not managed)' );
+            }
+            $this->store->updateSyncState( $id, array( 'sales_since' => $salesSince + 1 ) );
+            return 'sold';
+        }
 
         if ( $stock <= 0 ) {
             // Discogs verkocht er wél één: tellen, anders kan de verzoening de
@@ -76,7 +96,13 @@ class SyncEngine {
             $this->store->setStock( $id, $newStock );
             $this->log->log( $sku, 'discogs-sale', 'sold on Discogs (order ' . $orderId . ') — stock ' . $stock . ' → ' . $newStock );
         }
-        $this->store->updateSyncState( $id, array( 'sales_since' => $salesSince + 1 ) );
+        $fields = array( 'sales_since' => $salesSince + 1 );
+        if ( ! $this->practice ) {
+            // This sale really took a shop copy: the first read must not mistake the
+            // empty shop for a sale at home.
+            $fields['took_since'] = (int) ( $existing['took_since'] ?? 0 ) + 1;
+        }
+        $this->store->updateSyncState( $id, $fields );
         return 'sold';
     }
 
