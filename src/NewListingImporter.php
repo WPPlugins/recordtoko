@@ -211,7 +211,7 @@ final class NewListingImporter {
             'condition'        => (string) ( $listing['condition'] ?? '' ),
             'sleeve_condition' => (string) ( $listing['sleeve_condition'] ?? '' ),
             'status'           => (string) ( $listing['status'] ?? '' ),
-            'comments'         => (string) ( $listing['comments'] ?? '' ),
+            'comments'         => NotesText::typed( (string) ( $listing['comments'] ?? '' ) ), // the API escapes notes; the CSV path gets them as typed
             'location'         => (string) ( $listing['location'] ?? '' ),
             'weight'           => isset( $listing['weight'] ) && is_numeric( $listing['weight'] ) ? (float) $listing['weight'] : null,
             'format_quantity'  => isset( $listing['format_quantity'] ) && is_numeric( $listing['format_quantity'] ) ? (int) $listing['format_quantity'] : null,

@@ -51,6 +51,7 @@ class DiscogsWriter {
             }
             $this->client->editListing( $listingId, $this->editFields( $listing, $productId, 'Draft' ) );
             $this->log->log( $sku, 'end-listing', $detail );
+            $this->checkOwnFields( $sku, $listingId, $listing );
             return 'ok';
         } catch ( RateLimitedException $e ) {
             throw $e; // hard rate-limit: abort the whole batch, do not keep hammering
@@ -102,10 +103,12 @@ class DiscogsWriter {
             $afterQty = (int) ( $after['quantity'] ?? -1 );
             if ( $afterQty === $newQty ) {
                 $this->log->log( $sku, 'quantity-push', sprintf( 'quantity of listing %d lowered %d → %d', $listingId, $current, $newQty ) );
+                $this->checkOwnFields( $sku, $listingId, $listing, $after );
                 return 'ok';
             }
             $still = $afterQty >= 0 ? $afterQty : $current;
             $this->log->log( $sku, 'sync-attention', sprintf( 'Discogs did not accept a quantity change for listing %d (still %d) — lower it to %d by hand', $listingId, $still, $newQty ) );
+            $this->checkOwnFields( $sku, $listingId, $listing, $after );
             return 'unsupported';
         } catch ( RateLimitedException $e ) {
             throw $e; // hard rate-limit: abort the whole batch, do not keep hammering
@@ -177,6 +180,7 @@ class DiscogsWriter {
             }
             $this->client->editListing( $listingId, $this->editFields( $listing, $productId, 'For Sale' ) );
             $this->log->log( $sku, 'relist', $detail );
+            $this->checkOwnFields( $sku, $listingId, $listing );
             return 'ok';
         } catch ( RateLimitedException $e ) {
             throw $e; // hard rate-limit: abort the whole batch, do not keep hammering
@@ -210,6 +214,7 @@ class DiscogsWriter {
             }
             $this->client->editListing( $listingId, $this->editFields( $listing, $productId, $status, $rounded ) );
             $this->log->log( $sku, 'price-push', $detail );
+            $this->checkOwnFields( $sku, $listingId, $listing );
             return 'ok';
         } catch ( RateLimitedException $e ) {
             throw $e; // hard rate-limit: abort the whole batch, do not keep hammering
@@ -272,21 +277,86 @@ class DiscogsWriter {
     }
 
     /**
-     * Discogs' edit endpoint requires the full field set, so every write
-     * resends the listing's own values with only the intended change applied.
+     * Discogs' edit endpoint requires the full field set, and what it does
+     * with an optional field left out is undocumented — it may clear it (the
+     * docs give allow_offers a default of false). So every write resends ALL
+     * of the listing's own editable values as just read, with only the
+     * intended change applied: the seller's notes, offers setting, location,
+     * weight and own reference are never lost. The notes go back as typed
+     * text (see NotesText), so an edit cannot escape them a second time.
+     * Fields Discogs did not return are left out, never sent as a blank.
      */
     private function editFields( array $listing, int $productId, string $status, ?float $price = null ): array {
         $fields = array(
-            'release_id'  => (int) ( $listing['release']['id'] ?? 0 ),
-            'condition'   => (string) ( $listing['condition'] ?? '' ),
-            'price'       => null === $price ? $this->sellerPrice( $listing ) : $price,
-            'status'      => $status,
-            'external_id' => (string) $productId,
+            'release_id' => (int) ( $listing['release']['id'] ?? 0 ),
+            'condition'  => (string) ( $listing['condition'] ?? '' ),
+            'price'      => null === $price ? $this->sellerPrice( $listing ) : $price,
+            'status'     => $status,
         );
-        if ( isset( $listing['sleeve_condition'] ) ) {
-            $fields['sleeve_condition'] = (string) $listing['sleeve_condition'];
+        foreach ( array( 'sleeve_condition', 'comments', 'location' ) as $key ) {
+            if ( isset( $listing[ $key ] ) && is_scalar( $listing[ $key ] ) ) {
+                $fields[ $key ] = (string) $listing[ $key ];
+            }
         }
+        if ( isset( $fields['comments'] ) ) {
+            $fields['comments'] = NotesText::typed( $fields['comments'] );
+        }
+        if ( isset( $listing['allow_offers'] ) && is_bool( $listing['allow_offers'] ) ) {
+            $fields['allow_offers'] = $listing['allow_offers'];
+        }
+        foreach ( array( 'weight', 'format_quantity' ) as $key ) {
+            // A number, or 'auto' (Discogs estimates it); anything else is left out.
+            if ( isset( $listing[ $key ] ) && ( is_int( $listing[ $key ] ) || is_float( $listing[ $key ] ) || 'auto' === $listing[ $key ] ) ) {
+                $fields[ $key ] = $listing[ $key ];
+            }
+        }
+        // The seller's own reference stays, whatever it holds; only an empty one gets the shop product id.
+        $ownRef                = isset( $listing['external_id'] ) && is_scalar( $listing['external_id'] ) ? (string) $listing['external_id'] : '';
+        $fields['external_id'] = '' !== $ownRef ? $ownRef : (string) $productId;
         return $fields;
+    }
+
+    /**
+     * After an edit: re-reads the listing (or uses the read the caller already
+     * made) and compares the seller's own fields with what they were before.
+     * How Discogs treats them on an edit is undocumented, so a change is never
+     * assumed harmless: it is logged as sync-attention with the old values, to
+     * be put back by hand. Notes are compared as typed text, numbers as
+     * numbers; a field missing from either read is not compared, and a
+     * failing re-read is not an error (the edit itself went through).
+     */
+    private function checkOwnFields( string $sku, int $listingId, array $before, ?array $after = null ): void {
+        if ( null === $after ) {
+            try {
+                $after = $this->client->getListing( $listingId );
+            } catch ( \RuntimeException $e ) {
+                return;
+            }
+        }
+        $changed = array();
+        foreach ( array( 'comments', 'location', 'allow_offers', 'weight', 'format_quantity', 'sleeve_condition', 'external_id' ) as $key ) {
+            if ( ! array_key_exists( $key, $before ) || ! array_key_exists( $key, $after ) ) {
+                continue;
+            }
+            $was = $before[ $key ];
+            $now = $after[ $key ];
+            if ( 'external_id' === $key && '' === (string) $was ) {
+                continue; // an empty reference gets the product id on purpose
+            }
+            if ( 'comments' === $key && is_scalar( $was ) && is_scalar( $now ) ) {
+                $same = NotesText::typed( (string) $was ) === NotesText::typed( (string) $now );
+            } elseif ( is_numeric( $was ) && is_numeric( $now ) ) {
+                $same = (float) $was === (float) $now;
+            } else {
+                $same = $was === $now;
+            }
+            if ( ! $same ) {
+                $changed[] = sprintf( '%s was %s, now %s', $key, (string) json_encode( 'comments' === $key && is_scalar( $was ) ? NotesText::typed( (string) $was ) : $was, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ), (string) json_encode( $now, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) );
+            }
+        }
+        if ( array() !== $changed ) {
+            $this->log->log( $sku, 'sync-attention', sprintf( 'Discogs changed your own fields of listing %d with this edit — put them back by hand: %s', $listingId, implode( '; ', $changed ) ) );
+        }
     }
 
     /** Number of copies the listing holds; Discogs omits the field for single-copy listings, so default 1. */

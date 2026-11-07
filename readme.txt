@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, import
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.6.0
+Stable tag: 0.6.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -214,6 +214,9 @@ Because importing hundreds of records can create or overwrite a lot of products 
 
 == Upgrade Notice ==
 
+= 0.6.1 =
+Recommended before you switch off practice mode for Discogs: every change the plugin makes to a listing now keeps your own notes, offers setting, location, weight and own reference exactly as they are, and is checked afterwards.
+
 = 0.6.0 =
 Fixes records with several copies that stayed at 1 in the shop after updating from 0.4 or earlier (repaired automatically where safe), and records sold at home or in wp-admin that could come back in stock. New: optional automatic import of new Discogs listings.
 
@@ -239,6 +242,13 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.6.1 - 2026-10-30 =
+* Fix: when the plugin changes a Discogs listing (taking it offline after a shop sale, lowering the number of copies, pushing a new price, putting it back on sale), it now sends back all of the listing's own fields exactly as Discogs holds them: notes, whether offers are allowed, location, weight and format quantity. Before, these were left out of the change, and Discogs may clear fields that are left out. Only matters with practice mode for Discogs switched off.
+* Fix: a listing's own reference (external ID) is no longer replaced by the shop product ID; only a listing without one gets the product ID.
+* Fix: listing notes go back to Discogs as you typed them. The Discogs API returns notes HTML-escaped (for example "->" as "-&gt;"); sending that text back could store the escaping twice, a little worse with every change.
+* New: after every change to a listing the plugin reads it back. If Discogs changed any of your own fields anyway, the log gets a "sync-attention" line with the old values, so you can put them back by hand.
+* Fix: records added by the automatic import of new Discogs listings no longer show escaped characters such as "-&gt;" in the notes of their product description.
 
 = 0.6.0 - 2026-09-24 =
 * Fix: records imported by 0.4 or earlier (always 1 copy in the shop) no longer stay at 1 when Discogs holds more copies. The first reconciliation counts only real evidence as shop sales: shop orders of that record that were never booked, and an empty shop stock that no order or Discogs sale explains. The shop then follows the Discogs quantity. A shop sale of a listing that was never read does that first read on the spot.
