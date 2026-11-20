@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, import
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.6.1
+Stable tag: 0.6.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -173,7 +173,7 @@ Yes. RecordToko reads the number of copies on each Discogs listing and keeps the
 
 = Do new Discogs listings appear in my shop automatically? =
 
-Only when you want them to: tick "Add new Discogs listings to the shop automatically" on the Sync tab. Once a day, during the reconciliation, every record you put up for sale on Discogs after your last import is added to the shop exactly as an import would add it (up to 25 a day; the rest follow the next day). Records you deleted from the shop are never brought back. Without the setting, new listings come in with the next import on the Import tab.
+Only when you want them to: tick "Add new Discogs listings to the shop automatically" on the Sync tab. Every record you put up for sale on Discogs after your last import is then added to the shop exactly as an import would add it, at the next order check (every 5 minutes by default): each check looks at your newest Discogs listings and adds up to 10, so even a big batch is in within the hour. The daily reconciliation catches anything the quick check missed (up to 25 a day). Records you deleted from the shop are never brought back. Without the setting, new listings come in with the next import on the Import tab.
 
 = Does RecordToko handle VAT for second-hand records? =
 
@@ -214,6 +214,9 @@ Because importing hundreds of records can create or overwrite a lot of products 
 
 == Upgrade Notice ==
 
+= 0.6.2 =
+With "Add new Discogs listings to the shop automatically" on, new Discogs listings now reach the shop within minutes instead of once a day.
+
 = 0.6.1 =
 Recommended before you switch off practice mode for Discogs: every change the plugin makes to a listing now keeps your own notes, offers setting, location, weight and own reference exactly as they are, and is checked afterwards.
 
@@ -242,6 +245,12 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.6.2 - 2026-11-20 =
+* New: with "Add new Discogs listings to the shop automatically" on, every order check (every 5 minutes by default) also looks at your newest For Sale listings on Discogs and adds the new ones to the shop: up to 10 per check, oldest first, each checked on Discogs right before it is added, exactly as before. A record you put up for sale is in the shop within minutes, a batch of a hundred within the hour. Before, new listings waited for the daily reconciliation and came in at most 25 a day.
+* The quick check costs one Discogs request when nothing is new and writes to the activity log only when it adds something or fails. A record that fails three checks is left to the daily reconciliation, so it cannot flood the log. The quick check pauses while a manual import runs, after a reconciliation that hit its safety brake and in practice mode for the shop (the daily run still reports what would be added).
+* The daily reconciliation keeps adding what the quick check cannot see (up to 25 a day), and the two never run at the same time, so a record is never created twice.
+* The Sync tab shows when the last run that found new listings took place.
 
 = 0.6.1 - 2026-10-30 =
 * Fix: when the plugin changes a Discogs listing (taking it offline after a shop sale, lowering the number of copies, pushing a new price, putting it back on sale), it now sends back all of the listing's own fields exactly as Discogs holds them: notes, whether offers are allowed, location, weight and format quantity. Before, these were left out of the change, and Discogs may clear fields that are left out. Only matters with practice mode for Discogs switched off.

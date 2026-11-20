@@ -23,9 +23,10 @@ namespace RecordToko;
  *
  * Adding goes through the ImportRunner, so a new record gets exactly what an
  * import gives it: price rules, photo, track list, the Discogs quantity as
- * stock. At most DAILY_CAP per run, oldest first — each one costs a release
- * lookup from the shared budget of 60 Discogs requests a minute; the rest
- * follow on the next run.
+ * stock. At most DAILY_CAP per daily run and QUICK_CAP per quick check
+ * (NewListingScout, with every order poll), oldest first — each one costs a
+ * release lookup from the shared budget of 60 Discogs requests a minute; the
+ * rest follow on the next run.
  *
  * Practice mode for the shop: nothing is created and nothing is fetched; one
  * line per listing says what would have been added.
@@ -34,6 +35,8 @@ namespace RecordToko;
  */
 final class NewListingImporter {
     public const DAILY_CAP = 25;
+    /** Per quick check (every poll): small batches keep each run short on shared hosting. */
+    public const QUICK_CAP = 10;
 
     private ImportRunner $runner;
     private ChangeLogger $log;
@@ -54,7 +57,9 @@ final class NewListingImporter {
      * @param array            $opts      retry: listing ids below the mark that a manual import failed
      *                                    on (still candidates); failed_before: listing ids that failed
      *                                    on earlier runs (tried after the others); seller: the Discogs
-     *                                    username the listings must belong to ('' = no check)
+     *                                    username the listings must belong to ('' = no check);
+     *                                    cap: most listings added this run (default DAILY_CAP);
+     *                                    quick: true for the quick check with the order poll (0.6.2)
      * @return array{candidates:int,added:int,failed:int,waiting:int,stopped:bool,failures:array<int,string>,stop_reason:string}
      *   candidates new listings found; added created (or, in practice mode, would be);
      *   failed could not be imported now (tried again next run); waiting over the daily cap;
@@ -66,6 +71,8 @@ final class NewListingImporter {
         $retried = array_flip( array_map( 'intval', (array) ( $opts['retry'] ?? array() ) ) );
         $failed  = array_flip( array_map( 'intval', (array) ( $opts['failed_before'] ?? array() ) ) );
         $seller  = strtolower( (string) ( $opts['seller'] ?? '' ) );
+        $cap     = max( 1, (int) ( $opts['cap'] ?? self::DAILY_CAP ) );
+        $quick   = ! empty( $opts['quick'] );
         if ( $highWater <= 0 && empty( $retried ) ) {
             if ( ! empty( $listings ) ) {
                 $this->log->log( '-', 'auto-import', 'no import has run yet — new Discogs listings are added automatically once a first import is done on the Import tab' );
@@ -96,7 +103,7 @@ final class NewListingImporter {
             $fb = isset( $failed[ $b ] ) ? 1 : 0;
             return $fa !== $fb ? $fa - $fb : $a - $b;
         } );
-        $batch             = array_slice( $candidates, 0, self::DAILY_CAP, true );
+        $batch             = array_slice( $candidates, 0, $cap, true );
         $sum['candidates'] = count( $candidates );
         $sum['waiting']    = count( $candidates ) - count( $batch );
 
@@ -108,7 +115,7 @@ final class NewListingImporter {
                 ) );
             }
             $sum['added'] = count( $batch );
-            $this->log->log( '-', 'auto-import (practice mode)', $this->summary( $sum, true ) );
+            $this->log->log( '-', 'auto-import (practice mode)', $this->summary( $sum, true, $cap, $quick ) );
             return $sum;
         }
 
@@ -144,7 +151,7 @@ final class NewListingImporter {
             }
         }
         $sum['waiting'] += count( $batch ) - $done;
-        $this->log->log( '-', 'auto-import', $this->summary( $sum, false ) );
+        $this->log->log( '-', 'auto-import', $this->summary( $sum, false, $cap, $quick ) );
         return $sum;
     }
 
@@ -169,7 +176,7 @@ final class NewListingImporter {
     }
 
     /** The one summary line per run, readable in the Sync tab's activity list. */
-    private function summary( array $sum, bool $practice ): string {
+    private function summary( array $sum, bool $practice, int $cap, bool $quick ): string {
         $plural = 1 === $sum['added'] ? '' : 's';
         if ( $practice ) {
             $line = sprintf( '%d new Discogs listing%s would be added to the shop', $sum['added'], $plural );
@@ -183,13 +190,18 @@ final class NewListingImporter {
                 $line .= ' — ' . implode( '; ', $shown );
             }
         }
+        if ( $quick ) {
+            $line .= ' (quick check)';
+        }
         if ( $sum['stopped'] ) {
             $line .= 'rate_limited' === $sum['stop_reason']
                 ? '; stopped early: Discogs asked for a pause, the rest follows next run'
                 : '; stopped early after two failures in a row, the rest follows next run';
         }
         if ( $sum['waiting'] > 0 ) {
-            $line .= sprintf( '; %d more waiting for the next run (at most %d a day)', $sum['waiting'], self::DAILY_CAP );
+            $line .= $quick
+                ? sprintf( '; %d more waiting for the next check (at most %d per check)', $sum['waiting'], $cap )
+                : sprintf( '; %d more waiting for the next run (at most %d a day)', $sum['waiting'], $cap );
         }
         return $line;
     }

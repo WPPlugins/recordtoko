@@ -129,6 +129,29 @@ class DiscogsClient {
         );
     }
 
+    /**
+     * One page of the user's For Sale listings, most recently listed first —
+     * the cheap way to see whether anything new was put up for sale.
+     *
+     * @return array{listings:array<int,array>,pages:int} raw listing objects, and the page count
+     */
+    public function getNewestForSale( string $username, int $page = 1, int $perPage = 100 ): array {
+        $data = $this->getJson(
+            self::BASE . '/users/' . rawurlencode( $username ) . '/inventory?' . http_build_query( array(
+                'status'     => 'For Sale',
+                'sort'       => 'listed',
+                'sort_order' => 'desc',
+                'per_page'   => (string) max( 1, min( 100, $perPage ) ),
+                'page'       => (string) max( 1, $page ),
+            ) ),
+            'newest listings'
+        );
+        return array(
+            'listings' => array_values( (array) ( $data['listings'] ?? array() ) ),
+            'pages'    => max( 1, (int) ( $data['pagination']['pages'] ?? 1 ) ),
+        );
+    }
+
     /** Pages through a paginated endpoint; hard cap guards against a runaway loop. */
     private function collectPages( string $baseUrl, array $query, string $itemsKey ): array {
         $items = array();

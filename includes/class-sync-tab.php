@@ -234,7 +234,7 @@ class RecordToko_Sync_Tab {
     private static function auto_import_status( $state ): string {
         $auto = json_decode( (string) $state->get( 'auto_import_last' ), true );
         if ( ! is_array( $auto ) || ! isset( $auto['time'] ) ) {
-            return __( 'not run yet — runs with the next reconciliation', 'recordtoko' );
+            return __( 'not run yet — new listings are checked with every order check', 'recordtoko' );
         }
         if ( ! empty( $auto['no_import'] ) ) {
             return __( 'waiting for a first import on the Import tab', 'recordtoko' );
@@ -257,6 +257,10 @@ class RecordToko_Sync_Tab {
         }
         if ( (int) $auto['failed'] > 0 ) {
             $line .= ' — ' . __( 'see "auto-import" in the activity log for the reasons', 'recordtoko' );
+        }
+        $when = strtotime( (string) $auto['time'] );
+        if ( false !== $when ) {
+            $line .= ' (' . wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $when ) . ')';
         }
         return $line;
     }
@@ -287,7 +291,7 @@ class RecordToko_Sync_Tab {
         }
         // Automatic import of new listings: only while the setting is on.
         if ( '1' === ( RecordToko_Sync_Scheduler::sync_settings()['auto_import'] ?? '0' ) ) {
-            $rows[] = array( __( 'New Discogs listings (last reconcile)', 'recordtoko' ), self::auto_import_status( $state ) );
+            $rows[] = array( __( 'New Discogs listings (last run that found any)', 'recordtoko' ), self::auto_import_status( $state ) );
         }
         ?>
         <h2><?php esc_html_e( 'Status', 'recordtoko' ); ?></h2>
@@ -425,7 +429,7 @@ class RecordToko_Sync_Tab {
                             <input type="checkbox" id="recordtoko_auto_import" name="recordtoko_auto_import" value="1" <?php checked( '1', $settings['auto_import'] ?? '0' ); ?> />
                             <?php esc_html_e( 'Add new Discogs listings to the shop automatically', 'recordtoko' ); ?>
                         </label>
-                        <p class="description"><?php esc_html_e( 'Once a day, during the reconciliation, records you put up for sale on Discogs after your last import are added to the shop, just like an import does it: price rules, photo, track list and the number of copies. At most 25 a day; the rest follow the next day. Records you delete from the shop are never added again. Needs one import on the Import tab first.', 'recordtoko' ); ?></p>
+                        <p class="description"><?php esc_html_e( 'Records you put up for sale on Discogs after your last import are added to the shop at the next order check (see the check interval below), just like an import does it: price rules, photo, track list and the number of copies. Each check looks at your newest Discogs listings and adds up to 10, so with the 5-minute interval a big batch is in within the hour; the daily reconciliation catches anything the quick check missed. Records you delete from the shop are never added again. Needs one import on the Import tab first.', 'recordtoko' ); ?></p>
                     </td>
                 </tr>
                 <tr>

@@ -84,7 +84,13 @@ class RecordToko_Sync_Scheduler {
         delete_option( 'recordtoko_sync_interval_applied' );
     }
 
-    /** One poll round: fetch new Discogs orders, apply stock changes. */
+    /**
+     * One poll round: fetch new Discogs orders, apply stock changes. With the
+     * automatic import on, then the quick check for new Discogs listings
+     * (0.6.2) — after the orders, so a record sold on Discogs a moment ago is
+     * settled first, and in its own error handling, so a failure there never
+     * reads as a failed order poll.
+     */
     public static function run_poll(): void {
         $s = self::sync_settings();
         if ( '1' !== $s['enabled_pull'] ) {
@@ -93,15 +99,49 @@ class RecordToko_Sync_Scheduler {
         $c = recordtoko_container();
         RecordToko_Order_Listener::$suppress = true; // our own stock writes must not echo back to Discogs
         try {
-            $events = $c['poller']->run();
-            if ( ! empty( $events ) ) {
-                $c['sync_engine']->applyAll( $events );
+            try {
+                $events = $c['poller']->run();
+                if ( ! empty( $events ) ) {
+                    $c['sync_engine']->applyAll( $events );
+                }
+            } catch ( \Throwable $e ) {
+                $c['logger']->log( '-', 'sync-error', 'Order poll failed: ' . $e->getMessage() );
+                return; // Discogs is not answering: the quick check waits for the next poll
             }
-        } catch ( \Throwable $e ) {
-            $c['logger']->log( '-', 'sync-error', 'Order poll failed: ' . $e->getMessage() );
+            if ( '1' === $s['auto_import'] ) {
+                try {
+                    $username = self::discogs_username( $c );
+                } catch ( \Throwable $e ) {
+                    $username = ''; // looked up again next poll; the daily reconcile logs it if it persists
+                }
+                RecordToko_Auto_Import::run_quick( $c, '1' === $s['practice_pull'], $username );
+            }
         } finally {
             RecordToko_Order_Listener::$suppress = false;
         }
+    }
+
+    /**
+     * The Discogs username of the stored token, looked up once and kept. The
+     * username belongs to the token it was looked up with: a new token may be
+     * another Discogs account, whose public inventory must never be read as
+     * ours. '' when Discogs does not say.
+     */
+    private static function discogs_username( array $c ): string {
+        $state     = $c['sync_state'];
+        $username  = (string) $state->get( 'username' );
+        $token_tag = substr( md5( (string) get_option( 'recordtoko_token', '' ) ), 0, 12 );
+        if ( '' !== $username && $token_tag !== (string) $state->get( 'username_for' ) ) {
+            $username = '';
+        }
+        if ( '' === $username ) {
+            $username = (string) ( $c['client']->getIdentity()['username'] ?? '' );
+            if ( '' !== $username ) {
+                $state->set( 'username', $username );
+                $state->set( 'username_for', $token_tag );
+            }
+        }
+        return $username;
     }
 
     /** Daily full reconciliation between the Discogs inventory and shop stock. */
@@ -114,20 +154,7 @@ class RecordToko_Sync_Scheduler {
         RecordToko_Order_Listener::$suppress = true;
         try {
             $state    = $c['sync_state'];
-            // The username belongs to the token it was looked up with: a new token may
-            // be another Discogs account, whose public inventory must never be read as ours.
-            $username  = (string) $state->get( 'username' );
-            $token_tag = substr( md5( (string) get_option( 'recordtoko_token', '' ) ), 0, 12 );
-            if ( '' !== $username && $token_tag !== (string) $state->get( 'username_for' ) ) {
-                $username = '';
-            }
-            if ( '' === $username ) {
-                $username = (string) ( $c['client']->getIdentity()['username'] ?? '' );
-                if ( '' !== $username ) {
-                    $state->set( 'username', $username );
-                    $state->set( 'username_for', $token_tag );
-                }
-            }
+            $username = self::discogs_username( $c );
             if ( '' === $username ) {
                 $c['logger']->log( '-', 'sync-error', 'Reconcile skipped: could not determine the Discogs username.' );
                 return;

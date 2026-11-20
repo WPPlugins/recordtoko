@@ -41,6 +41,7 @@ function recordtoko_uninstall_site() {
 		'recordtoko_auto_import_failures',
 		'recordtoko_removed_open',
 		'recordtoko_import_high_water_before',
+		'recordtoko_auto_import_lock',
 	);
 	foreach ( $options as $option ) {
 		delete_option( $option );
