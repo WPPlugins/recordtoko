@@ -15,7 +15,40 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *                               marks a record the seller listed from the shop
  *                               (read here, never written)
  */
-class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
+class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordToko\RecordDetailsStore {
+    /** Record details per field (see fillRecordDetails()). */
+    const DETAIL_META = array(
+        'release_id'       => '_recordtoko_release_id',
+        'condition'        => '_recordtoko_media_condition',
+        'sleeve_condition' => '_recordtoko_sleeve_condition',
+        'catno'            => '_recordtoko_catno',
+    );
+
+    /**
+     * Only missing details are added, as plain post meta: no product save, so
+     * nothing is pushed to Discogs and no other plugin wakes up for it.
+     */
+    public function fillRecordDetails( int $id, array $details ): int {
+        $added = 0;
+        foreach ( self::DETAIL_META as $field => $meta_key ) {
+            $have = get_post_meta( $id, $meta_key, true );
+            if ( 'release_id' === $field ) {
+                $value = (int) ( $details[ $field ] ?? 0 );
+                if ( $value <= 0 || (int) $have > 0 ) {
+                    continue;
+                }
+            } else {
+                $value = sanitize_text_field( (string) ( $details[ $field ] ?? '' ) );
+                if ( '' === $value || '' !== trim( (string) $have ) ) {
+                    continue;
+                }
+            }
+            update_post_meta( $id, $meta_key, $value );
+            $added++;
+        }
+        return $added;
+    }
+
     /** Counters kept as non-negative ints in postmeta, keyed by the ProductStore field name. */
     const COUNTER_META = array(
         'pending'     => '_recordtoko_pending',
@@ -46,6 +79,8 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
             // 'draft' is written by the List tab / bulk lister on creation and flipped to
             // 'for_sale' on publish; the import never sets it (see fill()).
             'in_review'     => 'draft' === (string) get_post_meta( $id, '_recordtoko_listing_status', true ),
+            // Listed from the shop (List on Discogs tab / bulk lister), not imported.
+            'from_shop'     => in_array( (string) get_post_meta( $id, '_recordtoko_listing_status', true ), array( 'draft', 'for_sale' ), true ),
             // The listing this product belongs to now; a relisted record keeps its old RTK SKU.
             'listing_id'    => max( 0, (int) get_post_meta( $id, '_recordtoko_listing_id', true ) ),
         );
@@ -472,6 +507,9 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore {
         }
         if ( ! empty( $def['sleeve_condition'] ) ) {
             $p->update_meta_data( '_recordtoko_sleeve_condition', (string) $def['sleeve_condition'] );
+        }
+        if ( ! empty( $def['catno'] ) ) {
+            $p->update_meta_data( '_recordtoko_catno', (string) $def['catno'] );
         }
         // Release data, not user-editable — refreshed on every sync like discogs_url above.
         $p->update_meta_data( '_recordtoko_videos', wp_json_encode( $def['videos'] ?? array() ) );

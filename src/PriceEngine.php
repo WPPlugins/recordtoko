@@ -72,6 +72,11 @@ class PriceEngine {
         if ( isset( $this->rule['floor'] ) ) {
             $price = max( $price, $this->rule['floor'] );
         }
+        // A fixed reduction larger than the Discogs price (and no floor) would give
+        // a free or negative shop price: keep the Discogs price instead.
+        if ( $price <= 0 ) {
+            $price = $discogsPrice;
+        }
         return round( $price, 2 );
     }
 }

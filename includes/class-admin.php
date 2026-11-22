@@ -77,6 +77,9 @@ class RecordToko_Admin {
                 /* translators: 1: rows processed so far, 2: total rows */
                 'textTpl' => __( '%1$d of %2$d rows processed', 'recordtoko' ),
                 'stoppedMsg' => __( 'Progress updates stopped — refresh the page to continue watching.', 'recordtoko' ),
+                'doneHeading' => __( 'Import finished', 'recordtoko' ),
+                /* translators: %d: rows processed */
+                'doneTpl'     => __( '%d rows processed. Check a few products in your shop.', 'recordtoko' ),
             )
         );
     }
@@ -214,7 +217,9 @@ class RecordToko_Admin {
         // account, so the cached username is dropped and looked up again.
         $token = sanitize_text_field( wp_unslash( $_POST['recordtoko_token'] ?? '' ) );
         $old   = (string) get_option( 'recordtoko_token', '' );
-        if ( isset( $_POST['recordtoko_token_remove'] ) ) {
+        if ( recordtoko_token_in_config() ) {
+            $token = $old; // set in wp-config.php: the field is not shown and nothing is stored
+        } elseif ( isset( $_POST['recordtoko_token_remove'] ) ) {
             $token = '';
         } elseif ( '' === $token ) {
             $token = $old;
@@ -228,13 +233,21 @@ class RecordToko_Admin {
             $token = $old;
         }
         if ( $token !== $old ) {
-            update_option( 'recordtoko_token', $token );
+            update_option( 'recordtoko_token', $token, false ); // not autoloaded: only read when needed
             $state = (array) get_option( 'recordtoko_sync_state', array() );
             unset( $state['username'] );
             update_option( 'recordtoko_sync_state', $state, false );
         }
 
         update_option( 'recordtoko_listen_tab', isset( $_POST['recordtoko_listen_tab'] ) ? '1' : '0' );
+        $scan_was_on = RecordToko_Fair_Scan_Module::enabled();
+        RecordToko_Fair_Scan_Module::save( isset( $_POST['recordtoko_fair_scan'] ) );
+        if ( ! $scan_was_on && RecordToko_Fair_Scan_Module::enabled() ) {
+            $notices[] = array(
+                'type'    => 'success',
+                'message' => __( 'Fair/Shop Scan is on. Its page, WooCommerce → Fair/Shop Scan, appears in the menu from the next page you open.', 'recordtoko' ),
+            );
+        }
 
         $type = isset( $_POST['recordtoko_price_type'] ) ? sanitize_key( wp_unslash( $_POST['recordtoko_price_type'] ) ) : 'percent';
         $type = in_array( $type, array( 'percent', 'fixed' ), true ) ? $type : 'percent';
@@ -279,10 +292,15 @@ class RecordToko_Admin {
                 <tr>
                     <th scope="row"><label for="recordtoko_token"><?php esc_html_e( 'Access token', 'recordtoko' ); ?></label></th>
                     <td>
+                        <?php if ( recordtoko_token_in_config() ) : ?>
+                            <p><strong><?php echo esc_html( sprintf( /* translators: %s: last four characters of the token */ __( 'Set in wp-config.php (ends in %s). Change or remove it there.', 'recordtoko' ), substr( $token, -4 ) ) ); ?></strong></p>
+                        <?php else : ?>
                         <input type="password" id="recordtoko_token" name="recordtoko_token" class="regular-text" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" value=""
                             placeholder="<?php echo esc_attr( '' === $token ? '' : sprintf( /* translators: %s: last four characters of the saved token */ __( 'Saved (ends in %s) — leave empty to keep it', 'recordtoko' ), substr( $token, -4 ) ) ); ?>" />
                         <?php if ( '' !== $token ) : ?>
                             <p><label for="recordtoko_token_remove"><input type="checkbox" id="recordtoko_token_remove" name="recordtoko_token_remove" value="1" /> <?php esc_html_e( 'Remove the saved token', 'recordtoko' ); ?></label></p>
+                        <?php endif; ?>
+                        <p class="description"><?php esc_html_e( 'Keep this token secret, like a password: it can change your Discogs listings. It is stored in your WordPress database. Safer: put it in wp-config.php instead (see Installation, "Keeping your token safe").', 'recordtoko' ); ?></p>
                         <?php endif; ?>
                     </td>
                 </tr>
@@ -307,6 +325,20 @@ class RecordToko_Admin {
                             <?php esc_html_e( 'Show a "Listen" tab with YouTube previews from the Discogs release on product pages', 'recordtoko' ); ?>
                         </label>
                         <p class="description"><?php esc_html_e( 'Videos load only after the visitor clicks a thumbnail (privacy-friendly). Untick to hide the tab everywhere.', 'recordtoko' ); ?></p>
+                    </td>
+                </tr>
+            </table>
+
+            <h2><?php esc_html_e( 'Selling at a fair or in a shop', 'recordtoko' ); ?></h2>
+            <table class="form-table" role="presentation">
+                <tr>
+                    <th scope="row"><?php esc_html_e( 'Fair/Shop Scan', 'recordtoko' ); ?></th>
+                    <td>
+                        <label for="recordtoko_fair_scan">
+                            <input type="checkbox" id="recordtoko_fair_scan" name="recordtoko_fair_scan" value="1" <?php checked( RecordToko_Fair_Scan_Module::enabled() ); ?> />
+                            <?php esc_html_e( 'Sell records by scanning a QR sticker with your phone', 'recordtoko' ); ?>
+                        </label>
+                        <p class="description"><?php esc_html_e( 'Print small QR stickers for your sleeves. At a fair or in your shop, scan the sticker and tap Sold: the shop stock goes down and RecordToko takes the Discogs listing offline, just like a shop sale. A customer who scans the same sticker sees the record on Discogs. Once switched on, the app and its settings are under WooCommerce → Fair/Shop Scan. Switching it off again keeps the stickers you printed working for customers.', 'recordtoko' ); ?></p>
                     </td>
                 </tr>
             </table>
@@ -771,7 +803,7 @@ class RecordToko_Admin {
 
     private function render_progress_section( int $total ): void {
         ?>
-        <h2><?php esc_html_e( 'Import in progress', 'recordtoko' ); ?></h2>
+        <h2 id="recordtoko-progress-heading"><?php esc_html_e( 'Import in progress', 'recordtoko' ); ?></h2>
         <div class="recordtoko-progress-bar" data-total="<?php echo (int) $total; ?>" data-since="<?php echo (int) get_option( self::OPT_STARTED, 0 ); ?>">
             <div id="recordtoko-progress-bar-inner" class="recordtoko-progress-bar-inner" style="width:0%;"></div>
         </div>

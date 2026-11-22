@@ -6,11 +6,11 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  * from the Discogs release's `videos` field (meta `_recordtoko_videos`,
  * written by RecordToko_WC_Product_Store::fill()).
  *
- * No request to any YouTube host happens before the visitor clicks a
- * thumbnail: the tab only ever prints a youtube.com *image* thumbnail plus
- * a data-video-id attribute; the youtube-nocookie.com iframe is created by
- * client-side JS, only on click. This keeps the product page itself free of
- * third-party embeds until the visitor opts in (AVG/GDPR-friendly).
+ * The tab prints img.youtube.com *image* thumbnails (loading="lazy") plus a
+ * data-video-id attribute: the visitor's browser loads those images when the
+ * tab's content is shown (in most themes when the visitor opens the tab).
+ * The youtube-nocookie.com iframe is created by client-side JS, only on
+ * click, so no YouTube player or embed loads before the visitor opts in.
  */
 class RecordToko_Video_Tab {
 
@@ -73,6 +73,11 @@ class RecordToko_Video_Tab {
             );
         }
         echo '</div>';
+        // Discogs API terms: "Data provided by Discogs" next to any Discogs data, linked to its page, no nofollow.
+        $source = (string) $product->get_meta( '_recordtoko_discogs_url' );
+        if ( '' !== $source ) {
+            printf( '<p class="recordtoko-attribution">Data provided by <a href="%s">Discogs</a></p>', esc_url( $source ) );
+        }
 
         $this->print_assets_once();
     }

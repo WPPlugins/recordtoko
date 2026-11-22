@@ -21,6 +21,7 @@ require_once __DIR__ . '/class-vat-tab.php';
 require_once __DIR__ . '/class-product-ui.php';
 require_once __DIR__ . '/class-admin.php';
 require_once __DIR__ . '/class-video-tab.php';
+require_once __DIR__ . '/class-fair-scan-module.php';
 RecordToko_Admin::init();
 RecordToko_Video_Tab::init();
 RecordToko_Sync_Scheduler::init();
@@ -34,9 +35,22 @@ RecordToko_Bulk_Lister::init();
 RecordToko_Notices::init();
 RecordToko_Restore_Points::init();
 RecordToko_Product_Ui::init();
+RecordToko_Fair_Scan_Module::init();
 
 register_activation_hook( RECORDTOKO_PLUGIN_FILE, 'recordtoko_activate' );
-register_deactivation_hook( RECORDTOKO_PLUGIN_FILE, array( 'RecordToko_Sync_Scheduler', 'unschedule' ) );
+register_deactivation_hook( RECORDTOKO_PLUGIN_FILE, 'recordtoko_deactivate' );
+
+/**
+ * Stops the sync jobs and, once Fair/Shop Scan has been on, drops its routes
+ * (/Q/…, the app) from the stored rewrite rules. Harmless when the separate Fair
+ * Scan plugin serves them instead: it adds its rules again on the next request.
+ */
+function recordtoko_deactivate() {
+    RecordToko_Sync_Scheduler::unschedule();
+    if ( RecordToko_Fair_Scan_Module::enabled() || '1' === (string) get_option( RecordToko_Fair_Scan_Module::USED, '0' ) ) {
+        RecordToko_Fair_Scan_Module::forget_routes();
+    }
+}
 
 // Vangnet voor multisite (netwerkactivatie raakt alleen de actieve site),
 // later toegevoegde sites en installaties zonder activatiehook (FTP): maak
@@ -81,6 +95,71 @@ function recordtoko_activate() {
 
     require_once ABSPATH . 'wp-admin/includes/upgrade.php';
     dbDelta( $sql );
+}
+
+/**
+ * The notice the Discogs API Terms of Use require "prominently on Your
+ * application", in their exact (English) wording, so it is never translated.
+ */
+const RECORDTOKO_DISCOGS_NOTICE = 'This application uses Discogs’ API but is not affiliated with, sponsored or endorsed by Discogs. ‘Discogs’ is a trademark of Zink Media, LLC.';
+
+/**
+ * The Discogs token can be set in wp-config.php instead of the database:
+ *   define( 'RECORDTOKO_DISCOGS_TOKEN', 'your token' );
+ * It then wins over the saved option everywhere (get_option short-circuits),
+ * never appears in database backups or exports, and the Settings tab only
+ * shows its last four characters.
+ */
+function recordtoko_token_in_config(): bool {
+    return defined( 'RECORDTOKO_DISCOGS_TOKEN' ) && '' !== trim( (string) RECORDTOKO_DISCOGS_TOKEN );
+}
+add_filter( 'pre_option_recordtoko_token', 'recordtoko_token_from_config' );
+function recordtoko_token_from_config( $pre ) {
+    return recordtoko_token_in_config() ? trim( (string) RECORDTOKO_DISCOGS_TOKEN ) : $pre;
+}
+
+add_action( 'admin_init', 'recordtoko_token_not_autoloaded' );
+/** Once: tokens saved before 0.7.0 were autoloaded on every page view; only read them when needed. */
+function recordtoko_token_not_autoloaded() {
+    if ( '1' === get_option( 'recordtoko_token_autoload_off' ) ) {
+        return;
+    }
+    if ( function_exists( 'wp_set_option_autoload' ) && false !== get_option( 'recordtoko_token', false ) ) {
+        wp_set_option_autoload( 'recordtoko_token', false );
+    }
+    update_option( 'recordtoko_token_autoload_off', '1', false );
+}
+
+add_filter( 'admin_footer_text', 'recordtoko_admin_footer_notice', 20 );
+/** Shows the Discogs notice at the bottom of RecordToko's own screens (Discogs Sync, Fair/Shop Scan). */
+function recordtoko_admin_footer_notice( $text ) {
+    $screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+    $id     = $screen ? (string) $screen->id : '';
+    if ( false === strpos( $id, RecordToko_Admin::MENU_SLUG ) && false === strpos( $id, 'rtfs-settings' ) ) {
+        return $text;
+    }
+    return esc_html( RECORDTOKO_DISCOGS_NOTICE );
+}
+
+add_action( 'admin_init', 'recordtoko_privacy_policy_content' );
+/**
+ * Suggested text for the site's privacy policy (Settings → Privacy): what
+ * visitors' browsers load from YouTube, what the QR sticker address does,
+ * and the scan log that names the staff member who registered a sale.
+ */
+function recordtoko_privacy_policy_content() {
+    if ( ! function_exists( 'wp_add_privacy_policy_content' ) ) {
+        return;
+    }
+    $paragraphs = array(
+        __( 'This shop keeps its record stock in step with the seller\'s Discogs account. No customer data is sent to Discogs.', 'recordtoko' ),
+        __( 'Product pages can show a "Listen" tab with videos from YouTube. When that tab is shown, your browser loads preview images from img.youtube.com; a video loads from youtube-nocookie.com (YouTube, Google) only after you click it.', 'recordtoko' ),
+        __( 'The QR sticker on a record leads to an address on this shop that forwards you to the record on discogs.com or to this shop. That address sets no cookie and keeps no record of your scan.', 'recordtoko' ),
+        __( 'For staff who sell records with the scan app: the shop keeps for 30 days which user account registered which sale, so that no sale is counted twice.', 'recordtoko' ),
+        // Required by the Discogs API Terms of Use (may sit in your terms or policy pages); kept in its exact wording.
+        RECORDTOKO_DISCOGS_NOTICE,
+    );
+    wp_add_privacy_policy_content( 'RecordToko', wp_kses_post( wpautop( implode( "\n\n", $paragraphs ) ) ) );
 }
 
 add_action( 'before_woocommerce_init', 'recordtoko_declare_hpos_compatibility' );

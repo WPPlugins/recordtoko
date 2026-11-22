@@ -108,12 +108,14 @@ class RecordToko_Sync_Scheduler {
                 $c['logger']->log( '-', 'sync-error', 'Order poll failed: ' . $e->getMessage() );
                 return; // Discogs is not answering: the quick check waits for the next poll
             }
+            try {
+                // Cached after the first lookup (one identity call), so the Sync tab
+                // shows the Discogs user from the first order check on.
+                $username = self::discogs_username( $c );
+            } catch ( \Throwable $e ) {
+                $username = ''; // looked up again next poll; the daily reconcile logs it if it persists
+            }
             if ( '1' === $s['auto_import'] ) {
-                try {
-                    $username = self::discogs_username( $c );
-                } catch ( \Throwable $e ) {
-                    $username = ''; // looked up again next poll; the daily reconcile logs it if it persists
-                }
                 RecordToko_Auto_Import::run_quick( $c, '1' === $s['practice_pull'], $username );
             }
         } finally {

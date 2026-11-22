@@ -91,7 +91,7 @@ class RecordToko_Notices {
         if ( '1' === $state->get( 'reconcile_brake' ) ) {
             printf(
                 '<div class="notice notice-warning"><p>%s <a href="%s">%s</a></p></div>',
-                esc_html__( 'RecordToko: the daily reconciliation found unusually many records missing from your Discogs inventory and changed nothing — check the Sync tab log.', 'recordtoko' ),
+                esc_html__( 'RecordToko: the daily reconciliation found unusually many records missing from your Discogs inventory and left those records untouched — check the Sync tab log.', 'recordtoko' ),
                 esc_url( $sync_url ),
                 esc_html__( 'Open the Sync tab', 'recordtoko' )
             );

@@ -35,6 +35,7 @@ class ProductMapper {
             'release_id'       => (int) ( $listing['release_id'] ?? 0 ),
             'condition'        => $listing['condition'],
             'sleeve_condition' => $listing['sleeve_condition'],
+            'catno'            => $catno,
             'image_url'        => $release['image_url'],
             'discogs_url'      => $release['discogs_url'],
             'videos'           => $release['videos'] ?? array(),

@@ -63,6 +63,8 @@ class ReconcileRunner {
     private bool $offlineMeansSoldOut;
     /** @var array<int,array> For Sale listings of the last run that no product knows (raw inventory objects). */
     private array $newListings = array();
+    /** @var array<int,array> product id => record details from its listing, written after a run without brake. */
+    private array $details = array();
 
     public function __construct( DiscogsClient $client, ProductStore $store, ChangeLogger $log, bool $practice, bool $offlineMeansSoldOut = false ) {
         $this->client              = $client;
@@ -79,19 +81,62 @@ class ReconcileRunner {
      *   gone     of those: deleted on Discogs (404) → stock 0, link archived
      *   error    of those: could not be checked today, left untouched
      *   brake    true when the missing pass was skipped as a precaution
+     *   details  products that got missing record details filled in (0.7.0)
      */
     public function run( string $username ): array {
-        $sum  = array( 'checked' => 0, 'fixed' => 0, 'attention' => 0, 'unknown' => 0, 'detached' => 0, 'shop_sold_open' => 0, 'missing' => 0, 'gone' => 0, 'error' => 0, 'brake' => false );
+        $sum  = array( 'checked' => 0, 'fixed' => 0, 'attention' => 0, 'unknown' => 0, 'detached' => 0, 'shop_sold_open' => 0, 'missing' => 0, 'gone' => 0, 'error' => 0, 'brake' => false, 'details' => 0 );
         $seen = array();
         $this->newListings = array();
+        $this->details     = array();
         foreach ( $this->client->getUserInventory( $username ) as $listing ) {
             $listingId          = (int) ( $listing['id'] ?? 0 );
             $seen[ $listingId ] = true;
             $this->processListing( $listingId, $listing, $sum );
         }
         $this->missingPass( $seen, $sum );
+        if ( ! $sum['brake'] ) {
+            $sum['details'] = $this->fillDetails();
+        }
         $this->log->log( '-', 'reconcile', $this->summaryLine( $sum ) );
         return $sum;
+    }
+
+    /**
+     * The record details of a listing, as RecordToko stores them on the
+     * product (0.7.0): media and sleeve condition, catalogue number and
+     * release id. "none" is Discogs' way of saying there is no catalogue
+     * number.
+     *
+     * @return array{release_id:int,condition:string,sleeve_condition:string,catno:string}
+     */
+    public static function recordDetails( array $listing ): array {
+        $catno = trim( (string) ( $listing['release']['catalog_number'] ?? '' ) );
+        return array(
+            'release_id'       => max( 0, (int) ( $listing['release']['id'] ?? 0 ) ),
+            'condition'        => trim( (string) ( $listing['condition'] ?? '' ) ),
+            'sleeve_condition' => trim( (string) ( $listing['sleeve_condition'] ?? '' ) ),
+            'catno'            => 'none' === strtolower( $catno ) ? '' : $catno,
+        );
+    }
+
+    /**
+     * Adds the details older products miss (only missing values; see
+     * RecordDetailsStore). Not in practice mode, and not after a run that hit
+     * the safety brake: then nothing in the shop changes.
+     *
+     * @return int products that got at least one detail
+     */
+    private function fillDetails(): int {
+        if ( $this->practice || ! $this->store instanceof RecordDetailsStore ) {
+            return 0;
+        }
+        $filled = 0;
+        foreach ( $this->details as $productId => $details ) {
+            if ( $this->store->fillRecordDetails( (int) $productId, $details ) > 0 ) {
+                $filled++;
+            }
+        }
+        return $filled;
     }
 
     /**
@@ -135,6 +180,7 @@ class ReconcileRunner {
             return;
         }
         $productId  = (int) $product['id'];
+        $this->details[ $productId ] = self::recordDetails( $listing );
         $stock      = (int) ( $product['stock'] ?? 0 );
         $posted     = isset( $listing['posted'] ) && '' !== (string) $listing['posted'] ? (string) $listing['posted'] : null;
         $pending    = max( 0, (int) ( $product['pending'] ?? 0 ) );
@@ -250,6 +296,18 @@ class ReconcileRunner {
     private function firstRead( string $sku, int $productId, array $product, int $qty, int $stock, int $pending, ?string $posted, array &$sum ): void {
         list( $newPending, $orders, $byHand ) = $this->evidence( $productId, $product, $qty, $stock, $pending, $posted );
         $target = max( 0, $qty - $newPending );
+        // A listing made from the shop always starts with one copy on Discogs. With
+        // more copies in the shop and no shop sales to explain the difference, the
+        // shop is right and Discogs is behind: keep the shop stock, ask to raise the
+        // quantity on Discogs, and read again next time (last_qty stays 0).
+        if ( ! empty( $product['from_shop'] ) && 0 === $newPending && $stock > $qty && ! $this->unmanaged( $product ) ) {
+            $this->log->log( $sku, 'reconcile-attention', sprintf(
+                'listed from the shop with %d copies, Discogs holds %d — raise the quantity on Discogs; the shop keeps %d until then',
+                $stock, $qty, $stock
+            ) );
+            $sum['attention']++;
+            return;
+        }
         // Bookkeeping first, then mark the counted order lines, then the stock:
         // whatever interrupts the run, no evidence is lost and nothing counts twice.
         $this->store->updateSyncState( $productId, array( 'pending' => $newPending, 'last_qty' => $qty, 'sales_since' => 0 ) );
@@ -384,7 +442,7 @@ class ReconcileRunner {
         if ( count( $missing ) > $limit ) {
             $sum['brake'] = true;
             $this->log->log( '-', 'reconcile-attention', sprintf(
-                '%d linked records are missing from the Discogs inventory (%d%% of %d) — looks like an API problem, nothing changed; will retry tomorrow',
+                '%d linked records are missing from the Discogs inventory (%d%% of %d) — looks like an API problem, left them untouched; will retry tomorrow',
                 count( $missing ), (int) round( 100 * count( $missing ) / count( $linked ) ), count( $linked )
             ) );
             return;
@@ -450,9 +508,13 @@ class ReconcileRunner {
             $sum['checked'], $sum['fixed'], $sum['attention'], $sum['unknown'], $sum['detached'], $sum['shop_sold_open'], $sum['missing']
         );
         if ( $sum['brake'] ) {
-            return $line . ' — safety brake on, nothing changed';
+            return $line . ' — safety brake on, the missing records were left untouched';
         }
-        return $line . sprintf( ': %d gone, %d could not be checked', $sum['gone'], $sum['error'] );
+        $line .= sprintf( ': %d gone, %d could not be checked', $sum['gone'], $sum['error'] );
+        if ( ! empty( $sum['details'] ) ) {
+            $line .= sprintf( '; record details (condition, cat. no., release) filled in for %d product%s', $sum['details'], 1 === (int) $sum['details'] ? '' : 's' );
+        }
+        return $line;
     }
 
     /** "1 unreflected shop-side removal" / "2 unreflected shop-side removals". */

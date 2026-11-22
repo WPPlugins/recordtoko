@@ -805,6 +805,7 @@ class RecordToko_Listings_Tab {
         );
         ?>
         <h2><?php esc_html_e( 'Records not yet on Discogs', 'recordtoko' ); ?></h2>
+        <p class="description"><?php esc_html_e( 'A listing created here holds one copy. For a record with more copies in the shop, raise the quantity on Discogs after publishing; until then RecordToko keeps your shop stock and reminds you in the Sync log.', 'recordtoko' ); ?></p>
         <?php
         self::render_bulk_pending_notice();
         if ( empty( $query->posts ) ) {

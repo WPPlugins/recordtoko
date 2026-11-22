@@ -178,6 +178,12 @@ class RecordToko_Sync_Tab {
         $practice_pull = '1' === ( $settings['practice_pull'] ?? '1' );
         $practice      = '1' === ( $settings['practice'] ?? '1' );
 
+        if ( '' === (string) get_option( 'recordtoko_token', '' ) ) {
+            ?>
+            <p style="font-weight: 600;"><?php esc_html_e( 'Not running: no Discogs access token (Settings tab).', 'recordtoko' ); ?></p>
+            <?php
+            return;
+        }
         if ( ! $practice_pull && ! $practice ) {
             ?>
             <p style="color: #008a20; font-weight: 600;"><?php esc_html_e( 'Live in both directions.', 'recordtoko' ); ?></p>
@@ -298,7 +304,7 @@ class RecordToko_Sync_Tab {
         <?php RecordToko_Notices::render_review_notice(); ?>
         <?php if ( '1' === $state->get( 'reconcile_brake' ) ) : ?>
             <?php // The site-wide notice is suppressed on this screen, so the brake is repeated here. ?>
-            <div class="notice notice-warning inline"><p><strong><?php esc_html_e( 'The last reconciliation hit the safety brake: unusually many records were missing from your Discogs inventory, so nothing was changed. Check the log below; the next clean run clears this.', 'recordtoko' ); ?></strong></p></div>
+            <div class="notice notice-warning inline"><p><strong><?php esc_html_e( 'The last reconciliation hit the safety brake: unusually many records were missing from your Discogs inventory, so those records were left untouched. Check the log below; the next clean run clears this.', 'recordtoko' ); ?></strong></p></div>
         <?php endif; ?>
         <table class="widefat striped" style="max-width: 640px;">
             <tbody>

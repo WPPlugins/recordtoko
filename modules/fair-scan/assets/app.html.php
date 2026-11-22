@@ -1,0 +1,95 @@
+<?php
+/**
+ * App shell for /scanner/. $config comes from RTFS_App::config().
+ *
+ * @var array $config
+ */
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+$rtfs_lang = substr( (string) $config['locale'], 0, 2 );
+?><!doctype html>
+<html lang="<?php echo esc_attr( $rtfs_lang ? $rtfs_lang : 'en' ); ?>">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="rtfs-app" content="<?php echo esc_attr( $config['version'] ); ?>">
+<title><?php echo esc_html( $config['i18n']['appName'] ); ?></title>
+<link rel="manifest" href="<?php echo esc_url( RTFS_App::base_path() . 'manifest.json' ); ?>">
+<meta name="theme-color" content="#111111">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="<?php echo esc_attr( $config['i18n']['appName'] ); ?>">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="apple-touch-icon" href="<?php echo esc_url( get_site_icon_url( 180 ) ? get_site_icon_url( 180 ) : RTFS_App::asset_url( 'icon-180.png' ) ); ?>">
+<?php RTFS_App::print_assets( $config ); ?>
+</head>
+<body>
+<header class="top">
+	<h1><?php echo esc_html( $config['i18n']['appName'] ); ?></h1>
+	<span id="net" class="pill pill-off" hidden><?php echo esc_html( $config['i18n']['offline'] ); ?></span>
+	<button id="pending" class="pill pill-wait" type="button" hidden></button>
+	<button id="failed" class="pill pill-bad" type="button" hidden></button>
+	<?php if ( count( $config['locales'] ) > 1 ) : ?>
+	<span class="langs" role="group" aria-label="<?php echo esc_attr( $config['i18n']['language'] ); ?>">
+		<?php foreach ( $config['locales'] as $rtfs_loc ) : ?>
+		<button class="lang" type="button" lang="<?php echo esc_attr( str_replace( '_', '-', $rtfs_loc['code'] ) ); ?>" data-locale="<?php echo esc_attr( $rtfs_loc['code'] ); ?>" aria-pressed="<?php echo $rtfs_loc['code'] === $config['locale'] ? 'true' : 'false'; ?>"><?php echo esc_html( $rtfs_loc['label'] ); ?></button>
+		<?php endforeach; ?>
+	</span>
+	<?php endif; ?>
+</header>
+<div id="banner" class="banner" role="status" hidden></div>
+<main>
+	<section id="view-scan" class="view" aria-label="<?php echo esc_attr( $config['i18n']['tabScan'] ); ?>">
+		<div class="camera">
+			<video id="video" playsinline muted autoplay></video>
+			<div class="frame" aria-hidden="true"></div>
+			<button id="start-camera" class="btn btn-primary camera-start" type="button" hidden><?php echo esc_html( $config['i18n']['startCamera'] ); ?></button>
+			<p id="camera-msg" class="camera-msg"><?php echo esc_html( $config['i18n']['aim'] ); ?></p>
+		</div>
+		<div class="sale-bar">
+			<span id="sale-count"></span>
+			<button id="next-customer" class="btn" type="button"><?php echo esc_html( $config['i18n']['nextCustomer'] ); ?></button>
+			<button id="to-search" class="btn" type="button"><?php echo esc_html( $config['i18n']['searchInstead'] ); ?></button>
+		</div>
+	</section>
+	<section id="view-today" class="view" hidden aria-label="<?php echo esc_attr( $config['i18n']['tabToday'] ); ?>">
+		<div id="today-list"></div>
+	</section>
+	<section id="view-search" class="view" hidden aria-label="<?php echo esc_attr( $config['i18n']['tabSearch'] ); ?>">
+		<input id="search-q" class="search" type="search" inputmode="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="<?php echo esc_attr( $config['i18n']['searchPlaceholder'] ); ?>">
+		<p id="search-msg" class="muted"></p>
+		<ul id="search-results" class="list"></ul>
+	</section>
+	<section id="view-stickers" class="view" hidden aria-label="<?php echo esc_attr( $config['i18n']['tabStickers'] ); ?>">
+		<div class="filters" role="radiogroup">
+			<button type="button" class="chip" data-format="LP"><?php echo esc_html( $config['i18n']['fLP'] ); ?></button>
+			<button type="button" class="chip" data-format="single"><?php echo esc_html( $config['i18n']['fSingle'] ); ?></button>
+			<button type="button" class="chip" data-format="other"><?php echo esc_html( $config['i18n']['fOther'] ); ?></button>
+			<button type="button" class="chip" data-format="all"><?php echo esc_html( $config['i18n']['fAll'] ); ?></button>
+		</div>
+		<label class="check"><input id="only-missing" type="checkbox" checked> <?php echo esc_html( $config['i18n']['onlyMissing'] ); ?></label>
+		<div class="sticker-tools">
+			<button id="select-all" class="btn" type="button"><?php echo esc_html( $config['i18n']['selectAll'] ); ?></button>
+			<span id="sticker-count" class="muted"></span>
+		</div>
+		<ul id="sticker-list" class="list"></ul>
+		<button id="load-more" class="btn btn-wide" type="button" hidden><?php echo esc_html( $config['i18n']['loadMore'] ); ?></button>
+		<div class="print-bar"><button id="print" class="btn btn-primary btn-wide" type="button" disabled></button></div>
+	</section>
+</main>
+<nav class="tabs">
+	<button type="button" data-view="scan" class="tab"><?php echo esc_html( $config['i18n']['tabScan'] ); ?></button>
+	<button type="button" data-view="today" class="tab"><?php echo esc_html( $config['i18n']['tabToday'] ); ?></button>
+	<button type="button" data-view="search" class="tab"><?php echo esc_html( $config['i18n']['tabSearch'] ); ?></button>
+	<button type="button" data-view="stickers" class="tab"><?php echo esc_html( $config['i18n']['tabStickers'] ); ?></button>
+</nav>
+<div id="sheet" class="sheet" hidden>
+	<div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+		<div id="sheet-body"></div>
+	</div>
+</div>
+<div id="toast" class="toast" role="alert" hidden></div>
+</body>
+</html>

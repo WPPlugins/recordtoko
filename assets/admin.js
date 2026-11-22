@@ -80,6 +80,17 @@
 				setTimeout( poll, 3000 );
 			} else {
 				bar.style.width = '100%';
+				var heading = document.getElementById( 'recordtoko-progress-heading' );
+				var reset   = document.querySelector( '.recordtoko-reset-form' );
+				if ( heading && cfg.doneHeading ) {
+					heading.textContent = cfg.doneHeading;
+				}
+				if ( reset ) {
+					reset.style.display = 'none';
+				}
+				if ( text && cfg.doneTpl ) {
+					text.textContent = cfg.doneTpl.split( '%d' ).join( Math.max( done, total ) );
+				}
 			}
 		};
 		xhr.onerror = function () {

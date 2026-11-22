@@ -4,7 +4,7 @@ namespace RecordToko;
 /**
  * Converts a weight in grams — the unit the Discogs inventory CSV always
  * uses — into whichever unit the WooCommerce store is configured to use
- * (`woocommerce_weight_unit`: g, kg, lb, or oz), so RecordToko_WC_Product_Store
+ * (`woocommerce_weight_unit`: g, kg, lbs, or oz), so RecordToko_WC_Product_Store
  * can hand set_weight() a value in the shop's own unit rather than assuming
  * the shop is set to grams.
  */
@@ -13,6 +13,7 @@ class WeightConverter {
         'g'  => 1.0,
         'kg' => 1000.0,
         'lb' => 453.59237,
+        'lbs' => 453.59237, // the key WooCommerce actually stores for pounds
         'oz' => 28.349523125,
     );
 

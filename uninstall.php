@@ -42,9 +42,28 @@ function recordtoko_uninstall_site() {
 		'recordtoko_removed_open',
 		'recordtoko_import_high_water_before',
 		'recordtoko_auto_import_lock',
+		'recordtoko_fair_scan',
+		'recordtoko_fair_scan_used',
+		'recordtoko_token_autoload_off',
 	);
 	foreach ( $options as $option ) {
 		delete_option( $option );
+	}
+
+	// Fair/Shop Scan data, unless the separate "RecordToko Fair Scan" plugin is still
+	// installed: it shares these settings, its scan log and the sticker marks.
+	if ( ! file_exists( WP_PLUGIN_DIR . '/recordtoko-fairscan/recordtoko-fairscan.php' ) ) {
+		foreach ( array( 'rtfs_record_order', 'rtfs_scan_log', 'rtfs_rewrite_version', '_rtfs_lock', 'rtfs_app_slug', 'rtfs_app_slug_previous' ) as $option ) {
+			delete_option( $option );
+		}
+		delete_post_meta_by_key( '_rtfs_sticker_printed' );
+		delete_metadata( 'user', 0, 'rtfs_locale', '', true );
+	}
+
+	// Other caches and counters (value and timeout rows): Discogs orders, price
+	// suggestions, release search, the Fair/Shop Scan brake.
+	foreach ( array( 'recordtoko\\_orders\\_cache', 'recordtoko\\_pricesug\\_%', 'recordtoko\\_search\\_%', 'rtfs\\_brake\\_%' ) as $pattern ) {
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s", '\\_transient\\_' . $pattern, '\\_transient\\_timeout\\_' . $pattern ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- uninstall context, core options table.
 	}
 
 	// Release-cache transients (both the value and the timeout rows).
