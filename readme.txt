@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, qr code
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.7.2
+Stable tag: 0.7.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -236,7 +236,7 @@ Scanning with the laptop's built-in camera works too: click "Start camera" and h
 **Printing your first stickers (Stickers tab)**
 
 1. Open the Stickers tab. It lists published records with stock (and stock management), with LP selected and "Only without a sticker" on.
-2. Choose "LP", "Singles", "Other" or "All", or search by artist, title or number. Switch off "Only without a sticker" to also see records that already have one, with the date it was printed and, with a price on stickers, whether the price changed since. The format filter reads a product attribute "Format" (or "Formaat") with the terms `lp`, `7-inch`, `10-inch` and `12-inch`. RecordToko does not create this attribute: without it every filter shows all records. Developers can point it elsewhere with the filters `rtfs_format_taxonomy` and `rtfs_format_groups`.
+2. Choose "LP", "Singles", "Other" or "All", or search by artist, title or number. Switch off "Only without a sticker" to also see records that already have one, with the date it was printed and, with a price on stickers, whether the price changed since; "Only with a changed price" lists just those. The format filter reads a product attribute "Format" (or "Formaat") with the terms `lp`, `7-inch`, `10-inch` and `12-inch`. Without it every filter shows all records. Developers can point it elsewhere with the filters `rtfs_format_taxonomy` and `rtfs_format_groups`.
 3. Tick records, or tap "Select all". "Load more" shows the next 100. You can print at most 200 stickers at a time.
 4. Tap "Print (…)" and print (see FAQ: printing from a phone or a laptop).
 5. The app asks "Did the stickers come out right? Then they are marked as printed." Tap OK when they did: they leave the "Only without a sticker" list. Tap Cancel when something went wrong: they stay in the list and you simply print them again.
@@ -553,6 +553,9 @@ Maybe: eBay is feasible (with your own free eBay developer keys), Vinted has no 
 
 == Upgrade Notice ==
 
+= 0.7.3 =
+A record listed from the shop with more copies than its Discogs listing keeps its extra copies when the listed copy sells on Discogs, and when "Discogs → shop" is off. Stickers can show only those whose price changed since printing.
+
 = 0.7.2 =
 Fair/Shop Scan: a search field and sleeve photos in the Stickers list, and a redesigned app that follows your phone's or computer's light or dark mode.
 
@@ -593,6 +596,11 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.7.3 - 2026-12-06 =
+* Fix: when the one copy of a record listed from the shop sold on Discogs, the daily reconciliation set the shop stock to 0, also the copies that were never on Discogs. The shop now keeps those copies and only the link is archived (list the record again to sell them on Discogs too). If the Discogs order has not reached the shop yet, the reconciliation waits a day, so the order still lowers the stock when it arrives.
+* Fix: with "Discogs → shop" off and "Shop → Discogs" on, a shop sale from the extra copies of a record listed from the shop took its listing to Draft. RecordToko now reads the listing first (without touching the shop) and only lowers it for the copies it really holds.
+* New: Fair/Shop Scan Stickers can list only the stickers whose price changed since printing ("Only with a changed price"), with their count, so you know which to print again.
 
 = 0.7.2 - 2026-12-06 =
 * New: Fair/Shop Scan Stickers has a search field. It finds records the way Search does (artist, title, catalogue number, SKU, Discogs number); the format filter and "Only without a sticker" still apply.

@@ -287,10 +287,78 @@ function rtfs_search_ids( string $q, int $limit ): array {
  *
  * @param array $args format: 'LP'|'single'|'other'|'all'; missing_sticker: bool;
  *                    page: int ≥ 1; per_page: int ≤ 100; q: search words (optional,
- *                    the same search as the Search tab; best match first).
- * @return array{items: array, total: int}
+ *                    the same search as the Search tab; best match first);
+ *                    price_changed: bool (0.7.3) — only stickers whose price
+ *                    changed since printing (missing_sticker is ignored then);
+ *                    count_changed: bool (0.7.3) — also say how many those are.
+ * @return array{items: array, total: int, changed?: int}
  */
 function rtfs_list( array $args ): array {
+	$changed = null;
+	if ( ! empty( $args['price_changed'] ) || ! empty( $args['count_changed'] ) ) {
+		$changed = rtfs_changed_price_ids( $args );
+	}
+	if ( ! empty( $args['price_changed'] ) ) {
+		$page     = max( 1, (int) ( $args['page'] ?? 1 ) );
+		$per_page = max( 1, min( 100, (int) ( $args['per_page'] ?? 50 ) ) );
+		$items    = array();
+		foreach ( array_slice( $changed, ( $page - 1 ) * $per_page, $per_page ) as $id ) {
+			$product = RTFS_Products::get( (int) $id );
+			if ( $product ) {
+				$items[] = RTFS_Products::summary( $product ) + RTFS_Products::sticker_price_fields( $product );
+			}
+		}
+		return array(
+			'items'   => $items,
+			'total'   => count( $changed ),
+			'changed' => count( $changed ),
+		);
+	}
+	$list = rtfs_list_query( $args );
+	if ( null !== $changed ) {
+		$list['changed'] = count( $changed );
+	}
+	return $list;
+}
+
+/**
+ * The stickers whose price changed since printing (0.7.3), in the sticker
+ * list's order, under the same format filter and search. Only stickers
+ * printed with a price can have changed (StickerPrice::changed()), so only
+ * those are worked out: the price itself (tax display, Discogs price) is
+ * not something a query can compare. None while stickers carry no price.
+ *
+ * @return int[]
+ */
+function rtfs_changed_price_ids( array $args ): array {
+	if ( StickerPrice::NONE === RTFS_Products::price_mode() ) {
+		return array();
+	}
+	$query = rtfs_list_query(
+		array(
+			'format'       => isset( $args['format'] ) ? (string) $args['format'] : 'LP',
+			'q'            => (string) ( $args['q'] ?? '' ),
+			'price_meta'   => true,
+			'ids_only'     => true,
+		)
+	);
+	$out = array();
+	foreach ( $query['ids'] as $id ) {
+		$product = RTFS_Products::get( (int) $id );
+		if ( $product && RTFS_Products::sticker_price_fields( $product )['sticker_price_changed'] ) {
+			$out[] = (int) $id;
+		}
+	}
+	return $out;
+}
+
+/**
+ * The sticker list's query. ids_only + price_meta (for rtfs_changed_price_ids()):
+ * every matching id at once, only stickers printed with a price.
+ *
+ * @return array{items: array, total: int}|array{ids: int[]}
+ */
+function rtfs_list_query( array $args ): array {
 	$format   = isset( $args['format'] ) ? (string) $args['format'] : 'LP';
 	$page     = max( 1, (int) ( $args['page'] ?? 1 ) );
 	$per_page = max( 1, min( 100, (int) ( $args['per_page'] ?? 50 ) ) );
@@ -307,7 +375,12 @@ function rtfs_list( array $args ): array {
 			'type'    => 'NUMERIC',
 		),
 	);
-	if ( ! empty( $args['missing_sticker'] ) ) {
+	if ( ! empty( $args['price_meta'] ) ) {
+		$meta[] = array(
+			'key'     => RTFS_Products::STICKER_PRICE_META,
+			'compare' => 'EXISTS',
+		);
+	} elseif ( ! empty( $args['missing_sticker'] ) ) {
 		$meta[] = array(
 			'key'     => RTFS_Products::STICKER_META,
 			'compare' => 'NOT EXISTS',
@@ -354,7 +427,7 @@ function rtfs_list( array $args ): array {
 		// in stock, without a sticker); the order stays the search's.
 		$ids = rtfs_search_ids( $q, 1000 ); // more than a sticker sheet ever needs
 		if ( array() === $ids ) {
-			return array(
+			return ! empty( $args['ids_only'] ) ? array( 'ids' => array() ) : array(
 				'items' => array(),
 				'total' => 0,
 			);
@@ -362,6 +435,13 @@ function rtfs_list( array $args ): array {
 		$query_args['post__in'] = $ids;
 		$query_args['orderby']  = 'post__in';
 		unset( $query_args['order'] );
+	}
+	if ( ! empty( $args['ids_only'] ) ) {
+		$query_args['posts_per_page'] = -1;
+		$query_args['no_found_rows']  = true;
+		unset( $query_args['paged'] );
+		$query = new WP_Query( $query_args );
+		return array( 'ids' => array_map( 'intval', (array) $query->posts ) );
 	}
 	$query = new WP_Query( $query_args );
 	$items = array();

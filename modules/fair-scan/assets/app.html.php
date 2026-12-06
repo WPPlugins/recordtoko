@@ -74,7 +74,10 @@ $rtfs_lang = substr( (string) $config['locale'], 0, 2 );
 			<button type="button" class="chip" data-format="other"><?php echo esc_html( $config['i18n']['fOther'] ); ?></button>
 			<button type="button" class="chip" data-format="all"><?php echo esc_html( $config['i18n']['fAll'] ); ?></button>
 		</div>
-		<label class="check switch-row"><span><?php echo esc_html( $config['i18n']['onlyMissing'] ); ?></span><input id="only-missing" class="switch" type="checkbox" role="switch" checked></label>
+		<div class="switch-group">
+			<label class="check switch-row"><span><?php echo esc_html( $config['i18n']['onlyMissing'] ); ?></span><input id="only-missing" class="switch" type="checkbox" role="switch" checked></label>
+			<label id="changed-row" class="check switch-row" hidden><span><?php echo esc_html( $config['i18n']['onlyChanged'] ); ?> <span id="changed-count" class="count-badge"></span></span><input id="only-changed" class="switch" type="checkbox" role="switch"></label>
+		</div>
 		<div class="sticker-tools">
 			<button id="select-all" class="btn" type="button"><?php echo esc_html( $config['i18n']['selectAll'] ); ?></button>
 			<span id="sticker-count" class="muted"></span>

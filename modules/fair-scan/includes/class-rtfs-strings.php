@@ -116,6 +116,7 @@ final class RTFS_Strings {
 			'fOther'          => __( 'Other', 'recordtoko' ),
 			'fAll'            => __( 'All', 'recordtoko' ),
 			'onlyMissing'     => __( 'Only without a sticker', 'recordtoko' ),
+			'onlyChanged'     => __( 'Only with a changed price', 'recordtoko' ),
 			'selectAll'       => __( 'Select all', 'recordtoko' ),
 			'selectNone'      => __( 'Select none', 'recordtoko' ),
 			/* translators: %d: number of selected stickers */

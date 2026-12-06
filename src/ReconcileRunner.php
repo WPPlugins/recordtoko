@@ -16,7 +16,9 @@ namespace RecordToko;
  * status alone.
  *
  *   Sold      → definitive: stock to 0, listing link archived (detach),
- *               counters reset.
+ *               counters reset. A record listed from the shop whose listing
+ *               was never read keeps its stock: those copies were never on
+ *               Discogs (0.7.3, see soldWithOwnCopies()).
  *   For Sale  → first read (last_qty 0, e.g. a record imported before
  *               0.5.0): pending is built from evidence only — removals
  *               already booked, copies in shop orders never booked, and an
@@ -365,6 +367,10 @@ class ReconcileRunner {
         $salesSince = max( 0, (int) ( $product['sales_since'] ?? 0 ) );
 
         if ( 'Sold' === $status ) {
+            if ( $this->keepsOwnCopies( $product, $lastQty, $stock ) ) {
+                $this->soldWithOwnCopies( $sku, $productId, $listingId, $stock, $salesSince, $sum );
+                return;
+            }
             if ( $stock > 0 || $this->unmanagedInStock( $product ) ) {
                 $this->fix( $sku, $productId, 0, 'Discogs listing sold out — stock set to 0' );
                 $sum['fixed']++;
@@ -574,6 +580,40 @@ class ReconcileRunner {
             return 0;
         }
         return max( 0, (int) ( $product['extra_sold'] ?? 0 ) );
+    }
+
+    /**
+     * A record listed from the shop whose listing was never read (0.7.3): the
+     * shop held more copies than the listing the whole time (see firstRead()),
+     * so what the shop holds when the listing sells out are copies Discogs
+     * never had. A read listing is followed by the shop, so it has none.
+     */
+    private function keepsOwnCopies( array $product, int $lastQty, int $stock ): bool {
+        return ! empty( $product['from_shop'] ) && ! $this->unmanaged( $product ) && 0 === $lastQty && $stock > 0;
+    }
+
+    /**
+     * The listing of such a record sold out on Discogs (0.7.3). Every copy it
+     * held was sold there and the poll took each out of the shop, so the
+     * shop's stock is its own: it stays, and only the link is archived (the
+     * listing is over). Until the poll has brought in an order for it
+     * (sales_since 0) the shop still counts the sold copy, and archiving now
+     * would make the poll skip that order later: wait for the next run.
+     */
+    private function soldWithOwnCopies( string $sku, int $productId, int $listingId, int $stock, int $salesSince, array &$sum ): void {
+        if ( 0 === $salesSince ) {
+            $this->log->log( $sku, 'reconcile-attention', sprintf(
+                'listing %d is sold on Discogs, but its order has not reached the shop yet — the shop keeps %d for now; checked again at the next run',
+                $listingId, $stock
+            ) );
+            $sum['attention']++;
+            return;
+        }
+        $this->detach( $sku, $productId, sprintf(
+            'listing %d is sold on Discogs — link archived; the shop keeps its other %d cop%s, which %s never on Discogs (list the record again to sell %s there too)',
+            $listingId, $stock, 1 === $stock ? 'y' : 'ies', 1 === $stock ? 'was' : 'were', 1 === $stock ? 'it' : 'them'
+        ) );
+        $sum['detached']++;
     }
 
     /** A record listed from the shop that still holds more copies than its listing, nothing open: Discogs is behind. */

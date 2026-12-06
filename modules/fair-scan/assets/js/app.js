@@ -680,7 +680,8 @@ async function doSearch(q) {
 
 // ---------------------------------------------------------------- stickers
 
-const stickers = { loaded: false, format: 'LP', missing: true, q: '', page: 0, items: [], total: 0, selected: new Set() };
+// changed: only stickers whose price changed since printing (0.7.3); changedCount: how many, from the server.
+const stickers = { loaded: false, format: 'LP', missing: true, changed: false, changedCount: 0, q: '', page: 0, items: [], total: 0, selected: new Set() };
 let stickerTimer = 0;
 let stickerSeq = 0;
 
@@ -696,6 +697,8 @@ async function loadStickers(reset) {
   const mine = ++stickerSeq; // a newer search or filter wins over a slower answer
   try {
     const params = { format: stickers.format, missing_sticker: stickers.missing ? '1' : '0', page: stickers.page + 1, per_page: 100 };
+    if (stickers.changed) params.price_changed = '1';
+    else if (stickers.page === 0) params.count_changed = '1'; // the count on the first page only
     if (stickers.q.length >= 2) params.q = stickers.q;
     const res = await apiAuth('GET', 'products', { params });
     if (mine !== stickerSeq) return;
@@ -703,6 +706,7 @@ async function loadStickers(reset) {
     stickers.page += 1;
     stickers.items.push(...res.body.items);
     stickers.total = res.body.total;
+    if (typeof res.body.changed === 'number') stickers.changedCount = res.body.changed;
     res.body.items.forEach((s) => stores.products.put(s));
     renderStickers();
   } catch (e) {
@@ -714,7 +718,10 @@ async function loadStickers(reset) {
 
 function renderStickers() {
   for (const chip of document.querySelectorAll('.chip')) chip.setAttribute('aria-checked', String(chip.dataset.format === stickers.format));
-  $('#only-missing').checked = stickers.missing;
+  $('#only-missing').checked = stickers.missing && !stickers.changed;
+  $('#only-changed').checked = stickers.changed;
+  $('#changed-row').hidden = !stickers.changed && stickers.changedCount === 0;
+  $('#changed-count').textContent = stickers.changedCount > 0 ? String(stickers.changedCount) : '';
   const ul = $('#sticker-list');
   if (stickers.loaded && stickers.page > 0 && !stickers.items.length) {
     ul.replaceChildren(h('li', { class: 'empty' }, stickers.q.length >= 2 ? t('noResults') : t('listEmpty')));
@@ -918,6 +925,12 @@ function bind() {
   });
   $('#only-missing').addEventListener('change', (e) => {
     stickers.missing = e.target.checked;
+    if (stickers.missing) stickers.changed = false; // a changed price needs a printed sticker
+    loadStickers(true);
+  });
+  $('#only-changed').addEventListener('change', (e) => {
+    stickers.changed = e.target.checked;
+    if (stickers.changed) stickers.missing = false;
     loadStickers(true);
   });
   $('#select-all').addEventListener('click', toggleAll);

@@ -931,12 +931,18 @@ class RecordToko_Order_Listener {
      * stays unread, and its sale is then not open on Discogs (0.7.1).
      *
      * Only when Discogs → shop sync is on: with it off, the shop stock is not
-     * the plugin's to set, and the push works with the copies unknown.
+     * the plugin's to set, and the push works with the copies unknown. A
+     * record listed from the shop is still read then (0.7.3, see
+     * spare_copies_first()), without touching the shop.
      *
      * @return string 'ok' | 'gone' (deleted on Discogs: detached) | 'unread' (Discogs could not be read)
      */
     private static function first_read_now( int $listing_id, int $product_id ): string {
-        if ( 0 !== self::copies( $product_id ) || '1' !== RecordToko_Sync_Scheduler::sync_settings()['enabled_pull'] ) {
+        if ( 0 !== self::copies( $product_id ) ) {
+            return 'ok';
+        }
+        $pull = '1' === RecordToko_Sync_Scheduler::sync_settings()['enabled_pull'];
+        if ( ! $pull && ! self::listed_from_shop( $product_id ) ) {
             return 'ok';
         }
         $c = recordtoko_container();
@@ -950,6 +956,10 @@ class RecordToko_Order_Listener {
         } catch ( \RuntimeException $e ) {
             return 'unread';
         }
+        if ( ! $pull ) {
+            self::spare_copies_first( $listing_id, $product_id, $listing );
+            return 'ok';
+        }
         if ( 'Sold' === ( $listing['status'] ?? '' ) && self::pending( $product_id ) > 0 ) {
             $c['logger']->log( 'RTK-' . $listing_id, 'sync-conflict', sprintf(
                 'sold in the shop and on Discogs (listing %d is Sold there too) — first paid wins; cancel one of the orders',
@@ -958,6 +968,48 @@ class RecordToko_Order_Listener {
         }
         $c['reconciler']->readOne( $listing_id, $listing );
         return 'ok';
+    }
+
+    /** Listed from the shop (List on Discogs tab / bulk lister), not imported; its stock managed. */
+    private static function listed_from_shop( int $product_id ): bool {
+        $product = wc_get_product( $product_id );
+        return $product && $product->get_manage_stock()
+            && in_array( (string) get_post_meta( $product_id, '_recordtoko_listing_status', true ), array( 'draft', 'for_sale' ), true );
+    }
+
+    /**
+     * With "Discogs → shop" off (0.7.3): a record listed from the shop whose
+     * listing holds fewer copies than the shop. Its shop sales first take the
+     * copies the listing never held (as the reconcile's first read counts
+     * them, ReconcileRunner::openOnDiscogs()): only those that leave the shop
+     * with fewer copies than the listing are open on Discogs. The rest move
+     * from pending to _recordtoko_extra_sold, so the push lowers nothing for
+     * them and the listing stays For Sale. The shop stock and last_qty are
+     * left alone: with the pull off the stock is not the plugin's to set,
+     * and the listing stays unread.
+     */
+    private static function spare_copies_first( int $listing_id, int $product_id, array $listing ): void {
+        if ( 'For Sale' !== (string) ( $listing['status'] ?? '' ) || ! isset( $listing['quantity'] ) ) {
+            return;
+        }
+        $product = wc_get_product( $product_id );
+        $qty     = max( 0, (int) $listing['quantity'] );
+        $stock   = $product ? max( 0, (int) $product->get_stock_quantity() ) : 0;
+        $pending = self::pending( $product_id );
+        $open    = min( $pending, max( 0, $qty - $stock ) );
+        $spared  = $pending - $open;
+        if ( $spared <= 0 ) {
+            return;
+        }
+        self::set_pending( $product_id, $open );
+        update_post_meta( $product_id, '_recordtoko_extra_sold', max( 0, (int) get_post_meta( $product_id, '_recordtoko_extra_sold', true ) ) + $spared );
+        recordtoko_container()['logger']->log( 'RTK-' . $listing_id, 'sync-skip', sprintf(
+            ( $spared === $pending ? 'listing %d left as it is: ' : 'listing %d: ' ) . 'listed from the shop with %d cop%s, Discogs holds %d (%s)',
+            $listing_id, $stock, 1 === $stock ? 'y' : 'ies', $qty,
+            $spared === $pending
+                ? sprintf( '%d shop-side removal%s came from copies that were never on Discogs', $spared, 1 === $spared ? '' : 's' )
+                : sprintf( '%d of the %d shop-side removals came from copies that were never on Discogs', $spared, $pending )
+        ) );
     }
 
     public static function push_price( $product_id ): void {

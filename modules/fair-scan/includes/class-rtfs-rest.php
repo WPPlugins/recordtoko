@@ -140,6 +140,14 @@ final class RTFS_Rest {
 						'default'   => '',
 						'maxLength' => 100,
 					),
+					'price_changed'   => array(
+						'type'    => 'boolean',
+						'default' => false,
+					),
+					'count_changed'   => array(
+						'type'    => 'boolean',
+						'default' => false,
+					),
 					'page'            => array(
 						'type'    => 'integer',
 						'minimum' => 1,
@@ -271,6 +279,8 @@ final class RTFS_Rest {
 					'format'          => (string) $req['format'],
 					'missing_sticker' => (bool) $req['missing_sticker'],
 					'q'               => (string) $req['q'],
+					'price_changed'   => (bool) $req['price_changed'],
+					'count_changed'   => (bool) $req['count_changed'],
 					'page'            => (int) $req['page'],
 					'per_page'        => (int) $req['per_page'],
 				)
