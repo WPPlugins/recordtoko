@@ -86,6 +86,14 @@ function displayName(s, fallback) {
   return s.artist ? `${s.artist} – ${s.title}` : s.title || s.name || fallback;
 }
 
+/** A sleeve thumbnail, or an empty square of the same size so rows line up. */
+function thumb(src) {
+  if (!src) return h('span', { class: 'thumb thumb-empty', 'aria-hidden': 'true' });
+  const img = h('img', { class: 'thumb', src, alt: '', loading: 'lazy', decoding: 'async' });
+  img.addEventListener('error', () => img.replaceWith(h('span', { class: 'thumb thumb-empty', 'aria-hidden': 'true' })));
+  return img;
+}
+
 /** What the queue keeps about a product: enough to show it, nothing more. */
 function slim(s) {
   if (!s) return null;
@@ -268,6 +276,7 @@ async function loadSale() {
 
 function setView(name) {
   view = name;
+  document.body.dataset.view = name; // the scan view lays the camera under the glass controls
   for (const v of ['scan', 'today', 'search', 'stickers']) $(`#view-${v}`).hidden = v !== name;
   for (const tab of document.querySelectorAll('.tab')) tab.setAttribute('aria-selected', String(tab.dataset.view === name));
   if (name === 'scan') startCamera();
@@ -545,6 +554,7 @@ async function renderToday() {
         h(
           'li',
           { class: `row state-${r.state}` },
+          thumb(r.sell.summary && r.sell.summary.image),
           h(
             'div',
             { class: 'row-main' },
@@ -561,7 +571,7 @@ async function renderToday() {
     }
     sections.push(h('section', { class: 'sale' }, head, ul));
   }
-  list.replaceChildren(...(sections.length ? sections : [h('p', { class: 'muted' }, t('todayEmpty'))]));
+  list.replaceChildren(...(sections.length ? sections : [h('p', { class: 'empty' }, t('todayEmpty'))]));
 }
 
 async function retryItem(id) {
@@ -632,8 +642,9 @@ function productRow(s, onclick) {
     h(
       'button',
       { class: 'row', type: 'button', onclick },
-      s.image ? h('img', { src: s.image, alt: '', loading: 'lazy' }) : null,
-      h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, displayName(s, s.code)), h('div', { class: 'row-sub' }, sub))
+      thumb(s.image),
+      h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, displayName(s, s.code)), h('div', { class: 'row-sub' }, sub)),
+      h('span', { class: 'chevron', 'aria-hidden': 'true' })
     )
   );
 }
@@ -669,7 +680,9 @@ async function doSearch(q) {
 
 // ---------------------------------------------------------------- stickers
 
-const stickers = { loaded: false, format: 'LP', missing: true, page: 0, items: [], total: 0, selected: new Set() };
+const stickers = { loaded: false, format: 'LP', missing: true, q: '', page: 0, items: [], total: 0, selected: new Set() };
+let stickerTimer = 0;
+let stickerSeq = 0;
 
 async function loadStickers(reset) {
   if (reset) {
@@ -680,10 +693,12 @@ async function loadStickers(reset) {
   }
   stickers.loaded = true;
   renderStickers();
+  const mine = ++stickerSeq; // a newer search or filter wins over a slower answer
   try {
-    const res = await apiAuth('GET', 'products', {
-      params: { format: stickers.format, missing_sticker: stickers.missing ? '1' : '0', page: stickers.page + 1, per_page: 100 },
-    });
+    const params = { format: stickers.format, missing_sticker: stickers.missing ? '1' : '0', page: stickers.page + 1, per_page: 100 };
+    if (stickers.q.length >= 2) params.q = stickers.q;
+    const res = await apiAuth('GET', 'products', { params });
+    if (mine !== stickerSeq) return;
     if (res.status !== 200 || !res.body || !Array.isArray(res.body.items)) throw new Error(String(res.status));
     stickers.page += 1;
     stickers.items.push(...res.body.items);
@@ -691,6 +706,7 @@ async function loadStickers(reset) {
     res.body.items.forEach((s) => stores.products.put(s));
     renderStickers();
   } catch (e) {
+    if (mine !== stickerSeq) return;
     stickers.loaded = false;
     $('#sticker-list').replaceChildren(h('li', { class: 'muted' }, navigator.onLine ? t('error') : t('needOnline')));
   }
@@ -701,11 +717,11 @@ function renderStickers() {
   $('#only-missing').checked = stickers.missing;
   const ul = $('#sticker-list');
   if (stickers.loaded && stickers.page > 0 && !stickers.items.length) {
-    ul.replaceChildren(h('li', { class: 'muted' }, t('listEmpty')));
+    ul.replaceChildren(h('li', { class: 'empty' }, stickers.q.length >= 2 ? t('noResults') : t('listEmpty')));
   } else {
     ul.replaceChildren(
       ...stickers.items.map((s) => {
-        const box = h('input', { type: 'checkbox', checked: stickers.selected.has(s.id) });
+        const box = h('input', { type: 'checkbox', class: 'select', checked: stickers.selected.has(s.id) });
         box.addEventListener('change', () => {
           if (box.checked) stickers.selected.add(s.id);
           else stickers.selected.delete(s.id);
@@ -714,7 +730,7 @@ function renderStickers() {
         // sticker_price: the price this sticker gets (setting "Price on sticker"); absent without one.
         const sub = [s.catno, (s.formats || []).join(', '), s.sticker_price, s.sticker_printed ? t('printedOn', String(s.sticker_printed).slice(0, 10)) : ''].filter(Boolean).join(' · ');
         const hints = [s.sticker_price_fallback ? t('shopPriceUsed') : '', s.sticker_price_changed ? t('priceChanged', s.sticker_price_printed) : ''].filter(Boolean);
-        return h('li', null, h('label', { class: 'row' }, box, h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, displayName(s, s.code)), h('div', { class: 'row-sub' }, sub), hints.map((x) => h('div', { class: 'row-hint' }, x)))));
+        return h('li', null, h('label', { class: 'row' }, box, thumb(s.image), h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, displayName(s, s.code)), h('div', { class: 'row-sub' }, sub), hints.map((x) => h('div', { class: 'row-hint' }, x)))));
       })
     );
   }
@@ -888,6 +904,18 @@ function bind() {
       loadStickers(true);
     });
   }
+  $('#sticker-q').addEventListener('input', (e) => {
+    clearTimeout(stickerTimer);
+    stickerTimer = setTimeout(() => {
+      const q = e.target.value.trim();
+      if ((q.length >= 2 ? q : '') === (stickers.q.length >= 2 ? stickers.q : '')) {
+        stickers.q = q;
+        return; // one letter more or less below the minimum: same list
+      }
+      stickers.q = q;
+      loadStickers(true);
+    }, 300);
+  });
   $('#only-missing').addEventListener('change', (e) => {
     stickers.missing = e.target.checked;
     loadStickers(true);

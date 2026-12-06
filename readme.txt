@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, qr code
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.7.1
+Stable tag: 0.7.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -235,8 +235,8 @@ Scanning with the laptop's built-in camera works too: click "Start camera" and h
 
 **Printing your first stickers (Stickers tab)**
 
-1. Open the Stickers tab. It lists published records with stock (and stock management), with LP selected and "Only without a sticker" ticked.
-2. Choose "LP", "Singles", "Other" or "All". Untick "Only without a sticker" to also see records that already have one, with the date it was printed and, with a price on stickers, whether the price changed since. The format filter reads a product attribute "Format" (or "Formaat") with the terms `lp`, `7-inch`, `10-inch` and `12-inch`. RecordToko does not create this attribute: without it every filter shows all records. Developers can point it elsewhere with the filters `rtfs_format_taxonomy` and `rtfs_format_groups`.
+1. Open the Stickers tab. It lists published records with stock (and stock management), with LP selected and "Only without a sticker" on.
+2. Choose "LP", "Singles", "Other" or "All", or search by artist, title or number. Switch off "Only without a sticker" to also see records that already have one, with the date it was printed and, with a price on stickers, whether the price changed since. The format filter reads a product attribute "Format" (or "Formaat") with the terms `lp`, `7-inch`, `10-inch` and `12-inch`. RecordToko does not create this attribute: without it every filter shows all records. Developers can point it elsewhere with the filters `rtfs_format_taxonomy` and `rtfs_format_groups`.
 3. Tick records, or tap "Select all". "Load more" shows the next 100. You can print at most 200 stickers at a time.
 4. Tap "Print (…)" and print (see FAQ: printing from a phone or a laptop).
 5. The app asks "Did the stickers come out right? Then they are marked as printed." Tap OK when they did: they leave the "Only without a sticker" list. Tap Cancel when something went wrong: they stay in the list and you simply print them again.
@@ -553,6 +553,9 @@ Maybe: eBay is feasible (with your own free eBay developer keys), Vinted has no 
 
 == Upgrade Notice ==
 
+= 0.7.2 =
+Fair/Shop Scan: a search field and sleeve photos in the Stickers list, and a redesigned app that follows your phone's or computer's light or dark mode.
+
 = 0.7.1 =
 Fair/Shop Scan can print a price on stickers (shop or Discogs price, off by default) and finds records by Discogs number. The Notes line follows Discogs, and a record listed from the shop with more copies than its listing keeps them after a shop sale.
 
@@ -590,6 +593,11 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.7.2 - 2026-12-06 =
+* New: Fair/Shop Scan Stickers has a search field. It finds records the way Search does (artist, title, catalogue number, SKU, Discogs number); the format filter and "Only without a sticker" still apply.
+* New: sleeve photos in the Stickers, Search and Today lists of the app.
+* Changed: the Scanner app has a new look: light or dark following the device, large titles, grouped lists, a floating tab bar over the camera, and the record card as a sheet. On a wide screen (a laptop) the tabs become a sidebar and the record card opens in the middle.
 
 = 0.7.1 - 2026-12-05 =
 * New: "Price on sticker" (WooCommerce → Fair/Shop Scan): no price (default), the shop price as your shop shows it (sale price and tax display included), or the Discogs price, which a customer sees after scanning. With a price the QR code is 13.5 mm and the price is printed large underneath. The Stickers list shows the price each sticker gets, says when a record without a known Discogs price gets the shop price, and marks stickers whose price changed since printing.

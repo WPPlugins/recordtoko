@@ -17,17 +17,18 @@ $rtfs_lang = substr( (string) $config['locale'], 0, 2 );
 <meta name="rtfs-app" content="<?php echo esc_attr( $config['version'] ); ?>">
 <title><?php echo esc_html( $config['i18n']['appName'] ); ?></title>
 <link rel="manifest" href="<?php echo esc_url( RTFS_App::base_path() . 'manifest.json' ); ?>">
-<meta name="theme-color" content="#111111">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="<?php echo esc_attr( $config['i18n']['appName'] ); ?>">
-<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="apple-touch-icon" href="<?php echo esc_url( get_site_icon_url( 180 ) ? get_site_icon_url( 180 ) : RTFS_App::asset_url( 'icon-180.png' ) ); ?>">
 <?php RTFS_App::print_assets( $config ); ?>
 </head>
-<body>
+<body data-view="scan">
 <header class="top">
-	<h1><?php echo esc_html( $config['i18n']['appName'] ); ?></h1>
+	<h1 class="app-name"><?php echo esc_html( $config['i18n']['appName'] ); ?></h1>
 	<span id="net" class="pill pill-off" hidden><?php echo esc_html( $config['i18n']['offline'] ); ?></span>
 	<button id="pending" class="pill pill-wait" type="button" hidden></button>
 	<button id="failed" class="pill pill-bad" type="button" hidden></button>
@@ -55,21 +56,25 @@ $rtfs_lang = substr( (string) $config['locale'], 0, 2 );
 		</div>
 	</section>
 	<section id="view-today" class="view" hidden aria-label="<?php echo esc_attr( $config['i18n']['tabToday'] ); ?>">
+		<h2 class="large-title"><?php echo esc_html( $config['i18n']['tabToday'] ); ?></h2>
 		<div id="today-list"></div>
 	</section>
 	<section id="view-search" class="view" hidden aria-label="<?php echo esc_attr( $config['i18n']['tabSearch'] ); ?>">
+		<h2 class="large-title"><?php echo esc_html( $config['i18n']['tabSearch'] ); ?></h2>
 		<input id="search-q" class="search" type="search" inputmode="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="<?php echo esc_attr( $config['i18n']['searchPlaceholder'] ); ?>">
 		<p id="search-msg" class="muted"></p>
 		<ul id="search-results" class="list"></ul>
 	</section>
 	<section id="view-stickers" class="view" hidden aria-label="<?php echo esc_attr( $config['i18n']['tabStickers'] ); ?>">
-		<div class="filters" role="radiogroup">
+		<h2 class="large-title"><?php echo esc_html( $config['i18n']['tabStickers'] ); ?></h2>
+		<input id="sticker-q" class="search" type="search" inputmode="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="<?php echo esc_attr( $config['i18n']['searchPlaceholder'] ); ?>" aria-label="<?php echo esc_attr( $config['i18n']['tabSearch'] ); ?>">
+		<div class="filters segmented" role="radiogroup">
 			<button type="button" class="chip" data-format="LP"><?php echo esc_html( $config['i18n']['fLP'] ); ?></button>
 			<button type="button" class="chip" data-format="single"><?php echo esc_html( $config['i18n']['fSingle'] ); ?></button>
 			<button type="button" class="chip" data-format="other"><?php echo esc_html( $config['i18n']['fOther'] ); ?></button>
 			<button type="button" class="chip" data-format="all"><?php echo esc_html( $config['i18n']['fAll'] ); ?></button>
 		</div>
-		<label class="check"><input id="only-missing" type="checkbox" checked> <?php echo esc_html( $config['i18n']['onlyMissing'] ); ?></label>
+		<label class="check switch-row"><span><?php echo esc_html( $config['i18n']['onlyMissing'] ); ?></span><input id="only-missing" class="switch" type="checkbox" role="switch" checked></label>
 		<div class="sticker-tools">
 			<button id="select-all" class="btn" type="button"><?php echo esc_html( $config['i18n']['selectAll'] ); ?></button>
 			<span id="sticker-count" class="muted"></span>
@@ -79,14 +84,16 @@ $rtfs_lang = substr( (string) $config['locale'], 0, 2 );
 		<div class="print-bar"><button id="print" class="btn btn-primary btn-wide" type="button" disabled></button></div>
 	</section>
 </main>
-<nav class="tabs">
-	<button type="button" data-view="scan" class="tab"><?php echo esc_html( $config['i18n']['tabScan'] ); ?></button>
-	<button type="button" data-view="today" class="tab"><?php echo esc_html( $config['i18n']['tabToday'] ); ?></button>
-	<button type="button" data-view="search" class="tab"><?php echo esc_html( $config['i18n']['tabSearch'] ); ?></button>
-	<button type="button" data-view="stickers" class="tab"><?php echo esc_html( $config['i18n']['tabStickers'] ); ?></button>
+<nav class="tabs" aria-label="<?php echo esc_attr( $config['i18n']['appName'] ); ?>">
+	<p class="side-name" aria-hidden="true"><?php echo esc_html( $config['i18n']['appName'] ); ?></p>
+	<button type="button" data-view="scan" class="tab"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5M7.5 12h9"/></svg><span><?php echo esc_html( $config['i18n']['tabScan'] ); ?></span></button>
+	<button type="button" data-view="today" class="tab"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span><?php echo esc_html( $config['i18n']['tabToday'] ); ?></span></button>
+	<button type="button" data-view="search" class="tab"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/></svg><span><?php echo esc_html( $config['i18n']['tabSearch'] ); ?></span></button>
+	<button type="button" data-view="stickers" class="tab"><svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h8.5L19 8.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M14 4v3.5a1 1 0 0 0 1 1h4"/><path d="M8 13h3v3H8z"/></svg><span><?php echo esc_html( $config['i18n']['tabStickers'] ); ?></span></button>
 </nav>
 <div id="sheet" class="sheet" hidden>
 	<div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+		<div class="grabber" aria-hidden="true"></div>
 		<div id="sheet-body"></div>
 	</div>
 </div>

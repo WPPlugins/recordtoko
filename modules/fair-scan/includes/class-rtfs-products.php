@@ -217,13 +217,30 @@ function rtfs_product_by_code( string $code ): ?array {
  * example records sold to order only) are not in the crate.
  */
 function rtfs_search( string $q, int $limit = 20 ): array {
+	$out = array();
+	foreach ( rtfs_search_ids( $q, max( 1, min( 50, $limit ) ) ) as $id ) {
+		$product = RTFS_Products::get( (int) $id );
+		if ( $product ) {
+			$out[] = RTFS_Products::summary( $product ) + array( 'sticker_price_fallback' => RTFS_Products::sticker_price_fallback( $product ) );
+		}
+	}
+	return $out;
+}
+
+/**
+ * The ids of the published products a search finds, best match first: the
+ * search tab and the sticker list share this, so both find the same records.
+ *
+ * @return int[]
+ */
+function rtfs_search_ids( string $q, int $limit ): array {
 	global $wpdb;
 	$q     = trim( preg_replace( '/\s+/u', ' ', $q ) );
 	$words = array_slice( array_filter( explode( ' ', $q ), 'strlen' ), 0, 5 );
 	if ( mb_strlen( $q ) < 2 || array() === $words ) {
 		return array();
 	}
-	$limit = max( 1, min( 50, $limit ) );
+	$limit = max( 1, min( 1000, $limit ) );
 	// Digits only, no leading zero: maybe a Discogs listing or release number.
 	// That meta is compared as a string with = (never LIKE); EXISTS instead
 	// of a join adds no rows. A record listed from the shop keeps its own SKU,
@@ -262,22 +279,15 @@ function rtfs_search( string $q, int $limit = 20 ): array {
 		ORDER BY ' . $first . '(p.post_title LIKE %s) DESC, p.post_title ASC
 		LIMIT %d';
 	// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- $sql has only placeholders and is prepared right here; a live search must not be cached (stock changes during a fair).
-	$ids = $wpdb->get_col( $wpdb->prepare( $sql, $args ) );
-	$out = array();
-	foreach ( (array) $ids as $id ) {
-		$product = RTFS_Products::get( (int) $id );
-		if ( $product ) {
-			$out[] = RTFS_Products::summary( $product ) + array( 'sticker_price_fallback' => RTFS_Products::sticker_price_fallback( $product ) );
-		}
-	}
-	return $out;
+	return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare( $sql, $args ) ) );
 }
 
 /**
  * Published products in stock with managed stock, for the sticker list.
  *
  * @param array $args format: 'LP'|'single'|'other'|'all'; missing_sticker: bool;
- *                    page: int ≥ 1; per_page: int ≤ 100.
+ *                    page: int ≥ 1; per_page: int ≤ 100; q: search words (optional,
+ *                    the same search as the Search tab; best match first).
  * @return array{items: array, total: int}
  */
 function rtfs_list( array $args ): array {
@@ -326,20 +336,34 @@ function rtfs_list( array $args ): array {
 			);
 		}
 	}
-	$query = new WP_Query(
-		array(
-			'post_type'      => 'product',
-			'post_status'    => 'publish',
-			'posts_per_page' => $per_page,
-			'paged'          => $page,
-			'orderby'        => 'title',
-			'order'          => 'ASC',
-			'fields'         => 'ids',
-			'meta_query'     => $meta, // phpcs:ignore WordPress.DB.SlowDBQuery
-			'tax_query'      => $tax, // phpcs:ignore WordPress.DB.SlowDBQuery
-			'no_found_rows'  => false,
-		)
+	$query_args = array(
+		'post_type'      => 'product',
+		'post_status'    => 'publish',
+		'posts_per_page' => $per_page,
+		'paged'          => $page,
+		'orderby'        => 'title',
+		'order'          => 'ASC',
+		'fields'         => 'ids',
+		'meta_query'     => $meta, // phpcs:ignore WordPress.DB.SlowDBQuery
+		'tax_query'      => $tax, // phpcs:ignore WordPress.DB.SlowDBQuery
+		'no_found_rows'  => false,
 	);
+	$q = trim( (string) ( $args['q'] ?? '' ) );
+	if ( '' !== $q ) {
+		// The search picks the records, the filters above still apply (format,
+		// in stock, without a sticker); the order stays the search's.
+		$ids = rtfs_search_ids( $q, 1000 ); // more than a sticker sheet ever needs
+		if ( array() === $ids ) {
+			return array(
+				'items' => array(),
+				'total' => 0,
+			);
+		}
+		$query_args['post__in'] = $ids;
+		$query_args['orderby']  = 'post__in';
+		unset( $query_args['order'] );
+	}
+	$query = new WP_Query( $query_args );
 	$items = array();
 	foreach ( $query->posts as $id ) {
 		$product = RTFS_Products::get( (int) $id );

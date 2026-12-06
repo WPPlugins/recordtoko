@@ -296,8 +296,10 @@ final class RTFS_App {
 				'scope'            => '/',
 				'display'          => 'standalone',
 				'orientation'      => 'portrait',
-				'background_color' => '#111111',
-				'theme_color'      => '#111111',
+				// Black like the camera screen the app opens on; the page's own
+				// theme-color metas follow light/dark once it has loaded.
+				'background_color' => '#000000',
+				'theme_color'      => '#000000',
 				'icons'            => $icons,
 			),
 			JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE

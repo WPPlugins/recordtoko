@@ -135,6 +135,11 @@ final class RTFS_Rest {
 						'type'    => 'boolean',
 						'default' => false,
 					),
+					'q'               => array(
+						'type'      => 'string',
+						'default'   => '',
+						'maxLength' => 100,
+					),
 					'page'            => array(
 						'type'    => 'integer',
 						'minimum' => 1,
@@ -265,6 +270,7 @@ final class RTFS_Rest {
 				array(
 					'format'          => (string) $req['format'],
 					'missing_sticker' => (bool) $req['missing_sticker'],
+					'q'               => (string) $req['q'],
 					'page'            => (int) $req['page'],
 					'per_page'        => (int) $req['per_page'],
 				)
