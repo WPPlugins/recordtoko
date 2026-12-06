@@ -316,19 +316,7 @@ final class RTFS_Rest {
 	/** Streams the PDF itself: the REST server would JSON-encode it otherwise. */
 	public static function stickers_pdf( WP_REST_Request $req ) {
 		$ids = array_slice( array_unique( array_map( 'intval', explode( ',', (string) $req['ids'] ) ) ), 0, self::MAX_STICKER );
-		$out = array();
-		foreach ( $ids as $id ) {
-			$product = RTFS_Products::get( $id );
-			if ( ! self::may_use( $product ) ) {
-				continue;
-			}
-			$s     = RTFS_Products::summary( $product );
-			$out[] = array(
-				'url'   => QrUrl::forProduct( home_url( '/' ), $id ),
-				'title' => '' !== $s['artist'] ? $s['artist'] . ' – ' . $s['title'] : $s['title'],
-				'grade' => $s['grade'],
-			);
-		}
+		$out = self::sticker_rows( $ids );
 		if ( array() === $out ) {
 			return new WP_Error( 'not_found', __( 'None of these products exist.', 'recordtoko' ), array( 'status' => 404 ) );
 		}
@@ -342,13 +330,42 @@ final class RTFS_Rest {
 		exit;
 	}
 
+	/**
+	 * What each sticker in stickers.pdf carries, for the products the user
+	 * may use: the QR address, "Artist – Title", the grading and the price of
+	 * the setting "Price on sticker" ('' for none).
+	 *
+	 * @param int[] $ids
+	 */
+	public static function sticker_rows( array $ids ): array {
+		$out = array();
+		foreach ( $ids as $id ) {
+			$product = RTFS_Products::get( $id );
+			if ( ! self::may_use( $product ) ) {
+				continue;
+			}
+			$s     = RTFS_Products::summary( $product );
+			$price = RTFS_Products::sticker_price( $product );
+			$out[] = array(
+				'url'   => QrUrl::forProduct( home_url( '/' ), $id ),
+				'title' => '' !== $s['artist'] ? $s['artist'] . ' – ' . $s['title'] : $s['title'],
+				'grade' => $s['grade'],
+				'price' => null === $price ? '' : $price['text'],
+			);
+		}
+		return $out;
+	}
+
 	public static function stickers_printed( WP_REST_Request $req ) {
 		$now  = current_time( 'mysql' );
 		$done = array();
 		foreach ( array_unique( array_map( 'intval', (array) $req['ids'] ) ) as $id ) {
-			if ( self::may_use( RTFS_Products::get( $id ) ) ) {
+			$product = RTFS_Products::get( $id );
+			if ( self::may_use( $product ) ) {
 				// Plain post meta: a product save would wake RecordToko for nothing.
 				update_post_meta( $id, RTFS_Products::STICKER_META, $now );
+				// The price the sticker carries, so the list can mark it once the price changes.
+				RTFS_Products::remember_sticker_price( $product );
 				$done[] = $id;
 			}
 		}

@@ -86,7 +86,7 @@ class RecordToko_Bulk_Lister {
         if ( 'ok' === $result['outcome'] ) {
             update_post_meta( $product->get_id(), '_recordtoko_listing_id', (string) $result['listing_id'] );
             update_post_meta( $product->get_id(), '_recordtoko_listing_status', 'draft' );
-            RecordToko_Order_Listener::prepare_linked_product( (int) $product->get_id() );
+            RecordToko_Order_Listener::prepare_linked_product( (int) $product->get_id(), (float) $composed['payload']['price'] );
         }
     }
 }

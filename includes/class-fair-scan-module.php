@@ -28,6 +28,9 @@ class RecordToko_Fair_Scan_Module {
     /** Set when the module was switched on but the separate plugin is active. */
     private static $blocked = false;
 
+    /** Set when the separate plugin was running as this request started. */
+    private static $standalone = false;
+
     public static function init(): void {
         // Before the module's own boot (plugins_loaded 20); after every plugin file is read,
         // so the separate plugin's constants exist when it is active.
@@ -46,7 +49,8 @@ class RecordToko_Fair_Scan_Module {
 
     public static function load(): void {
         if ( defined( 'RTFS_VERSION' ) || class_exists( 'RTFS_App', false ) ) {
-            self::$blocked = self::enabled(); // the separate plugin runs (and serves /Q/); never serve the same routes twice
+            self::$standalone = true;
+            self::$blocked    = self::enabled(); // the separate plugin runs (and serves /Q/); never serve the same routes twice
             return;
         }
         if ( ! self::enabled() ) {
@@ -111,10 +115,43 @@ class RecordToko_Fair_Scan_Module {
         update_option( 'rewrite_rules', '' );
     }
 
+    /**
+     * True when the separate plugin "RecordToko Fair Scan" was running as
+     * this request started: the module then stays out, switched on or not.
+     */
+    public static function standalone_active(): bool {
+        return self::$standalone;
+    }
+
+    /**
+     * The notice after the Settings tab has switched the module on. While the
+     * separate plugin runs, the module waits until that plugin is deactivated,
+     * so there is no menu page yet. (save() sets USED in that case too: the
+     * plugin's stickers carry the same /Q/ codes.)
+     *
+     * @return array{type:string,message:string}
+     */
+    public static function switched_on_notice(): array {
+        if ( self::$standalone ) {
+            return array(
+                'type'    => 'warning',
+                'message' => self::standalone_message(),
+            );
+        }
+        return array(
+            'type'    => 'success',
+            'message' => __( 'Fair/Shop Scan is on. Its page, WooCommerce → Fair/Shop Scan, appears in the menu from the next page you open.', 'recordtoko' ),
+        );
+    }
+
     public static function notice_standalone(): void {
         if ( ! self::$blocked || ! current_user_can( 'activate_plugins' ) ) {
             return;
         }
-        echo '<div class="notice notice-warning"><p>' . esc_html__( 'Fair/Shop Scan is switched on in RecordToko, but the separate plugin "RecordToko Fair Scan" is still active, so that plugin keeps running. Deactivate it under Plugins to use the built-in Fair/Shop Scan; your stickers, settings and scan history carry over.', 'recordtoko' ) . '</p></div>';
+        echo '<div class="notice notice-warning"><p>' . esc_html( self::standalone_message() ) . '</p></div>';
+    }
+
+    private static function standalone_message(): string {
+        return __( 'Fair/Shop Scan is switched on in RecordToko, but the separate plugin "RecordToko Fair Scan" is still active, so that plugin keeps running. Deactivate it under Plugins to use the built-in Fair/Shop Scan; your stickers, settings and scan history carry over.', 'recordtoko' );
     }
 }

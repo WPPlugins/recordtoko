@@ -243,10 +243,7 @@ class RecordToko_Admin {
         $scan_was_on = RecordToko_Fair_Scan_Module::enabled();
         RecordToko_Fair_Scan_Module::save( isset( $_POST['recordtoko_fair_scan'] ) );
         if ( ! $scan_was_on && RecordToko_Fair_Scan_Module::enabled() ) {
-            $notices[] = array(
-                'type'    => 'success',
-                'message' => __( 'Fair/Shop Scan is on. Its page, WooCommerce → Fair/Shop Scan, appears in the menu from the next page you open.', 'recordtoko' ),
-            );
+            $notices[] = RecordToko_Fair_Scan_Module::switched_on_notice(); // no menu page while the separate plugin runs
         }
 
         $type = isset( $_POST['recordtoko_price_type'] ) ? sanitize_key( wp_unslash( $_POST['recordtoko_price_type'] ) ) : 'percent';

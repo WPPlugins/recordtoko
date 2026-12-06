@@ -104,7 +104,7 @@ final class RTFS_Strings {
 			'language'        => __( 'Language', 'recordtoko' ),
 
 			// Search screen.
-			'searchPlaceholder' => __( 'Artist, title, cat. no. or SKU', 'recordtoko' ),
+			'searchPlaceholder' => __( 'Artist, title, cat. no., SKU or Discogs number', 'recordtoko' ),
 			'searchMin'       => __( 'Type at least 2 characters.', 'recordtoko' ),
 			'noResults'       => __( 'No results.', 'recordtoko' ),
 			'printSticker'    => __( 'Print sticker', 'recordtoko' ),
@@ -125,6 +125,9 @@ final class RTFS_Strings {
 			'shownOf'         => __( '%1$d of %2$d', 'recordtoko' ),
 			/* translators: %s: date the sticker was printed */
 			'printedOn'       => __( 'sticker %s', 'recordtoko' ),
+			'shopPriceUsed'   => __( 'Discogs price unknown: shop price on the sticker', 'recordtoko' ),
+			/* translators: %s: the price printed on the sticker, for example "€ 17,50" */
+			'priceChanged'    => __( 'Price changed since printing (sticker: %s)', 'recordtoko' ),
 			'printedAsk'      => __( 'Did the stickers come out right? Then they are marked as printed.', 'recordtoko' ),
 			'markedPrinted'   => __( 'Marked as printed', 'recordtoko' ),
 			/* translators: %s: error */

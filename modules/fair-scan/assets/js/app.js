@@ -402,6 +402,8 @@ function showCard(code, s, offline, fromSearch) {
   }
   if (fromSearch && s && !offline) {
     prefetchPdf([s.id]); // ready before the tap, so iOS opens its print sheet at once
+    // Discogs price chosen but unknown for this record: say so, as the Stickers list does.
+    if (s.sticker_price_fallback) body.push(h('p', { class: 'note note-info' }, t('shopPriceUsed')));
     actions.push(h('button', { class: 'btn', type: 'button', onclick: () => printStickers([s.id]) }, t('printSticker')));
   }
   actions.push(close);
@@ -709,8 +711,10 @@ function renderStickers() {
           else stickers.selected.delete(s.id);
           renderStickerCount();
         });
-        const sub = [s.catno, (s.formats || []).join(', '), s.sticker_printed ? t('printedOn', String(s.sticker_printed).slice(0, 10)) : ''].filter(Boolean).join(' · ');
-        return h('li', null, h('label', { class: 'row' }, box, h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, displayName(s, s.code)), h('div', { class: 'row-sub' }, sub))));
+        // sticker_price: the price this sticker gets (setting "Price on sticker"); absent without one.
+        const sub = [s.catno, (s.formats || []).join(', '), s.sticker_price, s.sticker_printed ? t('printedOn', String(s.sticker_printed).slice(0, 10)) : ''].filter(Boolean).join(' · ');
+        const hints = [s.sticker_price_fallback ? t('shopPriceUsed') : '', s.sticker_price_changed ? t('priceChanged', s.sticker_price_printed) : ''].filter(Boolean);
+        return h('li', null, h('label', { class: 'row' }, box, h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, displayName(s, s.code)), h('div', { class: 'row-sub' }, sub), hints.map((x) => h('div', { class: 'row-hint' }, x)))));
       })
     );
   }

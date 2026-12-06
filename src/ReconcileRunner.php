@@ -23,6 +23,12 @@ namespace RecordToko;
  *               empty shop without such a reason (versions up to 0.4 always
  *               put one copy in the shop, so 0 means that copy was taken out
  *               by hand). Then the stock follows Discogs: N − pending.
+ *               A record listed from the shop holding more copies than its
+ *               listing keeps its stock and stays unread until the seller
+ *               raises the quantity on Discogs; its shop-side removals come
+ *               from those extra copies first and are kept apart (extra_sold),
+ *               so a raise past the shop later does not bring them back
+ *               (0.7.1).
  *               Otherwise: drops in N not explained by Discogs sales mean
  *               the seller processed shop sales by hand → reduce pending;
  *               then fix stock to the target when it differs.
@@ -34,7 +40,9 @@ namespace RecordToko;
  *               for sale on Discogs, so it stays for sale in the shop and is
  *               handled as "other". Setting off: see "other".
  *   other     → flag for a human when the shop still holds stock; never
- *               touch it. Bookkeeping (last_qty) is kept current.
+ *               touch it. Bookkeeping (last_qty) is kept current, except
+ *               for a record listed from the shop whose listing holds fewer
+ *               copies than the shop: it stays unread, like For Sale above.
  *
  * Missing pass: a listing the seller DELETED on Discogs never shows up in
  * the inventory, so the loop above would never see it. After the loop every
@@ -48,6 +56,32 @@ namespace RecordToko;
  *
  * Practice mode: no stock writes, no detach; bookkeeping IS updated so the
  * counters stay right. Practice log rows carry " (practice mode)".
+ *
+ * Discogs price (0.7.1): the price of every listing processed here is kept
+ * on its product (DiscogsPriceStore, see DiscogsPrice) where it changed.
+ * That is invisible bookkeeping, so practice mode keeps it current too; a
+ * run that hit the safety brake writes none (an inventory that looks wrong
+ * is no source), and a Sold listing's price is left out: its link is
+ * archived, and that removes the price.
+ *
+ * Notes (0.7.1): the Notes line an import wrote into the description follows
+ * the listing's notes on Discogs (NotesStore, NotesLine): only that line is
+ * replaced, added or removed, and only while it is exactly as RecordToko
+ * left it; a line the seller edited is left alone and logged once. A product
+ * whose notes RecordToko never adopted (imported before 0.7.1) first only
+ * gets the current notes recorded, so the update brings no wave of changes.
+ * Records listed from the shop are left out: their description is the
+ * seller's own. Only Discogs to shop: nothing is ever written to Discogs.
+ * Practice mode: no description writes, the log says what would happen.
+ *
+ * Portions (0.7.1): the per-product follow-up after the run (record details,
+ * Notes lines) writes to at most PORTION products per run, so on a big
+ * shop the catching up after an update stays a bounded piece of work per
+ * run instead of risking max_execution_time. The rest follows in the next
+ * run, which reads the inventory anyway; what is still to do is counted
+ * without writing and named in the summary line. The Discogs price and the
+ * first recording of the notes are plain meta values and are kept for every
+ * product in every run.
  */
 class ReconcileRunner {
     /** Statuses that mean "not for sale right now" while the listing still exists. */
@@ -55,6 +89,8 @@ class ReconcileRunner {
     /** Missing pass brake: more than max(BRAKE_MIN_COUNT, BRAKE_FRACTION × linked) missing = do nothing. */
     private const BRAKE_MIN_COUNT = 25;
     private const BRAKE_FRACTION  = 0.05;
+    /** At most this many products get a follow-up write (record details, Notes line) per run. */
+    public const PORTION = 300;
 
     private DiscogsClient $client;
     private ProductStore $store;
@@ -63,8 +99,12 @@ class ReconcileRunner {
     private bool $offlineMeansSoldOut;
     /** @var array<int,array> For Sale listings of the last run that no product knows (raw inventory objects). */
     private array $newListings = array();
-    /** @var array<int,array> product id => record details from its listing, written after a run without brake. */
-    private array $details = array();
+    /**
+     * @var array<int,array{sku:string,details:array,price:?array,notes:?string}> product id => what its
+     *      listing says, for the follow-up after a run without brake: record details, the Discogs price
+     *      (null: none to keep) and the notes as typed (null: not to follow)
+     */
+    private array $toFollowUp = array();
 
     public function __construct( DiscogsClient $client, ProductStore $store, ChangeLogger $log, bool $practice, bool $offlineMeansSoldOut = false ) {
         $this->client              = $client;
@@ -82,12 +122,19 @@ class ReconcileRunner {
      *   error    of those: could not be checked today, left untouched
      *   brake    true when the missing pass was skipped as a precaution
      *   details  products that got missing record details filled in (0.7.0)
+     *   prices   products whose Discogs price was stored because it changed (0.7.1)
+     *   details_left  products still waiting for details, past this run's
+     *            portion (0.7.1)
+     *   notes    products whose Notes line followed Discogs (in practice mode:
+     *            would have); notes_by_hand: left alone, edited by the seller;
+     *            notes_new: notes recorded for the first time; notes_left:
+     *            waiting past this run's portion (0.7.1)
      */
     public function run( string $username ): array {
-        $sum  = array( 'checked' => 0, 'fixed' => 0, 'attention' => 0, 'unknown' => 0, 'detached' => 0, 'shop_sold_open' => 0, 'missing' => 0, 'gone' => 0, 'error' => 0, 'brake' => false, 'details' => 0 );
+        $sum  = array( 'checked' => 0, 'fixed' => 0, 'attention' => 0, 'unknown' => 0, 'detached' => 0, 'shop_sold_open' => 0, 'missing' => 0, 'gone' => 0, 'error' => 0, 'brake' => false, 'details' => 0, 'prices' => 0, 'details_left' => 0, 'notes' => 0, 'notes_by_hand' => 0, 'notes_new' => 0, 'notes_left' => 0 );
         $seen = array();
         $this->newListings = array();
-        $this->details     = array();
+        $this->toFollowUp  = array();
         foreach ( $this->client->getUserInventory( $username ) as $listing ) {
             $listingId          = (int) ( $listing['id'] ?? 0 );
             $seen[ $listingId ] = true;
@@ -95,7 +142,7 @@ class ReconcileRunner {
         }
         $this->missingPass( $seen, $sum );
         if ( ! $sum['brake'] ) {
-            $sum['details'] = $this->fillDetails();
+            $this->followUp( $sum );
         }
         $this->log->log( '-', 'reconcile', $this->summaryLine( $sum ) );
         return $sum;
@@ -120,23 +167,145 @@ class ReconcileRunner {
     }
 
     /**
-     * Adds the details older products miss (only missing values; see
-     * RecordDetailsStore). Not in practice mode, and not after a run that hit
-     * the safety brake: then nothing in the shop changes.
-     *
-     * @return int products that got at least one detail
+     * The per-product follow-up after a run without brake (never after a
+     * brake: then nothing in the shop changes), in inventory order:
+     *   - the listing's Discogs price where it changed, and the notes of a
+     *     product whose notes RecordToko never adopted: bookkeeping (meta
+     *     only, also in practice mode), for every product in every run;
+     *   - the record details older products miss (only missing values; see
+     *     RecordDetailsStore), not in practice mode;
+     *   - the notes, where they differ from the ones RecordToko adopted (see
+     *     followNotes()).
+     * Of the last two, at most PORTION products get a write (or, in practice
+     * mode, a "would" line); a product that needs both counts once. Past the
+     * portion, what each product still needs is only counted (…_left), never
+     * written.
      */
-    private function fillDetails(): int {
+    private function followUp( array &$sum ): void {
+        $budget = self::PORTION;
+        foreach ( $this->toFollowUp as $productId => $item ) {
+            $productId = (int) $productId;
+            // Bookkeeping first, for every product in every run: two meta values, no product
+            // save, so it never waits for a portion (a sticker needs the Discogs price now).
+            $price = $this->priceToStore( $productId, $item['price'] );
+            if ( null !== $price ) {
+                $this->store->storeDiscogsPrice( $productId, $price['price'], $price['currency'] );
+                $sum['prices']++;
+            }
+            $notes = $this->notesToFollow( $productId, $item['notes'] );
+            if ( null !== $notes && null === $notes['old'] ) {
+                $this->followNotes( $productId, $item['sku'], null, $notes['new'], $sum ); // first round: only recorded
+                $notes = null;
+            }
+            $details = $this->detailsToFill( $productId, $item['details'] );
+            if ( 0 === $details && null === $notes ) {
+                continue;
+            }
+            if ( $budget <= 0 ) {
+                $sum['details_left'] += $details > 0 ? 1 : 0;
+                $sum['notes_left']   += null !== $notes ? 1 : 0;
+                continue;
+            }
+            $budget--;
+            if ( $details > 0 && $this->store->fillRecordDetails( $productId, $item['details'] ) > 0 ) {
+                $sum['details']++;
+            }
+            if ( null !== $notes ) {
+                $this->followNotes( $productId, $item['sku'], $notes['old'], $notes['new'], $sum );
+            }
+        }
+    }
+
+    /**
+     * The notes the follow-up would act on for a product, or null when
+     * there is nothing to do: no notes to follow, or the same as adopted.
+     *
+     * @return array{old:?string,new:string}|null old null: never adopted (first round)
+     */
+    private function notesToFollow( int $productId, ?string $notes ): ?array {
+        if ( null === $notes || ! $this->store instanceof NotesStore ) {
+            return null;
+        }
+        $old = $this->store->adoptedNotes( $productId );
+        if ( null !== $old && NotesLine::same( $old, $notes ) ) {
+            return null;
+        }
+        return array( 'old' => $old, 'new' => $notes );
+    }
+
+    /**
+     * Lets the Notes line of one product follow its notes on Discogs.
+     *
+     *   - Never adopted (first round): only the notes are recorded; the
+     *     description is left as it is.
+     *   - Description still as RecordToko left it: only the Notes segment is
+     *     replaced, added or removed (NotesLine::follow()), then the notes
+     *     are recorded. Practice mode writes neither and logs what would
+     *     happen, so the change is still there when practice mode is off.
+     *   - Edited by the seller: the description stays theirs; one log line,
+     *     and the new notes are recorded so the same change is not logged
+     *     again every day. Nothing is held back here, so the line is the
+     *     same in practice mode. The same happens to a line that still shows
+     *     notes from before an earlier change (the first round only records
+     *     the notes), so the log line does not blame the seller.
+     */
+    private function followNotes( int $productId, string $sku, ?string $old, string $new, array &$sum ): void {
+        if ( null === $old ) {
+            $this->store->storeNotes( $productId, $new );
+            $sum['notes_new']++;
+            return;
+        }
+        $description = NotesLine::follow( $this->store->productDescription( $productId ), $old, $new );
+        if ( null === $description ) {
+            $this->log->log( $sku, 'notes-attention', 'notes changed on Discogs, but the Notes line in the shop description does not match the last notes RecordToko knew (edited in the shop, or not updated since an earlier change) — left as it is' );
+            $this->store->storeNotes( $productId, $new );
+            $sum['notes_by_hand']++;
+            return;
+        }
+        if ( ! $this->practice ) {
+            // Description first: should the notes not get recorded, the next run finds the
+            // new segment and logs it instead of writing anything twice.
+            $this->store->storeDescription( $productId, $description );
+            $this->store->storeNotes( $productId, $new );
+        }
+        if ( '' === trim( $old ) ) {
+            $detail = sprintf( 'notes added on Discogs — Notes line added to the shop description ("%s")', $new );
+        } elseif ( '' === trim( $new ) ) {
+            $detail = sprintf( 'notes removed on Discogs — Notes line removed from the shop description (was "%s")', $old );
+        } else {
+            $detail = sprintf( 'notes changed on Discogs — Notes line in the shop description updated (was "%s", now "%s")', $old, $new );
+        }
+        $this->log->log( $sku, 'notes-update' . ( $this->practice ? ' (practice mode)' : '' ), $detail );
+        $sum['notes']++;
+    }
+
+    /** How many record details the follow-up would add to a product (0 = none, or not now). */
+    private function detailsToFill( int $productId, array $details ): int {
         if ( $this->practice || ! $this->store instanceof RecordDetailsStore ) {
             return 0;
         }
-        $filled = 0;
-        foreach ( $this->details as $productId => $details ) {
-            if ( $this->store->fillRecordDetails( (int) $productId, $details ) > 0 ) {
-                $filled++;
-            }
+        if ( $this->store instanceof RecordDetailsCheck ) {
+            return $this->store->missingRecordDetails( $productId, $details );
         }
-        return $filled;
+        // A store that cannot tell: any usable detail may be missing (fillRecordDetails() adds only those).
+        return count( array_filter( $details ) );
+    }
+
+    /**
+     * The Discogs price the follow-up would store for a product, or null
+     * when it has none to keep or the stored one is the same.
+     *
+     * @param array{price:string,currency:string}|null $price
+     */
+    private function priceToStore( int $productId, ?array $price ): ?array {
+        if ( null === $price || ! $this->store instanceof DiscogsPriceStore ) {
+            return null;
+        }
+        $have = $this->store->storedDiscogsPrice( $productId );
+        if ( (string) ( $have['price'] ?? '' ) === $price['price'] && (string) ( $have['currency'] ?? '' ) === $price['currency'] ) {
+            return null;
+        }
+        return $price;
     }
 
     /**
@@ -180,7 +349,15 @@ class ReconcileRunner {
             return;
         }
         $productId  = (int) $product['id'];
-        $this->details[ $productId ] = self::recordDetails( $listing );
+        $this->toFollowUp[ $productId ] = array(
+            'sku'     => $sku,
+            'details' => self::recordDetails( $listing ),
+            'price'   => 'Sold' !== $status ? DiscogsPrice::fromListing( $listing ) : null,
+            // Notes only for a record whose description an import wrote, while its link
+            // lasts, and only when the data carries them (absent is not empty).
+            'notes'   => 'Sold' !== $status && empty( $product['from_shop'] ) && isset( $listing['comments'] ) && is_scalar( $listing['comments'] )
+                ? NotesText::typed( (string) $listing['comments'] ) : null,
+        );
         $stock      = (int) ( $product['stock'] ?? 0 );
         $posted     = isset( $listing['posted'] ) && '' !== (string) $listing['posted'] ? (string) $listing['posted'] : null;
         $pending    = max( 0, (int) ( $product['pending'] ?? 0 ) );
@@ -249,7 +426,7 @@ class ReconcileRunner {
             ) );
             $sum['attention']++;
         }
-        $this->offlineBookkeeping( $sku, $productId, $product, $status, $qty, $stock, $pending, $lastQty, $posted );
+        $this->offlineBookkeeping( $sku, $productId, $product, $status, $qty, $stock, $pending, $lastQty, $posted, true );
     }
 
     /**
@@ -269,12 +446,28 @@ class ReconcileRunner {
      * read, and on the first sighting the evidence-based pending. Stored
      * before any stock is touched, and the counted order lines are marked
      * only after that, so an interruption never loses evidence.
+     *
+     * $stockKept: the shop stock is left as it is (not set to 0 by the
+     * offline rule). Then a record listed from the shop whose listing holds
+     * fewer copies than the shop (typically the Draft the List tab made, under
+     * review) is not recorded as read: the first read once it is For Sale
+     * keeps the shop's extra copies. Only new shop-side removals are stored,
+     * as sold from those extra copies (see firstRead()).
      */
-    private function offlineBookkeeping( string $sku, int $productId, array $product, string $status, int $qty, int $stock, int $pending, int $lastQty, ?string $posted ): void {
+    private function offlineBookkeeping( string $sku, int $productId, array $product, string $status, int $qty, int $stock, int $pending, int $lastQty, ?string $posted, bool $stockKept = false ): void {
         $fields = array( 'last_qty' => $qty, 'sales_since' => 0 );
         $orders = 0;
         if ( 0 === $lastQty ) {
-            list( $fields['pending'], $orders ) = $this->firstSightingOffline( $sku, $productId, $product, $status, $qty, $stock, $pending, $posted );
+            list( $fields['pending'], $orders, $removals, $unread ) = $this->firstSightingOffline( $sku, $productId, $product, $status, $qty, $stock, $pending, $posted, $stockKept );
+            $extra = $this->extraSold( $product );
+            if ( $unread ) {
+                $fields = $removals > 0 ? array( 'pending' => 0, 'extra_sold' => $extra + $removals ) : array();
+            } elseif ( $extra > 0 ) {
+                $fields['extra_sold'] = 0; // read now: they are counted in pending
+            }
+        }
+        if ( array() === $fields ) {
+            return;
         }
         $this->store->updateSyncState( $productId, $fields );
         if ( $orders > 0 ) {
@@ -292,31 +485,54 @@ class ReconcileRunner {
      * built from evidence only (see evidence()). The stock then follows
      * Discogs, N − pending, up or down. Sold is sold: every piece of
      * evidence stays pending, so those copies never return.
+     *
+     * A record listed from the shop (0.7.1): the listing's copies are some of
+     * the shop's, so only the removals that left the shop with fewer copies
+     * than Discogs holds are pending (openOnDiscogs()); while the shop still
+     * holds more, its stock stays and the listing stays unread. The removals
+     * taken from the extra copies meanwhile are kept as extra_sold and count
+     * again at the read: a quantity raised past the shop's count later (to
+     * the number of copies at listing time, say) does not bring them back.
      */
     private function firstRead( string $sku, int $productId, array $product, int $qty, int $stock, int $pending, ?string $posted, array &$sum ): void {
-        list( $newPending, $orders, $byHand ) = $this->evidence( $productId, $product, $qty, $stock, $pending, $posted );
-        $target = max( 0, $qty - $newPending );
+        list( $removals, $orders, $byHand ) = $this->evidence( $productId, $product, $qty, $stock, $pending, $posted );
+        $extra      = $this->extraSold( $product );
+        $newPending = $this->openOnDiscogs( $product, $removals + $extra, $qty, $stock );
+        $target     = max( 0, $qty - $newPending );
         // A listing made from the shop always starts with one copy on Discogs. With
-        // more copies in the shop and no shop sales to explain the difference, the
-        // shop is right and Discogs is behind: keep the shop stock, ask to raise the
-        // quantity on Discogs, and read again next time (last_qty stays 0).
-        if ( ! empty( $product['from_shop'] ) && 0 === $newPending && $stock > $qty && ! $this->unmanaged( $product ) ) {
+        // more copies in the shop than that, the shop is right and Discogs is behind:
+        // keep the shop stock, ask to raise the quantity on Discogs, and read again
+        // next time (last_qty stays 0). Shop-side removals so far came from the copies
+        // Discogs never held, so none is open there and a push has nothing to lower.
+        if ( $this->shopAhead( $product, $newPending, $qty, $stock ) ) {
+            if ( $removals > 0 ) {
+                // Bookkeeping first, then mark the counted order lines (see below).
+                $this->store->updateSyncState( $productId, array( 'pending' => 0, 'extra_sold' => $extra + $removals ) );
+                if ( $orders > 0 ) {
+                    $this->store->markShopSalesBooked( $productId, $posted );
+                }
+            }
             $this->log->log( $sku, 'reconcile-attention', sprintf(
                 'listed from the shop with %d copies, Discogs holds %d — raise the quantity on Discogs; the shop keeps %d until then',
                 $stock, $qty, $stock
-            ) );
+            ) . ( $removals > 0 ? ' (' . $this->fromExtraCopies( $removals, $removals ) . ': nothing to change there)' : '' ) );
             $sum['attention']++;
             return;
         }
         // Bookkeeping first, then mark the counted order lines, then the stock:
         // whatever interrupts the run, no evidence is lost and nothing counts twice.
-        $this->store->updateSyncState( $productId, array( 'pending' => $newPending, 'last_qty' => $qty, 'sales_since' => 0 ) );
+        $state = array( 'pending' => $newPending, 'last_qty' => $qty, 'sales_since' => 0 );
+        if ( $extra > 0 ) {
+            $state['extra_sold'] = 0; // counted in pending from here on
+        }
+        $this->store->updateSyncState( $productId, $state );
         if ( $orders > 0 ) {
             $this->store->markShopSalesBooked( $productId, $posted );
         }
+        $removals += $extra;
         $detail = sprintf(
             'first read: Discogs %d, shop %d, %s → stock %d',
-            $qty, $stock, $this->why( $newPending, $orders, $byHand ), $target
+            $qty, $stock, $this->firstReadWhy( $newPending, $removals, $orders, $byHand ), $target
         );
         if ( $this->mayNotRaise( $product, $stock, $target ) ) {
             $this->log->log( $sku, 'reconcile-attention', sprintf(
@@ -325,10 +541,60 @@ class ReconcileRunner {
         } elseif ( $target !== $stock ) {
             $this->fix( $sku, $productId, $target, $detail . sprintf( ' (was %d)', $stock ), 'reconcile-init' );
             $sum['fixed']++;
-        } elseif ( $newPending > 0 ) {
+        } elseif ( $removals > 0 ) {
             $this->log->log( $sku, 'reconcile-init', $detail );
         }
         $sum['shop_sold_open'] += $newPending;
+    }
+
+    /**
+     * Shop-side removals of a record listed from the shop that are open on
+     * Discogs (0.7.1). Such a listing starts with one copy, often fewer than
+     * the shop holds: the copies on Discogs are some of the shop's. Removals
+     * (shop sales, hand edits, old orders) first take the copies Discogs never
+     * held; only those that leave the shop with fewer copies than the listing
+     * holds are open there. The shop stock already went down for every one of
+     * them, so nothing sold comes back. Any other record (and one whose stock
+     * is not managed, which reads 0): all removals are open.
+     */
+    private function openOnDiscogs( array $product, int $removals, int $qty, int $stock ): int {
+        if ( empty( $product['from_shop'] ) || $this->unmanaged( $product ) ) {
+            return $removals;
+        }
+        return min( $removals, max( 0, $qty - $stock ) );
+    }
+
+    /**
+     * Shop-side removals of a record listed from the shop that its extra
+     * copies took while the listing was unread (0.7.1, see firstRead()). Only
+     * where openOnDiscogs() tells such removals apart; 0 for any other record.
+     */
+    private function extraSold( array $product ): int {
+        if ( empty( $product['from_shop'] ) || $this->unmanaged( $product ) ) {
+            return 0;
+        }
+        return max( 0, (int) ( $product['extra_sold'] ?? 0 ) );
+    }
+
+    /** A record listed from the shop that still holds more copies than its listing, nothing open: Discogs is behind. */
+    private function shopAhead( array $product, int $open, int $qty, int $stock ): bool {
+        return ! empty( $product['from_shop'] ) && ! $this->unmanaged( $product ) && 0 === $open && $stock > $qty;
+    }
+
+    /** The reason in a first-read log line: why(), or how many removals came from a shop-listed record's extra copies. */
+    private function firstReadWhy( int $open, int $removals, int $orders, int $byHand ): string {
+        if ( $open < $removals ) {
+            return $this->removals( $open ) . ' (listed from the shop: ' . $this->fromExtraCopies( $removals - $open, $removals ) . ')';
+        }
+        return $this->why( $open, $orders, $byHand );
+    }
+
+    /** "1 shop-side removal came …" / "2 of the 3 shop-side removals came …" from copies never on Discogs. */
+    private function fromExtraCopies( int $absorbed, int $removals ): string {
+        $count = $absorbed === $removals
+            ? sprintf( '%d shop-side removal%s', $absorbed, 1 === $absorbed ? '' : 's' )
+            : sprintf( '%d of the %d shop-side removals', $absorbed, $removals );
+        return $count . ' came from copies that were never on Discogs';
     }
 
     /**
@@ -338,17 +604,26 @@ class ReconcileRunner {
      * now, with the quantity, so it still counts when the listing comes back
      * For Sale. The stock is left to the caller's rules.
      *
-     * @return array{0:int,1:int} the new pending, of which from shop orders
+     * A record listed from the shop counts its extra_sold too, unless it stays
+     * unread: $stockKept (see offlineBookkeeping()) and the shop still holds
+     * more copies than the listing.
+     *
+     * @return array{0:int,1:int,2:int,3:bool} the new pending, of which from shop orders,
+     *         the shop-side removals found now, and whether the listing stays unread
      */
-    private function firstSightingOffline( string $sku, int $productId, array $product, string $status, int $qty, int $stock, int $pending, ?string $posted ): array {
-        list( $newPending, $orders, $byHand ) = $this->evidence( $productId, $product, $qty, $stock, $pending, $posted );
-        if ( $newPending > 0 ) {
+    private function firstSightingOffline( string $sku, int $productId, array $product, string $status, int $qty, int $stock, int $pending, ?string $posted, bool $stockKept ): array {
+        list( $removals, $orders, $byHand ) = $this->evidence( $productId, $product, $qty, $stock, $pending, $posted );
+        $total      = $removals + $this->extraSold( $product );
+        $newPending = $this->openOnDiscogs( $product, $total, $qty, $stock );
+        $unread     = $stockKept && $this->shopAhead( $product, $newPending, $qty, $stock );
+        $counted    = $unread ? $removals : $total;
+        if ( $counted > 0 ) {
             $this->log->log( $sku, 'reconcile-init', sprintf(
                 'first read: Discogs %d (%s), shop %d, %s',
-                $qty, $status, $stock, $this->why( $newPending, $orders, $byHand )
+                $qty, $status, $stock, $this->firstReadWhy( $newPending, $counted, $orders, $byHand )
             ) );
         }
-        return array( $newPending, $orders );
+        return array( $newPending, $orders, $removals, $unread );
     }
 
     /**
@@ -511,10 +786,42 @@ class ReconcileRunner {
             return $line . ' — safety brake on, the missing records were left untouched';
         }
         $line .= sprintf( ': %d gone, %d could not be checked', $sum['gone'], $sum['error'] );
-        if ( ! empty( $sum['details'] ) ) {
-            $line .= sprintf( '; record details (condition, cat. no., release) filled in for %d product%s', $sum['details'], 1 === (int) $sum['details'] ? '' : 's' );
-        }
+        $line .= $this->portionPart( 'record details (condition, cat. no., release) filled in for', (int) $sum['details'], (int) $sum['details_left'] );
+        $line .= $this->portionPart( 'Discogs price stored for', (int) $sum['prices'], 0 );
+        $line .= $this->portionPart( 'notes followed from now on for', (int) $sum['notes_new'], 0 );
+        $line .= $this->notesPart( (int) $sum['notes'], (int) $sum['notes_by_hand'], (int) $sum['notes_left'] );
         return $line;
+    }
+
+    /** "; notes updated for 2 products, 1 left alone because …, 5 still to do" — empty when nothing happened. */
+    private function notesPart( int $done, int $byHand, int $left ): string {
+        if ( 0 === $done + $byHand + $left ) {
+            return '';
+        }
+        $part = sprintf(
+            $this->practice ? '; notes would be updated for %s product%s (practice mode)' : '; notes updated for %s product%s',
+            number_format( $done ),
+            1 === $done ? '' : 's'
+        );
+        if ( $byHand > 0 ) {
+            $part .= sprintf( ', %s left alone because the Notes line in the shop does not match the last notes RecordToko knew', number_format( $byHand ) );
+        }
+        if ( $left > 0 ) {
+            $part .= sprintf( ', %s still to do', number_format( $left ) );
+        }
+        return $part;
+    }
+
+    /** "; {what} 300 products, 1,200 still to do" — empty when there is nothing to report. */
+    private function portionPart( string $what, int $done, int $left ): string {
+        if ( 0 === $done && 0 === $left ) {
+            return '';
+        }
+        $part = sprintf( '; %s %s product%s', $what, number_format( $done ), 1 === $done ? '' : 's' );
+        if ( $left > 0 ) {
+            $part .= sprintf( ', %s still to do', number_format( $left ) );
+        }
+        return $part;
     }
 
     /** "1 unreflected shop-side removal" / "2 unreflected shop-side removals". */

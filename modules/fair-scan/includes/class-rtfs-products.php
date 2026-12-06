@@ -1,7 +1,10 @@
 <?php
 /**
  * Product lookups for the app: by QR code, search, and the sticker list.
- * Every result goes through ProductSummary, which never carries a price.
+ * Every result goes through ProductSummary, which never carries a price; only
+ * the sticker list adds the price the sticker gets when the shop chose one
+ * (setting "Price on sticker", 0.7.1). Search, which can print a sticker too,
+ * adds only whether that sticker gets the shop price for want of a Discogs one.
  */
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -9,10 +12,15 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 use RecordToko\FairScan\Code;
 use RecordToko\FairScan\ProductSummary;
+use RecordToko\FairScan\StickerPrice;
 
 final class RTFS_Products {
 	/** Meta key: date the QR sticker was printed (mysql time). */
 	const STICKER_META = '_rtfs_sticker_printed';
+	/** Meta key: the price text on the sticker when it was marked as printed; absent = no price (0.7.1). */
+	const STICKER_PRICE_META = '_rtfs_sticker_price';
+	/** Option: the price on the stickers, StickerPrice::NONE, ::SHOP or ::DISCOGS (0.7.1). */
+	const PRICE_OPTION = 'rtfs_sticker_price';
 
 	/** The product, or null when it does not exist or is in the trash. */
 	public static function get( int $id ): ?WC_Product {
@@ -51,6 +59,115 @@ final class RTFS_Products {
 		$out['sticker_printed'] = '' === $printed ? null : $printed;
 		$out['status']          = (string) $p->get_status();
 		return $out;
+	}
+
+	/** The setting "Price on sticker". */
+	public static function price_mode(): string {
+		return StickerPrice::mode( get_option( self::PRICE_OPTION, StickerPrice::NONE ) );
+	}
+
+	/**
+	 * The price the product's QR sticker gets under the current setting, as
+	 * plain text ("€ 17,50"), or null for none. fallback: the Discogs price
+	 * was chosen but is not known, so the shop price is on it.
+	 *
+	 * @return array{text: string, fallback: bool}|null
+	 */
+	public static function sticker_price( WC_Product $p ): ?array {
+		$mode = self::price_mode();
+		if ( StickerPrice::NONE === $mode ) {
+			return null;
+		}
+		$discogs = null;
+		if ( StickerPrice::DISCOGS === $mode && is_callable( array( 'RecordToko_WC_Product_Store', 'discogs_price' ) ) ) {
+			$discogs = RecordToko_WC_Product_Store::discogs_price( (int) $p->get_id() );
+		}
+		// The price as the shop shows it: sale price and the tax display setting included.
+		// The app's requests are REST requests, in which WooCommerce loads no customer:
+		// a shop that adds tax on top of its prices and geolocates its visitors (or sets
+		// no default location) would then give the price without tax. Without a customer
+		// or location, use the shop's base address, as a Shop-mode order without an
+		// address does.
+		$base = static function ( $location, $tax_class = '', $customer = null ) {
+			if ( ! empty( $customer ) || ! empty( $location ) || ! function_exists( 'WC' ) || empty( WC()->countries ) ) {
+				return $location;
+			}
+			return array(
+				WC()->countries->get_base_country(),
+				WC()->countries->get_base_state(),
+				WC()->countries->get_base_postcode(),
+				WC()->countries->get_base_city(),
+			);
+		};
+		add_filter( 'woocommerce_get_tax_location', $base, 10, 3 );
+		$shop = wc_get_price_to_display( $p );
+		remove_filter( 'woocommerce_get_tax_location', $base, 10 );
+		$pick = StickerPrice::choose( $mode, is_numeric( $shop ) ? (float) $shop : null, $discogs, (string) get_woocommerce_currency() );
+		if ( null === $pick ) {
+			return null;
+		}
+		return array(
+			'text'     => StickerPrice::format( $pick['amount'], self::price_style( $pick['currency'] ) ),
+			'fallback' => $pick['fallback'],
+		);
+	}
+
+	/**
+	 * True when the Discogs price was chosen but is not known, so the sticker
+	 * gets the shop price. For the search card's "Print sticker"; the price is
+	 * only worked out in that mode.
+	 */
+	public static function sticker_price_fallback( WC_Product $p ): bool {
+		if ( StickerPrice::DISCOGS !== self::price_mode() ) {
+			return false;
+		}
+		$price = self::sticker_price( $p );
+		return null !== $price && $price['fallback'];
+	}
+
+	/**
+	 * What the sticker list shows about the price: the price the sticker
+	 * gets now, whether that is the shop price for want of a Discogs price,
+	 * and the price on the last printed sticker when it differs.
+	 */
+	public static function sticker_price_fields( WC_Product $p ): array {
+		$price   = self::sticker_price( $p );
+		$now     = null === $price ? null : $price['text'];
+		$printed = (string) $p->get_meta( self::STICKER_PRICE_META );
+		$changed = StickerPrice::changed( $now, $printed );
+		return array(
+			'sticker_price'          => $now,
+			'sticker_price_fallback' => null !== $price && $price['fallback'],
+			'sticker_price_changed'  => $changed,
+			'sticker_price_printed'  => $changed ? $printed : null,
+		);
+	}
+
+	/**
+	 * Remembers the price the sticker carries now that it is marked as
+	 * printed, so the list can tell when the price changes. Plain post meta,
+	 * like STICKER_META: a product save would wake RecordToko for nothing.
+	 */
+	public static function remember_sticker_price( WC_Product $p ): void {
+		$price = self::sticker_price( $p );
+		if ( null === $price ) {
+			delete_post_meta( (int) $p->get_id(), self::STICKER_PRICE_META );
+		} else {
+			update_post_meta( (int) $p->get_id(), self::STICKER_PRICE_META, $price['text'] );
+		}
+	}
+
+	/** WooCommerce's price settings for wc_price(), for StickerPrice::format(). */
+	private static function price_style( string $currency ): array {
+		return array(
+			'symbol'             => (string) get_woocommerce_currency_symbol( $currency ),
+			'code'               => $currency,
+			'format'             => (string) get_woocommerce_price_format(),
+			'decimals'           => (int) wc_get_price_decimals(),
+			'decimal_separator'  => (string) wc_get_price_decimal_separator(),
+			'thousand_separator' => (string) wc_get_price_thousand_separator(),
+			'trim_zeros'         => (bool) apply_filters( 'woocommerce_price_trim_zeros', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals -- WooCommerce's own filter, as wc_price() applies it.
+		);
 	}
 
 	/**
@@ -94,8 +211,10 @@ function rtfs_product_by_code( string $code ): ?array {
 /**
  * Search on artist/title, SKU and description (catalogue number lives in the
  * "Label: … (catno)" line). Every word must match one of those fields; title
- * hits come first. Published products only: private ones (for example records sold
- * to order only) are not in the crate.
+ * hits come first. A whole number also finds the record whose Discogs listing
+ * or release number is exactly that number, and those records come first;
+ * the fields above can still match it as part of a longer number. Published products only: private ones (for
+ * example records sold to order only) are not in the crate.
  */
 function rtfs_search( string $q, int $limit = 20 ): array {
 	global $wpdb;
@@ -105,22 +224,42 @@ function rtfs_search( string $q, int $limit = 20 ): array {
 		return array();
 	}
 	$limit = max( 1, min( 50, $limit ) );
-	$where = array();
-	$args  = array();
+	// Digits only, no leading zero: maybe a Discogs listing or release number.
+	// That meta is compared as a string with = (never LIKE); EXISTS instead
+	// of a join adds no rows. A record listed from the shop keeps its own SKU,
+	// so RTK-<listing id> does not cover it. The other fields still match with
+	// LIKE, as for any word: 1234567 also finds an imported record of release
+	// 12345678 (its description links to the Discogs release) or a SKU that
+	// contains those digits.
+	$number = preg_match( '/^[1-9]\d{0,11}$/', $q ) ? $q : '';
+	$where  = array();
+	$args   = array();
 	foreach ( $words as $w ) {
-		$like    = '%' . $wpdb->esc_like( $w ) . '%';
-		$where[] = '(p.post_title LIKE %s OR sku.meta_value LIKE %s OR catno.meta_value LIKE %s OR p.post_content LIKE %s)';
+		$like  = '%' . $wpdb->esc_like( $w ) . '%';
+		$match = 'p.post_title LIKE %s OR sku.meta_value LIKE %s OR catno.meta_value LIKE %s OR p.post_content LIKE %s';
 		array_push( $args, $like, $like, $like, $like );
+		if ( '' !== $number ) {
+			$match .= " OR EXISTS (SELECT 1 FROM {$wpdb->postmeta} dn WHERE dn.post_id = p.ID AND dn.meta_key IN ('_recordtoko_listing_id', '_recordtoko_release_id') AND dn.meta_value = %s)";
+			$args[] = $number;
+		}
+		$where[] = '(' . $match . ')';
+	}
+	// An exact listing or release number hit first: a short number can match
+	// many titles (a year), which would push the record itself past the limit.
+	$first = '';
+	if ( '' !== $number ) {
+		$first  = "EXISTS (SELECT 1 FROM {$wpdb->postmeta} dx WHERE dx.post_id = p.ID AND dx.meta_key IN ('_recordtoko_listing_id', '_recordtoko_release_id') AND dx.meta_value = %s) DESC, ";
+		$args[] = $number;
 	}
 	$args[] = '%' . $wpdb->esc_like( $q ) . '%';
 	$args[] = $limit;
-	// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $where holds only placeholders.
+	// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- $where holds only placeholders and table names.
 	$sql = "SELECT p.ID FROM {$wpdb->posts} p
 		LEFT JOIN {$wpdb->postmeta} sku ON sku.post_id = p.ID AND sku.meta_key = '_sku'
 		LEFT JOIN {$wpdb->postmeta} catno ON catno.post_id = p.ID AND catno.meta_key = '_recordtoko_catno'
 		WHERE p.post_type = 'product' AND p.post_status = 'publish'
 		AND " . implode( ' AND ', $where ) . '
-		ORDER BY (p.post_title LIKE %s) DESC, p.post_title ASC
+		ORDER BY ' . $first . '(p.post_title LIKE %s) DESC, p.post_title ASC
 		LIMIT %d';
 	// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- $sql has only placeholders and is prepared right here; a live search must not be cached (stock changes during a fair).
 	$ids = $wpdb->get_col( $wpdb->prepare( $sql, $args ) );
@@ -128,7 +267,7 @@ function rtfs_search( string $q, int $limit = 20 ): array {
 	foreach ( (array) $ids as $id ) {
 		$product = RTFS_Products::get( (int) $id );
 		if ( $product ) {
-			$out[] = RTFS_Products::summary( $product );
+			$out[] = RTFS_Products::summary( $product ) + array( 'sticker_price_fallback' => RTFS_Products::sticker_price_fallback( $product ) );
 		}
 	}
 	return $out;
@@ -205,7 +344,7 @@ function rtfs_list( array $args ): array {
 	foreach ( $query->posts as $id ) {
 		$product = RTFS_Products::get( (int) $id );
 		if ( $product ) {
-			$items[] = RTFS_Products::summary( $product );
+			$items[] = RTFS_Products::summary( $product ) + RTFS_Products::sticker_price_fields( $product );
 		}
 	}
 	return array(

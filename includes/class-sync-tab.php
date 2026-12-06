@@ -43,6 +43,8 @@ class RecordToko_Sync_Tab {
         'auto-import',
         'migration-fix',
         'migration-review',
+        'notes-update',
+        'notes-attention',
     );
 
     /** Maximum number of products shown in the "Unreflected shop sales" table. */

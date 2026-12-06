@@ -1,7 +1,8 @@
 <?php
 /**
  * WooCommerce → Fair/Shop Scan: the mode (Fair: stock only; Shop: each scan
- * is also a completed order), the app address and the link to the app.
+ * is also a completed order), the app address, the price on the stickers and
+ * the link to the app.
  */
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -49,6 +50,15 @@ final class RTFS_Settings {
 				'sanitize_callback' => array( __CLASS__, 'sanitize_slug' ),
 			)
 		);
+		register_setting(
+			self::GROUP,
+			RTFS_Products::PRICE_OPTION,
+			array(
+				'type'              => 'string',
+				'default'           => \RecordToko\FairScan\StickerPrice::NONE,
+				'sanitize_callback' => array( __CLASS__, 'sanitize_price_mode' ),
+			)
+		);
 	}
 
 	public static function capability(): string {
@@ -57,6 +67,11 @@ final class RTFS_Settings {
 
 	public static function sanitize_flag( $value ): string {
 		return '1' === (string) $value ? '1' : '0';
+	}
+
+	/** Strict: one of the three choices, anything else is "no price". */
+	public static function sanitize_price_mode( $value ): string {
+		return \RecordToko\FairScan\StickerPrice::mode( $value );
 	}
 
 	/**
@@ -140,9 +155,10 @@ final class RTFS_Settings {
 		if ( ! current_user_can( 'manage_woocommerce' ) ) {
 			return;
 		}
-		$url  = self::app_url();
-		$shop = RTFS_Sales::order_mode();
-		$rtk  = RTFS_App::recordtoko_state();
+		$url   = self::app_url();
+		$shop  = RTFS_Sales::order_mode();
+		$rtk   = RTFS_App::recordtoko_state();
+		$price = RTFS_Products::price_mode();
 		?>
 		<div class="wrap">
 			<h1><?php esc_html_e( 'Fair/Shop Scan', 'recordtoko' ); ?></h1>
@@ -197,6 +213,27 @@ final class RTFS_Settings {
 						<td>
 							<code><?php echo esc_html( home_url( '/' ) ); ?></code><input type="text" id="rtfs-slug" name="<?php echo esc_attr( RTFS_App::SLUG_OPTION ); ?>" value="<?php echo esc_attr( RTFS_App::slug() ); ?>" class="regular-text" style="max-width:14em" pattern="[a-z0-9][a-z0-9\-]{1,38}[a-z0-9]" /><code>/</code>
 							<p class="description"><?php esc_html_e( 'Default: scanner. After a change, phones that installed the app at the old address are sent to the new one; install it again there when convenient.', 'recordtoko' ); ?></p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Price on sticker', 'recordtoko' ); ?></th>
+						<td>
+							<fieldset>
+								<legend class="screen-reader-text"><?php esc_html_e( 'Price on sticker', 'recordtoko' ); ?></legend>
+								<label>
+									<input type="radio" name="<?php echo esc_attr( RTFS_Products::PRICE_OPTION ); ?>" value="<?php echo esc_attr( \RecordToko\FairScan\StickerPrice::NONE ); ?>" <?php checked( \RecordToko\FairScan\StickerPrice::NONE, $price ); ?> />
+									<strong><?php esc_html_e( 'No price', 'recordtoko' ); ?></strong> — <?php esc_html_e( 'the sticker carries the QR code, "Artist – Title" and the grading only.', 'recordtoko' ); ?>
+								</label><br />
+								<label>
+									<input type="radio" name="<?php echo esc_attr( RTFS_Products::PRICE_OPTION ); ?>" value="<?php echo esc_attr( \RecordToko\FairScan\StickerPrice::SHOP ); ?>" <?php checked( \RecordToko\FairScan\StickerPrice::SHOP, $price ); ?> />
+									<strong><?php esc_html_e( 'Shop price', 'recordtoko' ); ?></strong> — <?php esc_html_e( 'the price your shop shows for the record, sale price and tax display included.', 'recordtoko' ); ?>
+								</label><br />
+								<label>
+									<input type="radio" name="<?php echo esc_attr( RTFS_Products::PRICE_OPTION ); ?>" value="<?php echo esc_attr( \RecordToko\FairScan\StickerPrice::DISCOGS ); ?>" <?php checked( \RecordToko\FairScan\StickerPrice::DISCOGS, $price ); ?> />
+									<strong><?php esc_html_e( 'Discogs price', 'recordtoko' ); ?></strong> — <?php esc_html_e( 'the price of the record\'s Discogs listing, which is what a customer sees after scanning the sticker. A record without a known Discogs price gets the shop price; the Stickers list in the app says so.', 'recordtoko' ); ?>
+								</label>
+							</fieldset>
+							<p class="description"><?php esc_html_e( 'With a price, the QR code is a little smaller and the price is printed large underneath. A printed price does not change with the shop: the Stickers list in the app shows the price each sticker gets and marks the stickers whose price changed since you confirmed printing them.', 'recordtoko' ); ?></p>
 						</td>
 					</tr>
 					<tr>

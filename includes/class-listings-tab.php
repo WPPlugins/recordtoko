@@ -221,7 +221,7 @@ class RecordToko_Listings_Tab {
             if ( 'ok' === $result['outcome'] ) {
                 update_post_meta( $product_id, '_recordtoko_listing_id', (int) $result['listing_id'] );
                 update_post_meta( $product_id, '_recordtoko_listing_status', 'draft' );
-                RecordToko_Order_Listener::prepare_linked_product( $product_id );
+                RecordToko_Order_Listener::prepare_linked_product( $product_id, (float) $composed['payload']['price'] );
                 $created++;
             } elseif ( 'practice' === $result['outcome'] ) {
                 $practice++;

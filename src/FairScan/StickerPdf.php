@@ -11,7 +11,10 @@ use RecordToko_Vendor_FPDF as FPDF; // RecordToko's prefixed copy (modules/fair-
  *
  * Content is deliberately minimal: the QR code, a tiny "Artist – Title" so a
  * stack of stickers can be matched to the right sleeves, and the Discogs
- * grading as "media / sleeve". Never a price.
+ * grading as "media / sleeve". A price only when the shop chose one on the
+ * Fair/Shop Scan settings page (0.7.1, see StickerPrice): that sticker gets
+ * layout B, with a smaller QR and the price large on a line of its own.
+ * Without a price the sticker is exactly as before.
  */
 final class StickerPdf {
 	public const PAGE_W  = 29.0;  // mm, across the roll
@@ -28,6 +31,15 @@ final class StickerPdf {
 	public const TITLE_BASELINE = 20.2; // mm from the top
 	public const GRADE_BASELINE = 22.4; // mm from the top
 
+	// Layout B, for a sticker with a price (0.7.1; proof print 04-12 approved):
+	// title and grade keep their size, the price is set larger underneath.
+	public const PRICED_QR_SIZE        = 13.5; // mm, without quiet zone
+	public const PRICED_QR_TOP         = 2.0;  // mm
+	public const PRICED_TITLE_BASELINE = 17.6; // mm from the top
+	public const PRICED_GRADE_BASELINE = 19.8; // mm from the top
+	public const PRICE_PT              = 8.5;
+	public const PRICE_BASELINE        = 23.0; // mm from the top: 3 mm feed margin left
+
 	/** Windows-1252 bytes for the code points 0x80–0x9F that differ from Latin-1. */
 	private const WIN1252 = array(
 		0x20AC => "\x80", 0x201A => "\x82", 0x0192 => "\x83", 0x201E => "\x84", 0x2026 => "\x85",
@@ -39,7 +51,9 @@ final class StickerPdf {
 	);
 
 	/**
-	 * @param array<int, array{url: string, title: string, grade?: string}> $stickers
+	 * @param array<int, array{url: string, title: string, grade?: string, price?: string}> $stickers
+	 *        price: the price as plain text ("€ 17,50", see StickerPrice::format()); a
+	 *        non-empty price gives that sticker layout B, without one it keeps the old layout
 	 * @return string PDF bytes
 	 */
 	public static function render( array $stickers ): string {
@@ -54,14 +68,20 @@ final class StickerPdf {
 		$pdf->SetFillColor( 0, 0, 0 );
 		$pdf->SetTextColor( 0, 0, 0 );
 		foreach ( $stickers as $s ) {
+			$price  = self::toWin1252( trim( (string) ( $s['price'] ?? '' ) ) );
+			$priced = '' !== $price;
 			$pdf->AddPage();
-			self::drawQr( $pdf, (string) $s['url'] );
+			self::drawQr( $pdf, (string) $s['url'], $priced ? self::PRICED_QR_SIZE : self::QR_SIZE, $priced ? self::PRICED_QR_TOP : self::QR_TOP );
 			$pdf->SetFont( 'Helvetica', self::FONT_STYLE, self::TITLE_PT );
-			self::centredText( $pdf, self::fitTitle( (string) $s['title'] ), self::TITLE_BASELINE );
+			self::centredText( $pdf, self::fitTitle( (string) $s['title'] ), $priced ? self::PRICED_TITLE_BASELINE : self::TITLE_BASELINE );
 			$grade = self::toWin1252( trim( (string) ( $s['grade'] ?? '' ) ) );
 			if ( '' !== $grade ) {
 				$pdf->SetFont( 'Helvetica', self::FONT_STYLE, self::GRADE_PT );
-				self::centredText( $pdf, self::cut( $grade, self::GRADE_PT ), self::GRADE_BASELINE );
+				self::centredText( $pdf, self::cut( $grade, self::GRADE_PT ), $priced ? self::PRICED_GRADE_BASELINE : self::GRADE_BASELINE );
+			}
+			if ( $priced ) {
+				$pdf->SetFont( 'Helvetica', self::FONT_STYLE, self::PRICE_PT );
+				self::centredText( $pdf, self::cut( $price, self::PRICE_PT ), self::PRICE_BASELINE );
 			}
 		}
 		return $pdf->Output( 'S' );
@@ -135,11 +155,11 @@ final class StickerPdf {
 	 * anti-aliasing seams between neighbouring rows, which separate
 	 * rectangles show as white hairlines in viewers and on some printers.
 	 */
-	private static function drawQr( FPDF $pdf, string $url ): void {
+	private static function drawQr( FPDF $pdf, string $url, float $size, float $top ): void {
 		$matrix = self::matrix( $url );
 		$n      = $matrix->size();
-		$module = self::QR_SIZE / $n;
-		$left   = ( self::PAGE_W - self::QR_SIZE ) / 2;
+		$module = $size / $n;
+		$left   = ( self::PAGE_W - $size ) / 2;
 		$rects  = array();
 		for ( $y = 0; $y < $n; $y++ ) {
 			$x = 0;
@@ -152,7 +172,7 @@ final class StickerPdf {
 				while ( $x < $n && $matrix->check( $x, $y ) ) {
 					$x++;
 				}
-				$rects[] = array( $left + $start * $module, self::QR_TOP + $y * $module, ( $x - $start ) * $module, $module );
+				$rects[] = array( $left + $start * $module, $top + $y * $module, ( $x - $start ) * $module, $module );
 			}
 		}
 		$pdf->fillRects( $rects );

@@ -59,6 +59,9 @@ function recordtoko_uninstall_site() {
 		delete_post_meta_by_key( '_rtfs_sticker_printed' );
 		delete_metadata( 'user', 0, 'rtfs_locale', '', true );
 	}
+	// The price on the stickers (0.7.1) is the module's own; the separate plugin never reads it.
+	delete_option( 'rtfs_sticker_price' );
+	delete_post_meta_by_key( '_rtfs_sticker_price' );
 
 	// Other caches and counters (value and timeout rows): Discogs orders, price
 	// suggestions, release search, the Fair/Shop Scan brake.

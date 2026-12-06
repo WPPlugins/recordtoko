@@ -165,7 +165,9 @@ class RecordToko_Order_Listener {
      *  - Copies coming back (negative) leave the pending of the listing the
      *    line was booked for (_recordtoko_booked_listing) — only if that is
      *    still the product's link; a line booked for an archived link gives
-     *    nothing back to the new one.
+     *    nothing back to the new one. What pending cannot give back comes off
+     *    _recordtoko_extra_sold (sales from a shop-listed record's extra
+     *    copies, 0.7.1).
      *  - A line WooCommerce took stock out for before this version, which the
      *    listener never booked (_recordtoko_legacy, see mark_legacy_lines()),
      *    is left alone in every hook: the first read counts it
@@ -216,7 +218,16 @@ class RecordToko_Order_Listener {
                 $item->update_meta_data( '_recordtoko_booked_listing', $owner );
             }
             if ( $listing > 0 && $owner === $listing ) {
-                self::set_pending( $product_id, self::pending( $product_id ) + $delta );
+                $pending = self::pending( $product_id );
+                self::set_pending( $product_id, $pending + $delta );
+                // More copies back than are open: the rest were sales the first read took
+                // from the extra copies of a record listed from the shop (extra_sold, 0.7.1).
+                // They are not sold any more, so they must not count at a later read.
+                $rest  = -$delta - $pending;
+                $extra = max( 0, (int) get_post_meta( $product_id, '_recordtoko_extra_sold', true ) );
+                if ( $rest > 0 && $extra > 0 ) {
+                    update_post_meta( $product_id, '_recordtoko_extra_sold', max( 0, $extra - $rest ) );
+                }
                 self::remember_stock( $product );
             }
         }
@@ -288,11 +299,21 @@ class RecordToko_Order_Listener {
      * lister): it needs managed stock (an unmanaged stock always reads 0, so
      * the reconcile could never follow Discogs) and a fresh baseline, so the
      * first hand edit after listing is booked against today's stock.
+     *
+     * $listed_price: the price the listing was created with (0.7.1). It is
+     * the Discogs price until the reconcile reads the listing (currency
+     * unknown until then), so a sticker printed right after listing can
+     * show it.
      */
-    public static function prepare_linked_product( int $product_id ): void {
+    public static function prepare_linked_product( int $product_id, ?float $listed_price = null ): void {
         $product = wc_get_product( $product_id );
         if ( ! $product ) {
             return;
+        }
+        $price = null !== $listed_price ? \RecordToko\DiscogsPrice::normalize( $listed_price, null ) : null;
+        if ( null !== $price ) {
+            update_post_meta( $product_id, '_recordtoko_discogs_price', $price['price'] );
+            update_post_meta( $product_id, '_recordtoko_discogs_currency', '' );
         }
         if ( ! $product->get_manage_stock() ) {
             // The List tab only offers unmanaged products marked in stock: that is one copy.
@@ -325,8 +346,12 @@ class RecordToko_Order_Listener {
             '_recordtoko_last_qty',
             '_recordtoko_sales_since',
             '_recordtoko_took_since',
+            '_recordtoko_extra_sold',
             '_recordtoko_last_shop_stock',
             '_recordtoko_last_pushed_price',
+            RecordToko_WC_Product_Store::DISCOGS_PRICE_META,
+            RecordToko_WC_Product_Store::DISCOGS_CURRENCY_META,
+            RecordToko_WC_Product_Store::NOTES_META,
         ) ) ) );
     }
 
@@ -783,7 +808,15 @@ class RecordToko_Order_Listener {
         $stock   = $product ? (int) $product->get_stock_quantity() : 0;
         $copies  = self::copies( $product_id );
         if ( 1 !== $copies || self::pending( $product_id ) > 0 || $stock <= 0 ) {
-            if ( $copies > 1 && $stock > 0 ) {
+            if ( 0 === $copies && $stock > 0 ) {
+                // Never read (a record listed from the shop that holds more copies than its
+                // listing, or Discogs → shop sync off): what it holds is not known, so it is
+                // not put back on sale. A shop sale of such a record usually left it For Sale.
+                $c['logger']->log( 'RTK-' . $listing_id, 'sync-skip', sprintf(
+                    'listing %d left as it is: RecordToko has not read its quantity on Discogs yet, the shop has %d for sale now — if it is offline on Discogs, put it back by hand with the right quantity',
+                    $listing_id, $stock
+                ) );
+            } elseif ( $copies > 1 && $stock > 0 ) {
                 $c['logger']->log( 'RTK-' . $listing_id, 'sync-skip', sprintf(
                     'listing %d not put back on sale automatically: it held %d copies on Discogs, the shop has %d for sale now — if it is offline on Discogs, put it back by hand with the right quantity',
                     $listing_id, $copies, $stock
@@ -839,6 +872,12 @@ class RecordToko_Order_Listener {
                 $c['logger']->log( 'RTK-' . $listing_id, 'sync-skip', sprintf( 'listing %d could not be read before the push — tried again in 15 minutes', $listing_id ) );
                 return;
             }
+            if ( self::pending( $product_id ) <= 0 ) {
+                // The first read found nothing open on Discogs: a record listed from the
+                // shop whose sale came from copies its listing never held (the reconcile
+                // logged it). Discogs stays as it is.
+                return;
+            }
             if ( 1 === self::copies( $product_id ) ) {
                 self::push_pause( $listing_id, $product_id );
                 return;
@@ -888,6 +927,8 @@ class RecordToko_Order_Listener {
      * now, before a shop sale is pushed for it: the push then works from the
      * real number of copies and from pending with the old shop sales in it,
      * and the daily first read does not happen later on top of the push.
+     * A record listed from the shop that holds more copies than its listing
+     * stays unread, and its sale is then not open on Discogs (0.7.1).
      *
      * Only when Discogs → shop sync is on: with it off, the shop stock is not
      * the plugin's to set, and the push works with the copies unknown.
@@ -939,6 +980,11 @@ class RecordToko_Order_Listener {
             }
             if ( 'ok' === $r ) {
                 $product->update_meta_data( '_recordtoko_last_pushed_price', (string) $price );
+                // The listing's price on Discogs is the pushed one now (its currency stays).
+                $discogs = \RecordToko\DiscogsPrice::normalize( $price, null );
+                if ( null !== $discogs ) {
+                    $product->update_meta_data( RecordToko_WC_Product_Store::DISCOGS_PRICE_META, $discogs['price'] );
+                }
                 $product->save();
             }
         } finally {

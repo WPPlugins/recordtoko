@@ -8,14 +8,122 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *   _recordtoko_pending         shop-side removals not yet reflected on Discogs
  *   _recordtoko_last_qty        Discogs quantity last read for the listing
  *   _recordtoko_sales_since     Discogs sales applied since the last reconcile
+ *   _recordtoko_extra_sold      shop-side removals of a record listed from the
+ *                               shop that came from copies its unread listing
+ *                               never held (0.7.1; removed with the link)
  *   _recordtoko_last_shop_stock stock as last written by this plugin, so the
  *                               order listener can tell a manual edit apart
  *   _recordtoko_listing_history JSON list of archived links {listing_id, detached_at}
  *   _recordtoko_listing_status  'draft'/'for_sale', written by the List tab only:
  *                               marks a record the seller listed from the shop
  *                               (read here, never written)
+ *   _recordtoko_discogs_price   the listing's price on Discogs, "17.50" (0.7.1)
+ *   _recordtoko_discogs_currency its Discogs currency, "EUR"; '' when unknown
+ *                               (both: see \RecordToko\DiscogsPrice and
+ *                               discogs_price(); removed with the link)
+ *   _recordtoko_notes           the listing notes (as typed) RecordToko last
+ *                               adopted into the description's Notes line;
+ *                               absent = never adopted (0.7.1, see NotesStore;
+ *                               removed with the link)
  */
-class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordToko\RecordDetailsStore {
+class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordToko\RecordDetailsStore, \RecordToko\RecordDetailsCheck, \RecordToko\DiscogsPriceStore, \RecordToko\NotesStore {
+    /** The listing's price on Discogs and its currency (0.7.1). */
+    const DISCOGS_PRICE_META    = '_recordtoko_discogs_price';
+    const DISCOGS_CURRENCY_META = '_recordtoko_discogs_currency';
+
+    /**
+     * The price of the product's Discogs listing, for Fair/Shop Scan's
+     * stickers (0.7.1): the stored Discogs price while the product is linked
+     * to a listing, for a record listed from the shop that RecordToko has
+     * not read back yet the price the shop last pushed or listed it with,
+     * otherwise null (no listing linked any more, or no price known). See
+     * \RecordToko\DiscogsPrice::resolve() for the rules.
+     *
+     * @return array{amount:float,currency:string,source:string}|null
+     *   amount   the price as a number, e.g. 17.5
+     *   currency ISO code: the Discogs currency ('' = unknown) for source
+     *            'discogs', the shop currency for 'last_pushed' and 'target'
+     *   source   'discogs' | 'last_pushed' | 'target'
+     */
+    public static function discogs_price( int $product_id ): ?array {
+        if ( $product_id <= 0 ) {
+            return null;
+        }
+        return \RecordToko\DiscogsPrice::resolve(
+            array(
+                'listing_id'        => get_post_meta( $product_id, '_recordtoko_listing_id', true ),
+                'discogs_price'     => get_post_meta( $product_id, self::DISCOGS_PRICE_META, true ),
+                'discogs_currency'  => get_post_meta( $product_id, self::DISCOGS_CURRENCY_META, true ),
+                'listing_status'    => get_post_meta( $product_id, '_recordtoko_listing_status', true ),
+                'last_pushed_price' => get_post_meta( $product_id, '_recordtoko_last_pushed_price', true ),
+                'target_price'      => get_post_meta( $product_id, '_recordtoko_target_price', true ),
+            ),
+            function_exists( 'get_woocommerce_currency' ) ? (string) get_woocommerce_currency() : ''
+        );
+    }
+
+    public function storedDiscogsPrice( int $id ): array {
+        return array(
+            'price'    => (string) get_post_meta( $id, self::DISCOGS_PRICE_META, true ),
+            'currency' => (string) get_post_meta( $id, self::DISCOGS_CURRENCY_META, true ),
+        );
+    }
+
+    /**
+     * Plain post meta, like fillRecordDetails(): no product save, so nothing
+     * is pushed to Discogs and the product's modified date stays.
+     */
+    public function storeDiscogsPrice( int $id, string $price, string $currency ): void {
+        update_post_meta( $id, self::DISCOGS_PRICE_META, $price );
+        update_post_meta( $id, self::DISCOGS_CURRENCY_META, $currency );
+    }
+
+    /** The notes RecordToko last adopted into the description (0.7.1). */
+    const NOTES_META = '_recordtoko_notes';
+
+    public function adoptedNotes( int $id ): ?string {
+        return metadata_exists( 'post', $id, self::NOTES_META ) ? (string) get_post_meta( $id, self::NOTES_META, true ) : null;
+    }
+
+    /** Plain post meta: no product save, nothing pushed. Notes may hold backslashes, hence wp_slash(). */
+    public function storeNotes( int $id, string $notes ): void {
+        update_post_meta( $id, self::NOTES_META, wp_slash( $notes ) );
+    }
+
+    public function productDescription( int $id ): string {
+        return (string) get_post_field( 'post_content', $id, 'raw' );
+    }
+
+    /**
+     * Only the post content is written, through wp_update_post(): the
+     * caches are cleared and other plugins hear about the new text, while
+     * the title and short description are saved exactly as they are.
+     *
+     * Not through the product object: WooCommerce would pass all three
+     * fields unslashed (backslashes lost), and the reconcile runs from cron,
+     * where no user may post unfiltered HTML, so kses would strip the
+     * seller's own embeds (an <iframe>, a <script>) from the description for
+     * good. kses is off for this one write only; the only new text in it is
+     * the escaped notes (see NotesLine). The order listener stays muted, so
+     * nothing is pushed to Discogs.
+     */
+    public function storeDescription( int $id, string $description ): void {
+        $kses = false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' );
+        if ( $kses ) {
+            kses_remove_filters();
+        }
+        RecordToko_Order_Listener::$suppress = true;
+        try {
+            // wp_update_post() unslashes what it gets, so it gets slashed data.
+            wp_update_post( wp_slash( array( 'ID' => $id, 'post_content' => $description ) ) );
+        } finally {
+            RecordToko_Order_Listener::$suppress = false;
+            if ( $kses ) {
+                kses_init_filters();
+            }
+        }
+    }
+
     /** Record details per field (see fillRecordDetails()). */
     const DETAIL_META = array(
         'release_id'       => '_recordtoko_release_id',
@@ -29,7 +137,21 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
      * nothing is pushed to Discogs and no other plugin wakes up for it.
      */
     public function fillRecordDetails( int $id, array $details ): int {
-        $added = 0;
+        $add = $this->details_to_add( $id, $details );
+        foreach ( $add as $meta_key => $value ) {
+            update_post_meta( $id, $meta_key, $value );
+        }
+        return count( $add );
+    }
+
+    /** See RecordDetailsCheck: what fillRecordDetails() would add, read only. */
+    public function missingRecordDetails( int $id, array $details ): int {
+        return count( $this->details_to_add( $id, $details ) );
+    }
+
+    /** @return array<string,int|string> meta key → value, for the details the product misses */
+    private function details_to_add( int $id, array $details ): array {
+        $add = array();
         foreach ( self::DETAIL_META as $field => $meta_key ) {
             $have = get_post_meta( $id, $meta_key, true );
             if ( 'release_id' === $field ) {
@@ -43,10 +165,9 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
                     continue;
                 }
             }
-            update_post_meta( $id, $meta_key, $value );
-            $added++;
+            $add[ $meta_key ] = $value;
         }
-        return $added;
+        return $add;
     }
 
     /** Counters kept as non-negative ints in postmeta, keyed by the ProductStore field name. */
@@ -55,6 +176,7 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         'last_qty'    => '_recordtoko_last_qty',
         'sales_since' => '_recordtoko_sales_since',
         'took_since'  => '_recordtoko_took_since',
+        'extra_sold'  => '_recordtoko_extra_sold',
     );
 
     public function findBySku( string $sku ): ?array {
@@ -73,6 +195,7 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
             'last_qty'      => $this->counter( $id, 'last_qty' ),
             'sales_since'   => $this->counter( $id, 'sales_since' ),
             'took_since'    => $this->counter( $id, 'took_since' ),
+            'extra_sold'    => $this->counter( $id, 'extra_sold' ),
             'managed'       => $p ? (bool) $p->get_manage_stock() : true,
             'published'     => 'publish' === get_post_status( $id ),
             'in_stock'      => $p ? 'outofstock' !== $p->get_stock_status() : true, // on backorder can be bought too
@@ -178,7 +301,13 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
             '_recordtoko_last_qty',
             '_recordtoko_sales_since',
             '_recordtoko_took_since',
+            '_recordtoko_extra_sold',
             '_recordtoko_last_shop_stock',
+            // The price of a listing that is over is not the record's price any more.
+            self::DISCOGS_PRICE_META,
+            self::DISCOGS_CURRENCY_META,
+            // A later link starts its notes afresh (first round: the description is left alone).
+            self::NOTES_META,
         ) as $meta_key ) {
             delete_post_meta( $id, $meta_key );
         }
@@ -434,7 +563,24 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
     public function create( array $def ): int {
         $p = new WC_Product_Simple();
         $this->fill( $p, $def, true );
-        $id = $this->save_quietly( $p );
+        // WooCommerce hands the title and both descriptions to wp_insert_post() as
+        // they are, and wp_insert_post() unslashes what it gets: a backslash in the
+        // notes, the title or a condition would be lost, and the Notes line would no
+        // longer match the notes recorded with it. Slashed for this save only.
+        $slash = static function ( $data ) {
+            foreach ( array( 'post_title', 'post_content', 'post_excerpt' ) as $field ) {
+                if ( isset( $data[ $field ] ) && is_string( $data[ $field ] ) ) {
+                    $data[ $field ] = wp_slash( $data[ $field ] );
+                }
+            }
+            return $data;
+        };
+        add_filter( 'woocommerce_new_product_data', $slash, PHP_INT_MAX );
+        try {
+            $id = $this->save_quietly( $p );
+        } finally {
+            remove_filter( 'woocommerce_new_product_data', $slash, PHP_INT_MAX );
+        }
         if ( ! empty( $def['image_url'] ) ) { $this->sideload( $id, $def['image_url'] ); }
         return $id;
     }
@@ -493,6 +639,10 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         if ( $is_new ) {
             // A record that comes back after it left the shop keeps its open shop sales.
             $p->update_meta_data( '_recordtoko_pending', max( 0, (int) ( $def['pending'] ?? 0 ) ) );
+            // The notes the new description was written with: the reconcile follows them from here.
+            if ( array_key_exists( 'notes', $def ) ) {
+                $p->update_meta_data( self::NOTES_META, (string) $def['notes'] );
+            }
         }
         if ( ! $listed_from_shop ) {
             $p->set_category_ids( $this->term_ids( $def['categories'] ) );
@@ -510,6 +660,16 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         }
         if ( ! empty( $def['catno'] ) ) {
             $p->update_meta_data( '_recordtoko_catno', (string) $def['catno'] );
+        }
+        // The listing's own price on Discogs, refreshed with every import like discogs_url below.
+        if ( null !== ( $def['discogs_price'] ?? null ) ) {
+            $p->update_meta_data( self::DISCOGS_PRICE_META, (string) $def['discogs_price'] );
+            // An export that does not name the currency (the 2024+ format) keeps the one
+            // already known: it is the seller's Discogs currency, as after a price push.
+            $currency = (string) ( $def['discogs_currency'] ?? '' );
+            if ( '' !== $currency || '' === (string) $p->get_meta( self::DISCOGS_CURRENCY_META ) ) {
+                $p->update_meta_data( self::DISCOGS_CURRENCY_META, $currency );
+            }
         }
         // Release data, not user-editable — refreshed on every sync like discogs_url above.
         $p->update_meta_data( '_recordtoko_videos', wp_json_encode( $def['videos'] ?? array() ) );

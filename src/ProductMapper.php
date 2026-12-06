@@ -22,15 +22,21 @@ class ProductMapper {
             '' !== $catno ? ' (' . htmlspecialchars( $catno ) . ')' : '',
             htmlspecialchars( $listing['condition'] ),
             htmlspecialchars( $listing['sleeve_condition'] ),
-            '' !== $listing['comments'] ? '<br><strong>Notes:</strong> ' . htmlspecialchars( $listing['comments'] ) : '',
+            NotesLine::render( (string) $listing['comments'] ),
             $rows
         );
+        // The Discogs price itself, in the seller's own Discogs currency (0.7.1; see DiscogsPrice).
+        $discogsPrice = DiscogsPrice::normalize( $listing['price'] ?? null, $listing['currency'] ?? null );
         return array(
             'sku'              => 'RTK-' . $listing['listing_id'],
             'name'             => $name,
             'price'            => $this->prices->calculate( $listing['price'], $override ),
+            'discogs_price'    => null === $discogsPrice ? null : $discogsPrice['price'],
+            'discogs_currency' => null === $discogsPrice ? '' : $discogsPrice['currency'],
             'description'      => $description,
             'short_description'=> htmlspecialchars( $listing['condition'] ) . ' / ' . htmlspecialchars( $listing['sleeve_condition'] ),
+            // The notes the description was written with (0.7.1): the reconcile follows them from here.
+            'notes'            => (string) $listing['comments'],
             'categories'       => array_values( array_unique( array_merge( $release['genres'], $release['styles'] ) ) ),
             'release_id'       => (int) ( $listing['release_id'] ?? 0 ),
             'condition'        => $listing['condition'],

@@ -9,6 +9,10 @@ interface ProductStore {
      * sales_since = Discogs sales applied since the last reconcile
      * took_since  = of those, the ones that actually took a copy out of the shop
      *               (not a conflict, not practice mode)
+     * extra_sold  = a record listed from the shop whose listing holds fewer
+     *               copies than the shop, not read yet: the shop-side removals
+     *               that came from the copies the listing never held. They stay
+     *               sold when the listing is read later (0.7.1); absent = 0
      * managed     = the product manages its stock (false: the stock reads 0 but
      *               says nothing about copies); absent = true
      * published   = the product is published; absent = true
@@ -30,8 +34,9 @@ interface ProductStore {
     public function setStock( int $id, int $qty ): void;
     /**
      * Updates sync bookkeeping. Accepted keys: pending, last_qty, sales_since,
-     * took_since (ints) and detach (true = archive the current listing link so the
-     * product becomes listable again). Unknown keys are ignored.
+     * took_since, extra_sold (ints) and detach (true = archive the current
+     * listing link so the product becomes listable again). Unknown keys are
+     * ignored.
      */
     public function updateSyncState( int $id, array $fields ): void;
     /**
