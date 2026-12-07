@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, qr code
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.7.3
+Stable tag: 0.7.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -63,11 +63,11 @@ Put a small QR sticker on each sleeve, next to your own price label. When a reco
 * **Who can scan**: administrators and shop managers automatically, on every product. Anyone else, such as a helper at a fair, needs the capability `recordtoko_scan` (for example via a role-editor plugin), and then sees and sells published products only, with no other admin access. The scan log records who scanned, kept 30 days: tell your staff.
 * **Offline**: scans wait on the phone and are sent later; each counts once.
 * **Your customer** scans the same sticker with an ordinary phone camera and sees your Discogs listing of the record, or its release page once sold. Only your logged-in app turns a scan into a sale.
-* **The app never** talks to Discogs itself, deletes anything on Discogs (unless you switched on deleting in RecordToko - the app then warns you), or shows a price.
+* **The app never** talks to Discogs itself, deletes anything on Discogs (unless you switched on deleting in RecordToko - the app then warns you), or shows a price while you sell.
 
 = Printing stickers =
 
-Each sticker is a **29 × 26 mm** PDF page for a 29 mm continuous roll: a QR code, "Artist – Title" and the grading, for example "VG+ / VG". A price only if you choose one under "Price on sticker" (WooCommerce → Fair/Shop Scan): the shop price or the Discogs price. Print a batch from the app's Stickers tab, or one again from Search.
+Each sticker is a **29 × 26 mm** PDF page for a 29 mm continuous roll: a QR code, "Artist – Title" and the grading, for example "VG+ / VG". A price only if you choose one under "Price on sticker" (WooCommerce → Fair/Shop Scan): the shop price or the Discogs price. Print a batch from the app's Stickers tab, which shows both prices, or one again from Search.
 
 * **iPhone**: the ordinary print sheet; iOS takes the size from the PDF.
 * **Laptop: Chrome only.** Chrome's own print dialog prints exactly at 29 × 26 mm. Browsers that always use the Mac's system print dialog (tested: Vivaldi) turn the sticker a quarter turn, and Safari shrinks it. The printer driver must offer a 29 × 26 mm paper size: see Installation.
@@ -553,6 +553,9 @@ Maybe: eBay is feasible (with your own free eBay developer keys), Vinted has no 
 
 == Upgrade Notice ==
 
+= 0.7.4 =
+Fair/Shop Scan: the Stickers list shows the shop and the Discogs price, a price on a sticker gets a space after the currency symbol so it stays readable, and the search fields have a clear (×) button.
+
 = 0.7.3 =
 A record listed from the shop with more copies than its Discogs listing keeps its extra copies when the listed copy sells on Discogs, and when "Discogs → shop" is off. Stickers can show only those whose price changed since printing.
 
@@ -596,6 +599,11 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.7.4 - 2026-12-06 =
+* Changed: a price on a Fair/Shop Scan sticker gets a space between the currency symbol and the amount when the shop's price format has none ("€ 17,99" instead of "€17,99"): in bold thermal print the two ran together. Only on the sticker; the app and the "price changed since printing" check keep the price as the shop shows it.
+* New: the Stickers list of the app shows both prices of each record, the shop price and the Discogs price, so you can compare them before printing; the one that goes on the sticker is in bold.
+* New: the search fields on the Search and Stickers tabs of the app have a clear (×) button, so you can start a new search straight away.
 
 = 0.7.3 - 2026-12-06 =
 * Fix: when the one copy of a record listed from the shop sold on Discogs, the daily reconciliation set the shop stock to 0, also the copies that were never on Discogs. The shop now keeps those copies and only the link is archived (list the record again to sell them on Discogs too). If the Discogs order has not reached the shop yet, the reconciliation waits a day, so the order still lowers the stock when it arrives.

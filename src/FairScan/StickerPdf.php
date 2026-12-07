@@ -81,7 +81,7 @@ final class StickerPdf {
 			}
 			if ( $priced ) {
 				$pdf->SetFont( 'Helvetica', self::FONT_STYLE, self::PRICE_PT );
-				self::centredText( $pdf, self::cut( $price, self::PRICE_PT ), self::PRICE_BASELINE );
+				self::centredText( $pdf, self::cut( self::spacedPrice( $price ), self::PRICE_PT ), self::PRICE_BASELINE );
 			}
 		}
 		return $pdf->Output( 'S' );
@@ -112,6 +112,20 @@ final class StickerPdf {
 			}
 		}
 		return $out;
+	}
+
+	/**
+	 * The price as it is drawn: a currency symbol that touches the amount
+	 * ("€17,99", "17,99€", shops whose price format has no space) gets one
+	 * space, because bold thermal print runs the two together. Only on the
+	 * sticker: the price text itself (StickerPrice::format(), remembered at
+	 * printing for the "price changed since" check) stays as the shop shows it.
+	 * A symbol may hold dots or spaces itself ("kr.", "B/.", "Bs F"); the amount
+	 * always starts and ends with a digit (StickerPrice::format()).
+	 */
+	public static function spacedPrice( string $win1252 ): string {
+		$text = (string) preg_replace( '/^(\D*[^\d\s])(?=\d)/', '$1 ', $win1252 );
+		return (string) preg_replace( '/(?<=\d)([^\d\s]\D*)$/', ' $1', $text );
 	}
 
 	/** The title as one Windows-1252 line that fits TEXT_W at TITLE_PT. */

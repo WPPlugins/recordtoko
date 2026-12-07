@@ -78,16 +78,30 @@ final class RTFS_Products {
 		if ( StickerPrice::NONE === $mode ) {
 			return null;
 		}
-		$discogs = null;
-		if ( StickerPrice::DISCOGS === $mode && is_callable( array( 'RecordToko_WC_Product_Store', 'discogs_price' ) ) ) {
-			$discogs = RecordToko_WC_Product_Store::discogs_price( (int) $p->get_id() );
+		return self::pick( $mode, self::shop_amount( $p ), StickerPrice::DISCOGS === $mode ? self::discogs_amount( $p ) : null );
+	}
+
+	/** The sticker price out of the two amounts, as sticker_price() returns it. */
+	private static function pick( string $mode, ?float $shop, ?array $discogs ): ?array {
+		$pick = StickerPrice::choose( $mode, $shop, $discogs, (string) get_woocommerce_currency() );
+		if ( null === $pick ) {
+			return null;
 		}
-		// The price as the shop shows it: sale price and the tax display setting included.
-		// The app's requests are REST requests, in which WooCommerce loads no customer:
-		// a shop that adds tax on top of its prices and geolocates its visitors (or sets
-		// no default location) would then give the price without tax. Without a customer
-		// or location, use the shop's base address, as a Shop-mode order without an
-		// address does.
+		return array(
+			'text'     => StickerPrice::format( $pick['amount'], self::price_style( $pick['currency'] ) ),
+			'fallback' => $pick['fallback'],
+		);
+	}
+
+	/**
+	 * The price as the shop shows it: sale price and the tax display setting
+	 * included. The app's requests are REST requests, in which WooCommerce
+	 * loads no customer: a shop that adds tax on top of its prices and
+	 * geolocates its visitors (or sets no default location) would then give
+	 * the price without tax. Without a customer or location, use the shop's
+	 * base address, as a Shop-mode order without an address does.
+	 */
+	private static function shop_amount( WC_Product $p ): ?float {
 		$base = static function ( $location, $tax_class = '', $customer = null ) {
 			if ( ! empty( $customer ) || ! empty( $location ) || ! function_exists( 'WC' ) || empty( WC()->countries ) ) {
 				return $location;
@@ -102,14 +116,15 @@ final class RTFS_Products {
 		add_filter( 'woocommerce_get_tax_location', $base, 10, 3 );
 		$shop = wc_get_price_to_display( $p );
 		remove_filter( 'woocommerce_get_tax_location', $base, 10 );
-		$pick = StickerPrice::choose( $mode, is_numeric( $shop ) ? (float) $shop : null, $discogs, (string) get_woocommerce_currency() );
-		if ( null === $pick ) {
+		return is_numeric( $shop ) ? (float) $shop : null;
+	}
+
+	/** The Discogs price RecordToko keeps, array{amount: float, currency: string}, or null. */
+	private static function discogs_amount( WC_Product $p ): ?array {
+		if ( ! is_callable( array( 'RecordToko_WC_Product_Store', 'discogs_price' ) ) ) {
 			return null;
 		}
-		return array(
-			'text'     => StickerPrice::format( $pick['amount'], self::price_style( $pick['currency'] ) ),
-			'fallback' => $pick['fallback'],
-		);
+		return RecordToko_WC_Product_Store::discogs_price( (int) $p->get_id() );
 	}
 
 	/**
@@ -128,18 +143,34 @@ final class RTFS_Products {
 	/**
 	 * What the sticker list shows about the price: the price the sticker
 	 * gets now, whether that is the shop price for want of a Discogs price,
-	 * and the price on the last printed sticker when it differs.
+	 * and the price on the last printed sticker when it differs. Since 0.7.4
+	 * also both prices, so the seller can compare them before printing:
+	 * shop_price as the shop shows it, discogs_price in its own currency
+	 * (null when none is known), and sticker_price_from, which of the two is
+	 * on the sticker ('shop', 'discogs' or null for no price).
 	 */
 	public static function sticker_price_fields( WC_Product $p ): array {
-		$price   = self::sticker_price( $p );
-		$now     = null === $price ? null : $price['text'];
-		$printed = (string) $p->get_meta( self::STICKER_PRICE_META );
-		$changed = StickerPrice::changed( $now, $printed );
+		$mode     = self::price_mode();
+		$shop     = self::shop_amount( $p );
+		$discogs  = self::discogs_amount( $p );
+		$price    = StickerPrice::NONE === $mode ? null : self::pick( $mode, $shop, StickerPrice::DISCOGS === $mode ? $discogs : null );
+		$now      = null === $price ? null : $price['text'];
+		$printed  = (string) $p->get_meta( self::STICKER_PRICE_META );
+		$changed  = StickerPrice::changed( $now, $printed );
+		$currency = (string) get_woocommerce_currency();
+		$amount   = null === $discogs ? 0.0 : (float) ( $discogs['amount'] ?? 0 );
+		$from     = null;
+		if ( null !== $price ) {
+			$from = StickerPrice::DISCOGS === $mode && ! $price['fallback'] ? StickerPrice::DISCOGS : StickerPrice::SHOP;
+		}
 		return array(
 			'sticker_price'          => $now,
 			'sticker_price_fallback' => null !== $price && $price['fallback'],
 			'sticker_price_changed'  => $changed,
 			'sticker_price_printed'  => $changed ? $printed : null,
+			'shop_price'             => null !== $shop && $shop > 0 ? StickerPrice::format( $shop, self::price_style( $currency ) ) : null,
+			'discogs_price'          => $amount > 0 ? StickerPrice::format( $amount, self::price_style( '' !== (string) ( $discogs['currency'] ?? '' ) ? (string) $discogs['currency'] : $currency ) ) : null,
+			'sticker_price_from'     => $from,
 		);
 	}
 

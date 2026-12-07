@@ -106,6 +106,7 @@ final class RTFS_Strings {
 			// Search screen.
 			'searchPlaceholder' => __( 'Artist, title, cat. no., SKU or Discogs number', 'recordtoko' ),
 			'searchMin'       => __( 'Type at least 2 characters.', 'recordtoko' ),
+			'clearSearch'     => __( 'Clear search', 'recordtoko' ),
 			'noResults'       => __( 'No results.', 'recordtoko' ),
 			'printSticker'    => __( 'Print sticker', 'recordtoko' ),
 			'needOnline'      => __( 'This needs a connection.', 'recordtoko' ),
@@ -127,6 +128,11 @@ final class RTFS_Strings {
 			/* translators: %s: date the sticker was printed */
 			'printedOn'       => __( 'sticker %s', 'recordtoko' ),
 			'shopPriceUsed'   => __( 'Discogs price unknown: shop price on the sticker', 'recordtoko' ),
+			/* translators: %s: the price as the shop shows it, e.g. "€17,99" */
+			'shopPrice'       => __( 'Shop %s', 'recordtoko' ),
+			/* translators: %s: the Discogs price of the record, e.g. "€19,95" */
+			'discogsPrice'    => __( 'Discogs %s', 'recordtoko' ),
+			'onSticker'       => __( 'This price goes on the sticker', 'recordtoko' ),
 			/* translators: %s: the price printed on the sticker, for example "€ 17,50" */
 			'priceChanged'    => __( 'Price changed since printing (sticker: %s)', 'recordtoko' ),
 			'printedAsk'      => __( 'Did the stickers come out right? Then they are marked as printed.', 'recordtoko' ),

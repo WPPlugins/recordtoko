@@ -653,12 +653,13 @@ async function doSearch(q) {
   const msg = $('#search-msg');
   const ul = $('#search-results');
   q = q.trim();
+  // Counted before the early return: an emptied field (the ×) must also beat a search still on its way.
+  const mine = ++searchSeq;
   if (q.length < 2) {
     msg.textContent = q ? t('searchMin') : '';
     ul.replaceChildren();
     return;
   }
-  const mine = ++searchSeq;
   try {
     const res = await apiAuth('GET', 'search', { params: { q } });
     if (mine !== searchSeq) return;
@@ -734,15 +735,34 @@ function renderStickers() {
           else stickers.selected.delete(s.id);
           renderStickerCount();
         });
-        // sticker_price: the price this sticker gets (setting "Price on sticker"); absent without one.
-        const sub = [s.catno, (s.formats || []).join(', '), s.sticker_price, s.sticker_printed ? t('printedOn', String(s.sticker_printed).slice(0, 10)) : ''].filter(Boolean).join(' · ');
+        const sub = [s.catno, (s.formats || []).join(', '), s.sticker_printed ? t('printedOn', String(s.sticker_printed).slice(0, 10)) : ''].filter(Boolean).join(' · ');
         const hints = [s.sticker_price_fallback ? t('shopPriceUsed') : '', s.sticker_price_changed ? t('priceChanged', s.sticker_price_printed) : ''].filter(Boolean);
-        return h('li', null, h('label', { class: 'row' }, box, thumb(s.image), h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, displayName(s, s.code)), h('div', { class: 'row-sub' }, sub), hints.map((x) => h('div', { class: 'row-hint' }, x)))));
+        return h('li', null, h('label', { class: 'row' }, box, thumb(s.image), h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, displayName(s, s.code)), sub ? h('div', { class: 'row-sub' }, sub) : null, stickerPrices(s), hints.map((x) => h('div', { class: 'row-hint' }, x)))));
       })
     );
   }
   $('#load-more').hidden = stickers.items.length >= stickers.total;
   renderStickerCount();
+}
+
+/**
+ * Both prices of a record in the Stickers list (0.7.4), so you can compare them
+ * before printing; the one that goes on the sticker (setting "Price on sticker")
+ * stands out. Nothing when the record has neither.
+ */
+function stickerPrices(s) {
+  const prices = [
+    ['shop', s.shop_price, 'shopPrice'],
+    ['discogs', s.discogs_price, 'discogsPrice'],
+  ].filter(([, price]) => price);
+  if (!prices.length) return null;
+  const parts = [];
+  for (const [from, price, label] of prices) {
+    if (parts.length) parts.push(' · ');
+    const onSticker = s.sticker_price_from === from;
+    parts.push(h('span', { class: onSticker ? 'on-sticker' : null, title: onSticker ? t('onSticker') : null }, t(label, price)));
+  }
+  return h('div', { class: 'row-sub row-prices' }, parts);
 }
 
 function renderStickerCount() {
@@ -901,6 +921,21 @@ function bind() {
   $('#sheet').addEventListener('click', (e) => {
     if (e.target === $('#sheet')) closeSheet();
   });
+  // The × in a search field (0.7.4): empty it, keep the keyboard up and run the field's own search.
+  for (const clear of document.querySelectorAll('.search-clear')) {
+    const field = $(`#${clear.dataset.for}`);
+    const showClear = () => {
+      clear.hidden = field.value === '';
+    };
+    field.addEventListener('input', showClear);
+    clear.addEventListener('pointerdown', (e) => e.preventDefault()); // the field keeps its focus
+    clear.addEventListener('click', () => {
+      field.value = '';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.focus();
+    });
+    showClear();
+  }
   $('#search-q').addEventListener('input', (e) => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => doSearch(e.target.value), 300);

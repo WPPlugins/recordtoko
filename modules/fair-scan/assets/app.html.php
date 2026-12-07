@@ -61,13 +61,19 @@ $rtfs_lang = substr( (string) $config['locale'], 0, 2 );
 	</section>
 	<section id="view-search" class="view" hidden aria-label="<?php echo esc_attr( $config['i18n']['tabSearch'] ); ?>">
 		<h2 class="large-title"><?php echo esc_html( $config['i18n']['tabSearch'] ); ?></h2>
-		<input id="search-q" class="search" type="search" inputmode="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="<?php echo esc_attr( $config['i18n']['searchPlaceholder'] ); ?>">
+		<div class="search-field">
+			<input id="search-q" class="search" type="search" inputmode="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="<?php echo esc_attr( $config['i18n']['searchPlaceholder'] ); ?>">
+			<button type="button" class="search-clear" data-for="search-q" aria-label="<?php echo esc_attr( $config['i18n']['clearSearch'] ); ?>" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m8.6 8.6 6.8 6.8m0-6.8-6.8 6.8"/></svg></button>
+		</div>
 		<p id="search-msg" class="muted"></p>
 		<ul id="search-results" class="list"></ul>
 	</section>
 	<section id="view-stickers" class="view" hidden aria-label="<?php echo esc_attr( $config['i18n']['tabStickers'] ); ?>">
 		<h2 class="large-title"><?php echo esc_html( $config['i18n']['tabStickers'] ); ?></h2>
-		<input id="sticker-q" class="search" type="search" inputmode="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="<?php echo esc_attr( $config['i18n']['searchPlaceholder'] ); ?>" aria-label="<?php echo esc_attr( $config['i18n']['tabSearch'] ); ?>">
+		<div class="search-field">
+			<input id="sticker-q" class="search" type="search" inputmode="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="<?php echo esc_attr( $config['i18n']['searchPlaceholder'] ); ?>" aria-label="<?php echo esc_attr( $config['i18n']['tabSearch'] ); ?>">
+			<button type="button" class="search-clear" data-for="sticker-q" aria-label="<?php echo esc_attr( $config['i18n']['clearSearch'] ); ?>" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m8.6 8.6 6.8 6.8m0-6.8-6.8 6.8"/></svg></button>
+		</div>
 		<div class="filters segmented" role="radiogroup">
 			<button type="button" class="chip" data-format="LP"><?php echo esc_html( $config['i18n']['fLP'] ); ?></button>
 			<button type="button" class="chip" data-format="single"><?php echo esc_html( $config['i18n']['fSingle'] ); ?></button>
