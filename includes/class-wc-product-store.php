@@ -13,7 +13,14 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *                               never held (0.7.1; removed with the link)
  *   _recordtoko_last_shop_stock stock as last written by this plugin, so the
  *                               order listener can tell a manual edit apart
- *   _recordtoko_listing_history JSON list of archived links {listing_id, detached_at}
+ *   _recordtoko_listing_history JSON list of archived links {listing_id,
+ *                               detached_at, open, from_shop, touched}; open =
+ *                               shop-side removals still open on the listing
+ *                               when it was archived, from_shop = it was listed
+ *                               from the shop, touched = the stock changed
+ *                               after archiving (set by the order listener on
+ *                               the last entry; all since 0.7.5, see
+ *                               ListingRelinkStore)
  *   _recordtoko_listing_status  'draft'/'for_sale', written by the List tab only:
  *                               marks a record the seller listed from the shop
  *                               (read here, never written)
@@ -26,7 +33,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *                               absent = never adopted (0.7.1, see NotesStore;
  *                               removed with the link)
  */
-class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordToko\RecordDetailsStore, \RecordToko\RecordDetailsCheck, \RecordToko\DiscogsPriceStore, \RecordToko\NotesStore {
+class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordToko\RecordDetailsStore, \RecordToko\RecordDetailsCheck, \RecordToko\DiscogsPriceStore, \RecordToko\NotesStore, \RecordToko\ListingRelinkStore {
     /** The listing's price on Discogs and its currency (0.7.1). */
     const DISCOGS_PRICE_META    = '_recordtoko_discogs_price';
     const DISCOGS_CURRENCY_META = '_recordtoko_discogs_currency';
@@ -262,6 +269,9 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
     }
 
     public function updateSyncState( int $id, array $fields ): void {
+        // The shop-side removals still open when the link is archived, read before the
+        // counters below are reset with it: kept in the archived entry (0.7.5).
+        $open = ! empty( $fields['detach'] ) ? $this->counter( $id, 'pending' ) : 0;
         // took_since is a part of sales_since: starting sales_since afresh starts it afresh too.
         if ( array_key_exists( 'sales_since', $fields ) && ! array_key_exists( 'took_since', $fields ) && 0 === (int) $fields['sales_since'] ) {
             $fields['took_since'] = 0;
@@ -273,7 +283,7 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         }
         // Detach last, so the counter removal below wins over any counters passed alongside.
         if ( ! empty( $fields['detach'] ) ) {
-            $this->detach( $id );
+            $this->detach( $id, $open );
         }
     }
 
@@ -281,13 +291,21 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
      * Archives the current listing link and clears everything tied to it. The
      * SKU stays as it is: it is the product's identity in the shop, and the
      * next listing of this record gets a fresh link via _recordtoko_listing_id.
+     * The archived entry keeps what relink() needs if a cancelled Discogs order
+     * puts the listing back on sale: the open removals and whether the record
+     * was listed from the shop.
      */
-    private function detach( int $id ): void {
+    private function detach( int $id, int $open = 0 ): void {
         $listing_id = (string) get_post_meta( $id, '_recordtoko_listing_id', true );
         if ( '' !== $listing_id ) {
             $history = json_decode( (string) get_post_meta( $id, '_recordtoko_listing_history', true ), true );
             if ( ! is_array( $history ) ) { $history = array(); }
-            $history[] = array( 'listing_id' => (int) $listing_id, 'detached_at' => gmdate( 'c' ) );
+            $history[] = array(
+                'listing_id'  => (int) $listing_id,
+                'detached_at' => gmdate( 'c' ),
+                'open'        => max( 0, $open ),
+                'from_shop'   => in_array( (string) get_post_meta( $id, '_recordtoko_listing_status', true ), array( 'draft', 'for_sale' ), true ),
+            );
             update_post_meta( $id, '_recordtoko_listing_history', wp_slash( wp_json_encode( array_values( $history ) ) ) );
         }
         // The stock baseline goes too: while the product is unlinked nothing keeps it
@@ -310,6 +328,79 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
             self::NOTES_META,
         ) as $meta_key ) {
             delete_post_meta( $id, $meta_key );
+        }
+    }
+
+    /** @return array<int,array{id:int,sku:string,last:bool,listing_id:int,stock:int,managed:bool,open:?int,from_shop:bool,touched:bool}> */
+    public function archivedLinks( int $listingId ): array {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the plugin's own meta key, matched the way removedListing() does; only asked for a listing no product owns.
+        $ids   = $wpdb->get_col( $wpdb->prepare(
+            "SELECT DISTINCT pm.post_id FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+             WHERE pm.meta_key = %s AND ( pm.meta_value LIKE %s OR pm.meta_value LIKE %s )
+               AND p.post_type = %s AND p.post_status NOT IN ( 'trash', 'auto-draft' ) ORDER BY pm.post_id",
+            '_recordtoko_listing_history',
+            '%' . $wpdb->esc_like( '"listing_id":' . $listingId . ',' ) . '%',
+            '%' . $wpdb->esc_like( '"listing_id":' . $listingId . '}' ) . '%',
+            'product'
+        ) );
+        $links = array();
+        foreach ( array_map( 'intval', (array) $ids ) as $id ) {
+            $history = json_decode( (string) get_post_meta( $id, '_recordtoko_listing_history', true ), true );
+            $history = is_array( $history ) ? array_values( $history ) : array();
+            $entry   = null;
+            foreach ( $history as $item ) {
+                if ( is_array( $item ) && (int) ( $item['listing_id'] ?? 0 ) === $listingId ) {
+                    $entry = $item; // the most recent entry for this listing
+                }
+            }
+            if ( null === $entry ) {
+                continue; // the LIKE matched another key's value
+            }
+            $last = end( $history );
+            $p    = wc_get_product( $id );
+            $sku  = $p ? (string) $p->get_sku() : '';
+            $open = array_key_exists( 'open', $entry ) ? max( 0, (int) $entry['open'] ) : null;
+            // Archived before 0.7.5: an imported record carries the listing in its SKU.
+            $from_shop = array_key_exists( 'from_shop', $entry ) ? (bool) $entry['from_shop'] : ( 'RTK-' . $listingId !== $sku );
+            $links[]   = array(
+                'id'         => $id,
+                'sku'        => $sku,
+                'last'       => is_array( $last ) && (int) ( $last['listing_id'] ?? 0 ) === $listingId,
+                'listing_id' => max( 0, (int) get_post_meta( $id, '_recordtoko_listing_id', true ) ),
+                'stock'      => $p ? (int) $p->get_stock_quantity() : 0,
+                'managed'    => $p ? (bool) $p->get_manage_stock() : false,
+                'open'       => $open,
+                'from_shop'  => $from_shop,
+                'touched'    => ! empty( $entry['touched'] ),
+            );
+        }
+        return $links;
+    }
+
+    public function relink( int $productId, int $listingId, bool $fromShop, int $pending, int $lastQty ): void {
+        $history = json_decode( (string) get_post_meta( $productId, '_recordtoko_listing_history', true ), true );
+        $history = is_array( $history ) ? array_values( $history ) : array();
+        for ( $i = count( $history ) - 1; $i >= 0; $i-- ) {
+            if ( is_array( $history[ $i ] ) && (int) ( $history[ $i ]['listing_id'] ?? 0 ) === $listingId ) {
+                array_splice( $history, $i, 1 ); // the link is current again, not archived
+                break;
+            }
+        }
+        if ( array() === $history ) {
+            delete_post_meta( $productId, '_recordtoko_listing_history' );
+        } else {
+            update_post_meta( $productId, '_recordtoko_listing_history', wp_slash( wp_json_encode( $history ) ) );
+        }
+        update_post_meta( $productId, '_recordtoko_listing_id', (string) $listingId );
+        if ( $fromShop ) {
+            update_post_meta( $productId, '_recordtoko_listing_status', 'for_sale' );
+        }
+        $this->updateSyncState( $productId, array( 'pending' => $pending, 'last_qty' => $lastQty, 'sales_since' => 0, 'extra_sold' => 0 ) );
+        // A fresh stock baseline for the order listener, as setStock() writes for a linked record.
+        $p = wc_get_product( $productId );
+        if ( $p ) {
+            update_post_meta( $productId, '_recordtoko_last_shop_stock', (int) $p->get_stock_quantity() );
         }
     }
 

@@ -426,6 +426,9 @@ class RecordToko_Order_Listener {
     /** @var array<int,int> product id → stock before WooCommerce's direct write in this request */
     private static $stock_before = array();
 
+    /** @var array<int,string> unlinked product id → its _stock right before WooCommerce's direct write (0.7.5) */
+    private static $archived_stock_before = array();
+
     /**
      * Fires just before WooCommerce writes a stock value straight to the
      * database (wc_update_product_stock): remember the stock as it was, so a
@@ -434,11 +437,17 @@ class RecordToko_Order_Listener {
      */
     public static function remember_stock_before_write( $sql, $product_id ) {
         $product_id = (int) $product_id;
-        if ( ! isset( self::$stock_before[ $product_id ] ) && '' !== (string) get_post_meta( $product_id, '_recordtoko_listing_id', true ) ) {
+        $linked     = '' !== (string) get_post_meta( $product_id, '_recordtoko_listing_id', true );
+        if ( ! isset( self::$stock_before[ $product_id ] ) && $linked ) {
             $stock = get_post_meta( $product_id, '_stock', true );
             if ( '' !== (string) $stock ) {
                 self::$stock_before[ $product_id ] = (int) $stock;
             }
+        }
+        // A record whose link was archived: on_direct_stock_write() only marks it when the
+        // value really changes (a bulk edit with "— No change —" writes the same stock).
+        if ( ! $linked && ! isset( self::$archived_stock_before[ $product_id ] ) ) {
+            self::$archived_stock_before[ $product_id ] = (string) get_post_meta( $product_id, '_stock', true );
         }
         return $sql;
     }
@@ -497,9 +506,44 @@ class RecordToko_Order_Listener {
     public static function on_direct_stock_write( $product_id ): void {
         $product_id = (int) $product_id;
         if ( '' === (string) get_post_meta( $product_id, '_recordtoko_listing_id', true ) ) {
+            $before = self::$archived_stock_before[ $product_id ] ?? null;
+            unset( self::$archived_stock_before[ $product_id ] );
+            // WooCommerce writes the value as a float ("0.000000"): compare amounts, not text.
+            $amount = static function ( $v ) {
+                return '' === (string) $v ? '' : (float) $v;
+            };
+            if ( null === $before || $amount( $before ) !== $amount( get_post_meta( $product_id, '_stock', true ) ) ) {
+                self::mark_archived_touched( $product_id ); // no earlier value known: assume it changed
+            }
             return;
         }
         update_post_meta( $product_id, '_recordtoko_last_shop_stock', (int) get_post_meta( $product_id, '_stock', true ) );
+    }
+
+    /**
+     * The stock of a record without a link changed (0.7.5): if its listing
+     * was archived, the most recent archived entry is marked "touched". A
+     * cancelled Discogs order on that listing then only gets a note instead
+     * of the link coming back, since a sale or a hand edit in the shop since
+     * the link was archived would otherwise go unseen. Plugin writes count
+     * too: any change is a reason for a human to look.
+     */
+    private static function mark_archived_touched( int $product_id ): void {
+        $raw = (string) get_post_meta( $product_id, '_recordtoko_listing_history', true );
+        if ( '' === $raw ) {
+            return;
+        }
+        $history = json_decode( $raw, true );
+        if ( ! is_array( $history ) || array() === $history ) {
+            return;
+        }
+        $history = array_values( $history );
+        $last    = count( $history ) - 1;
+        if ( ! is_array( $history[ $last ] ) || ! empty( $history[ $last ]['touched'] ) ) {
+            return;
+        }
+        $history[ $last ]['touched'] = true;
+        update_post_meta( $product_id, '_recordtoko_listing_history', wp_slash( wp_json_encode( $history ) ) );
     }
 
     /**
@@ -625,6 +669,9 @@ class RecordToko_Order_Listener {
     public static function on_product_updated( $product, $updated_props ): void {
         $stock_changed = in_array( 'stock_quantity', $updated_props, true );
         $linked        = '' !== (string) $product->get_meta( '_recordtoko_listing_id' );
+        if ( $stock_changed && ! $linked ) {
+            self::mark_archived_touched( (int) $product->get_id() );
+        }
         if ( self::$suppress ) {
             // The plugin's own stock writes (import, poll, reconcile) are not
             // hand edits, but they do move the "last seen" baseline; without

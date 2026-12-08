@@ -109,6 +109,13 @@ class RecordToko_Sync_Scheduler {
                 return; // Discogs is not answering: the quick check waits for the next poll
             }
             try {
+                // Before the quick check for new listings: a sold listing back for sale
+                // after a cancelled order is linked to its record, not imported again.
+                $c['cancelled_orders']->run();
+            } catch ( \Throwable $e ) {
+                $c['logger']->log( '-', 'sync-error', 'Check of cancelled Discogs orders failed: ' . $e->getMessage() . ' — tried again with the next poll' );
+            }
+            try {
                 // Cached after the first lookup (one identity call), so the Sync tab
                 // shows the Discogs user from the first order check on.
                 $username = self::discogs_username( $c );

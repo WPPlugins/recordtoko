@@ -35,6 +35,7 @@ class RecordToko_Sync_Tab {
         'quantity-push',
         'reconcile-init',
         'listing-detached',
+        'listing-relinked',
         'listing-gone',
         'import-hold',
         'sync-attention',

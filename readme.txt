@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, qr code
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.7.4
+Stable tag: 0.7.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -47,8 +47,8 @@ Setup: see Installation. Every screen, setting and message: see the FAQ.
 
 The sync runs in the background and needs your Discogs access token; without one nothing is scheduled and the Sync tab says so.
 
-* **The order check** (every 5 minutes by default): a Discogs sale lowers the shop stock by one copy, so a record cannot sell twice.
-* **The daily reconciliation** compares your whole Discogs inventory with the shop and repairs differences. It catches sales made during practice mode, raises the shop stock when Discogs really holds more copies (added by you), and takes a record out of stock when you deleted its listing on Discogs - unless unusually many listings go missing at once: then a safety brake leaves the missing records alone and tells you. A product whose listing sold out is unlinked here, so it can be listed again when stock returns; raise its stock only after that, or this run sets it back to 0. It adds new listings the order check missed (up to 25 a day), and fills in missing condition, catalogue number and release ID on older products still linked to a Discogs listing: only missing values, never overwriting, not while "Practice mode — shop stock" is on, and not on a day the safety brake stopped the run. On a big shop: 300 products a day. It also keeps each record's Discogs price, and the Notes line of an imported product follows your Discogs notes unless you edited it in the shop.
+* **The order check** (every 5 minutes by default): a Discogs sale lowers the shop stock by one copy, so a record cannot sell twice; a cancelled one brings it back.
+* **The daily reconciliation** compares your whole Discogs inventory with the shop and repairs differences. It catches sales made during practice mode, raises the shop stock when you added copies on Discogs, and takes a record out of stock when you deleted its listing on Discogs - unless unusually many listings go missing at once: then a safety brake leaves the missing records alone and tells you. A product whose listing sold out is unlinked here, so it can be listed again when stock returns; raise its stock only after that, or this run sets it back to 0. It adds new listings the order check missed (up to 25 a day), and fills in missing condition, catalogue number and release ID on older linked products: never overwriting, not while "Practice mode — shop stock" is on, and not on a day the safety brake stopped the run. At most 300 products a day. It also keeps each record's Discogs price, and the Notes line of an imported product follows your Discogs notes unless you edited it in the shop.
 * **A shop sale** (a paid order, a Fair/Shop Scan sale, a stock edit by hand, Products → Bulk edit, or records added to or removed from an order in wp-admin) sets a single-copy listing to **Draft** (reversible) or lowers a multi-copy listing by one. A cancelled or refunded order puts a single-copy listing back on sale once the copy is really back in the shop.
 * **Sold in both channels at once**: the first paid order wins and the Sync tab shows the conflict. Stock never goes below zero; RecordToko never cancels a Discogs order.
 
@@ -119,7 +119,7 @@ What is sent and when:
 
 * **Import and preview**: the release IDs from your inventory, to fetch catalogue data (title, artist, label, catalogue number, track list, genres, styles, videos); records that left the shop before are checked on Discogs first. The cover image of each new product is downloaded from i.discogs.com.
 * **"Fetch from Discogs"**: a request for your own inventory export, and its download.
-* **Sync** (from the moment you save an access token, also in practice mode): every few minutes your recent Discogs orders are read - and your newest For Sale listings when the automatic import is on and "Practice mode — shop stock" is off - and once a day your whole inventory. Changes are only sent after you switch off "Practice mode — Discogs": when a record sells in your shop its listing is set to Draft or its quantity is lowered; prices are sent when you choose to push them; "List on Discogs" creates Draft listings and reads Discogs' price suggestions. Your Discogs username is looked up once with the token.
+* **Sync** (from the moment you save an access token, also in practice mode): every few minutes your recent Discogs orders (also cancelled ones) are read - and your newest For Sale listings when the automatic import is on and "Practice mode — shop stock" is off - and once a day your whole inventory. Changes are only sent after you switch off "Practice mode — Discogs": when a record sells in your shop its listing is set to Draft or its quantity is lowered; prices are sent when you choose to push them; "List on Discogs" creates Draft listings and reads Discogs' price suggestions. Your Discogs username is looked up once with the token.
 * **Likewise only after that**: a cancelled or refunded order puts a listing back on sale; with "Delete the Discogs listing instead of setting it to Draft" on, a sale deletes the listing; "Publish selected drafts (For Sale)" publishes your Drafts.
 * **When you use these screens**: the release search on the List on Discogs tab sends the words you type to Discogs' database search; the Orders tab reads your latest Discogs orders.
 * **Authentication**: your Discogs personal access token is sent with every API request.
@@ -553,6 +553,9 @@ Maybe: eBay is feasible (with your own free eBay developer keys), Vinted has no 
 
 == Upgrade Notice ==
 
+= 0.7.5 =
+A record whose Discogs order was cancelled comes back in the shop within minutes, also after the daily reconciliation unlinked it as sold. Such records unlinked by an earlier version are listed in the Sync log for you to check.
+
 = 0.7.4 =
 Fair/Shop Scan: the Stickers list shows the shop and the Discogs price, a price on a sticker gets a space after the currency symbol so it stays readable, and the search fields have a clear (×) button.
 
@@ -599,6 +602,12 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.7.5 - 2026-12-08 =
+* Fix: when a Discogs order was cancelled after the daily reconciliation had unlinked its sold record, Discogs put the listing back on sale but the record stayed sold out in the shop. The reconciliation now links the listing to its record again and restores the stock - only when it is clear which record and which copies it is, and nothing changed the record's stock in the shop since; otherwise the Sync log asks you to check the record and the listing. A record unlinked by an earlier version is always left to you: those versions did not record the shop sales still open on Discogs.
+* New: the order check also looks at your latest cancelled Discogs orders (one extra request), so a record whose order was cancelled is back in the shop within minutes instead of the next day.
+* Changed: when a link is archived, RecordToko also records the shop sales still open on Discogs, whether you listed the record from the shop, and any later stock change in the shop, so a cancelled order brings back only the copies that are really there.
+* Changed: "Recent sync activity" on the Sync tab also shows a restored link.
 
 = 0.7.4 - 2026-12-06 =
 * Changed: a price on a Fair/Shop Scan sticker gets a space between the currency symbol and the amount when the shop's price format has none ("€ 17,99" instead of "€17,99"): in bold thermal print the two ran together. Only on the sticker; the app and the "price changed since printing" check keep the price as the shop shows it.

@@ -53,6 +53,19 @@ class DiscogsClient {
         return $this->collectPages( self::BASE . '/marketplace/orders', $query, 'orders' );
     }
 
+    /**
+     * The most recently cancelled orders, every kind of cancellation, newest
+     * activity first: one page of $perPage (0.7.5, CancelledOrderCheck).
+     * last_activity is the moment of cancelling.
+     *
+     * @return array<int,array> raw order objects from the API
+     */
+    public function getCancelledOrders( int $perPage ): array {
+        $query = array( 'status' => 'Cancelled', 'sort' => 'last_activity', 'sort_order' => 'desc', 'per_page' => (string) $perPage );
+        $data  = $this->getJson( self::BASE . '/marketplace/orders?' . http_build_query( $query ), 'cancelled orders' );
+        return array_values( array_filter( (array) ( $data['orders'] ?? array() ), 'is_array' ) );
+    }
+
     /** Creates a marketplace listing; returns the new listing id. */
     public function createListing( array $fields ): int {
         $body = $this->call( 'POST', self::BASE . '/marketplace/listings', (string) json_encode( $fields ) );

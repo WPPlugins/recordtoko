@@ -218,6 +218,8 @@ function recordtoko_container(): array {
     $practice_pull    = '1' === $sync['practice_pull']; // shop stock writes
     $offline_sold_out = '1' === ( $sync['offline_sold_out'] ?? '0' ); // Draft/Expired on Discogs = sold out in the shop
     $sync_state       = new RecordToko_Sync_State_Store();
+    // Constructor order: ( DiscogsClient, ProductStore, ChangeLogger, bool $practice, bool $offlineMeansSoldOut = false ).
+    $reconciler       = new \RecordToko\ReconcileRunner( $client, $store, $logger, $practice_pull, $offline_sold_out );
 
     $container = array(
         'transport'  => $transport,
@@ -231,8 +233,9 @@ function recordtoko_container(): array {
         'sync_state' => $sync_state,
         'poller'     => new \RecordToko\OrderPoller( $client, $sync_state, $logger ),
         'sync_engine' => new \RecordToko\SyncEngine( $store, $logger, $practice_pull ),
-        // Constructor order: ( DiscogsClient, ProductStore, ChangeLogger, bool $practice, bool $offlineMeansSoldOut = false ).
-        'reconciler' => new \RecordToko\ReconcileRunner( $client, $store, $logger, $practice_pull, $offline_sold_out ),
+        'reconciler' => $reconciler,
+        // A cancelled Discogs order brings its record back with the next order poll (0.7.5).
+        'cancelled_orders' => new \RecordToko\CancelledOrderCheck( $client, $sync_state, $logger, $reconciler ),
         'new_listings' => new \RecordToko\NewListingImporter( $runner, $logger, $client ),
         'writer'     => new \RecordToko\DiscogsWriter( $client, $logger, $practice ),
         'margin'     => new \RecordToko\MarginCalculator(),

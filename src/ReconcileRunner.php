@@ -46,6 +46,16 @@ namespace RecordToko;
  *               for a record listed from the shop whose listing holds fewer
  *               copies than the shop: it stays unread, like For Sale above.
  *
+ * Back for sale (0.7.5): when a Discogs order is cancelled, Discogs puts the
+ * same listing up for sale again. If this run had already archived the link
+ * as sold, no product owns the listing any more. A store that can relink
+ * (ListingRelinkStore) gives the link back to the one product it was archived
+ * on — only when that record has no other link, the listing is its most
+ * recent archived one, its stock is managed and at 0 — with the shop-side
+ * removals that were still open then. The For Sale rule above then brings the
+ * copies back. Anything less clear is flagged for a human and left alone.
+ * Only Discogs to shop: nothing is written to Discogs.
+ *
  * Missing pass: a listing the seller DELETED on Discogs never shows up in
  * the inventory, so the loop above would never see it. After the loop every
  * linked product whose listing was not returned is checked one by one with
@@ -123,6 +133,8 @@ class ReconcileRunner {
      *   gone     of those: deleted on Discogs (404) → stock 0, link archived
      *   error    of those: could not be checked today, left untouched
      *   brake    true when the missing pass was skipped as a precaution
+     *   relinked sold listings back for sale on Discogs whose archived link was
+     *            restored (0.7.5; in practice mode: would have been)
      *   details  products that got missing record details filled in (0.7.0)
      *   prices   products whose Discogs price was stored because it changed (0.7.1)
      *   details_left  products still waiting for details, past this run's
@@ -133,7 +145,7 @@ class ReconcileRunner {
      *            waiting past this run's portion (0.7.1)
      */
     public function run( string $username ): array {
-        $sum  = array( 'checked' => 0, 'fixed' => 0, 'attention' => 0, 'unknown' => 0, 'detached' => 0, 'shop_sold_open' => 0, 'missing' => 0, 'gone' => 0, 'error' => 0, 'brake' => false, 'details' => 0, 'prices' => 0, 'details_left' => 0, 'notes' => 0, 'notes_by_hand' => 0, 'notes_new' => 0, 'notes_left' => 0 );
+        $sum  = array( 'checked' => 0, 'fixed' => 0, 'attention' => 0, 'unknown' => 0, 'detached' => 0, 'relinked' => 0, 'shop_sold_open' => 0, 'missing' => 0, 'gone' => 0, 'error' => 0, 'brake' => false, 'details' => 0, 'prices' => 0, 'details_left' => 0, 'notes' => 0, 'notes_by_hand' => 0, 'notes_new' => 0, 'notes_left' => 0 );
         $seen = array();
         $this->newListings = array();
         $this->toFollowUp  = array();
@@ -335,7 +347,16 @@ class ReconcileRunner {
         $qty     = isset( $listing['quantity'] ) ? (int) $listing['quantity'] : 1;
         $sku     = 'RTK-' . $listingId;
         $product = $this->store->findBySku( $sku );
-        if ( null === $product || ( array_key_exists( 'owned', $product ) && ! $product['owned'] ) ) {
+        if ( 'For Sale' === $status && $listingId > 0 && ! $this->owns( $product ) ) {
+            $relink = $this->relinkCancelledSale( $sku, $listingId, $qty, $sum );
+            if ( 'flagged' === $relink ) {
+                return;
+            }
+            if ( 'linked' === $relink ) {
+                $product = $this->store->findBySku( $sku );
+            }
+        }
+        if ( ! $this->owns( $product ) ) {
             $sum['unknown']++; // summarised at the end, not logged per item
             if ( null === $product && 'For Sale' === $status && $listingId > 0 ) {
                 $this->newListings[] = $listing;
@@ -443,7 +464,7 @@ class ReconcileRunner {
      * of copies, and the first read does not happen later on top of it.
      */
     public function readOne( int $listingId, array $listing ): void {
-        $sum = array( 'checked' => 0, 'fixed' => 0, 'attention' => 0, 'unknown' => 0, 'detached' => 0, 'shop_sold_open' => 0, 'missing' => 0, 'gone' => 0, 'error' => 0, 'brake' => false );
+        $sum = array( 'checked' => 0, 'fixed' => 0, 'attention' => 0, 'unknown' => 0, 'detached' => 0, 'relinked' => 0, 'shop_sold_open' => 0, 'missing' => 0, 'gone' => 0, 'error' => 0, 'brake' => false );
         $this->processListing( $listingId, $listing, $sum );
     }
 
@@ -798,6 +819,79 @@ class ReconcileRunner {
     }
 
     /** Applies a stock fix, or in practice mode only logs what would have happened. */
+    /** A product RecordToko manages for this listing (findBySku() found one that carries a link). */
+    private function owns( ?array $product ): bool {
+        return null !== $product && ( ! array_key_exists( 'owned', $product ) || (bool) $product['owned'] );
+    }
+
+    /**
+     * A For Sale listing no product owns, that the store archived on a product
+     * as sold (0.7.5): its Discogs order was cancelled and Discogs put it up
+     * for sale again.
+     *
+     *   null      not an archived listing (or a store that cannot relink): the
+     *             usual unknown/new-listing handling follows
+     *   'linked'  the link is back, with the shop-side removals that were open
+     *             when it was archived and the quantity as read; the caller
+     *             continues with the For Sale rule, which sets the stock
+     *   'flagged' a case for a human (logged), or practice mode (logged as
+     *             what would happen): nothing more to do for this listing
+     *
+     * Linked back only when it is clear which copy this is: one product, not
+     * linked to anything else, this listing its most recent archived link,
+     * stock managed and exactly 0, and no stock change in the shop since the
+     * link was archived (copies the listing never held, or a sale in the shop
+     * meanwhile: a human decides). A link archived before 0.7.5 did not keep
+     * its open shop sales, so whether the copy is still there is unknown:
+     * always flagged.
+     */
+    private function relinkCancelledSale( string $sku, int $listingId, int $qty, array &$sum ): ?string {
+        if ( ! $this->store instanceof ListingRelinkStore ) {
+            return null;
+        }
+        $links = $this->store->archivedLinks( $listingId );
+        if ( array() === $links ) {
+            return null;
+        }
+        $link = $links[0];
+        $why  = null;
+        if ( count( $links ) > 1 ) {
+            $why = sprintf( '%d records in the shop were once linked to it', count( $links ) );
+        } elseif ( (int) $link['listing_id'] > 0 ) {
+            $why = sprintf( 'the record is linked to listing %d now', (int) $link['listing_id'] );
+        } elseif ( empty( $link['last'] ) ) {
+            $why = 'the record was linked to another listing after this one';
+        } elseif ( empty( $link['managed'] ) ) {
+            $why = 'stock is not managed in WooCommerce for this record';
+        } elseif ( (int) $link['stock'] > 0 ) {
+            $why = sprintf( 'the shop holds %d of this record without a link', (int) $link['stock'] );
+        } elseif ( (int) $link['stock'] < 0 ) {
+            $why = sprintf( 'the shop stock is %d (sold on backorder while the link was archived?)', (int) $link['stock'] );
+        } elseif ( ! empty( $link['touched'] ) ) {
+            $why = 'the shop stock of this record changed after the link was archived';
+        } elseif ( null === $link['open'] ) {
+            $why = 'the link was archived before version 0.7.5, which did not keep the shop sales still open on Discogs';
+        }
+        if ( null !== $why ) {
+            $this->log->log( $sku, 'reconcile-attention', sprintf(
+                'listing %d is for sale on Discogs again (a cancelled order?), but %s — not linked back automatically; check the record and the listing',
+                $listingId, $why
+            ) );
+            $sum['attention']++;
+            return 'flagged';
+        }
+        $open   = max( 0, (int) ( $link['open'] ?? 0 ) );
+        $detail = sprintf( 'listing %d is for sale on Discogs again (its order was cancelled) — link restored', $listingId );
+        $sum['relinked']++;
+        if ( $this->practice ) {
+            $this->log->log( $sku, 'listing-relinked (practice mode)', $detail . sprintf( ', stock 0 → %d', max( 0, $qty - $open ) ) );
+            return 'flagged';
+        }
+        $this->store->relink( (int) $link['id'], $listingId, ! empty( $link['from_shop'] ), $open, $qty );
+        $this->log->log( $sku, 'listing-relinked', $detail . ( $open > 0 ? sprintf( '; %d shop-side removal%s still open on Discogs', $open, 1 === $open ? '' : 's' ) : '' ) );
+        return 'linked';
+    }
+
     private function fix( string $sku, int $productId, int $qty, string $detail, string $action = 'reconcile-fix' ): void {
         if ( ! $this->practice ) {
             $this->store->setStock( $productId, $qty );
@@ -822,10 +916,12 @@ class ReconcileRunner {
             'checked %d listings: %d fixed, %d attention, %d unknown, %d detached, %d shop-side removals still open on Discogs; %d linked records missing from the inventory',
             $sum['checked'], $sum['fixed'], $sum['attention'], $sum['unknown'], $sum['detached'], $sum['shop_sold_open'], $sum['missing']
         );
+        $relinked = (int) ( $sum['relinked'] ?? 0 );
+        $back     = $relinked > 0 ? sprintf( '; %d sold listing%s back for sale on Discogs (order cancelled): link restored', $relinked, 1 === $relinked ? '' : 's' ) : '';
         if ( $sum['brake'] ) {
-            return $line . ' — safety brake on, the missing records were left untouched';
+            return $line . ' — safety brake on, the missing records were left untouched' . $back;
         }
-        $line .= sprintf( ': %d gone, %d could not be checked', $sum['gone'], $sum['error'] );
+        $line .= sprintf( ': %d gone, %d could not be checked', $sum['gone'], $sum['error'] ) . $back;
         $line .= $this->portionPart( 'record details (condition, cat. no., release) filled in for', (int) $sum['details'], (int) $sum['details_left'] );
         $line .= $this->portionPart( 'Discogs price stored for', (int) $sum['prices'], 0 );
         $line .= $this->portionPart( 'notes followed from now on for', (int) $sum['notes_new'], 0 );
