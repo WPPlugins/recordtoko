@@ -4,14 +4,48 @@
  * through the queue, online or not; the server dedupes by scan id.
  */
 import { parseScan, codeToId } from './scan-parse.js';
-import { createQueue, groupBySale, saleView, saleNumbers, currentSaleNumber } from './queue.js';
+import { createQueue, groupBySale, saleView, saleNumbers, currentSaleNumber, requestBody, needsAttention } from './queue.js';
 import { openStores } from './idb-store.js';
 import { createScanner } from './scanner.js';
 import { fetchWithTimeout } from './net.js';
+import { searchLines, cardPriceLine, stickerLine, stickerListLine, jobLine } from './product-info.js';
+import {
+  MAX_PER_PDF,
+  MAX_COUNT,
+  storageKey,
+  snapshot,
+  copiesOf,
+  clampCount,
+  inQueue,
+  addToQueue,
+  removeFromQueue,
+  setQueueCount,
+  setAllCounts,
+  refreshSnaps,
+  totalStickers,
+  loadQueue,
+  loadJob,
+  saveJSON,
+  createJob,
+  portion,
+  toMark,
+  withDone,
+  jobFinished,
+  dropRecords,
+  sinceStart,
+  parseLocalInput,
+  toLocalInput,
+  chunk,
+  afterLoadFailure,
+  stickerMark,
+  afterRowMark,
+  markedRow,
+  nextPage,
+  addPage,
+} from './sticker-queue.js';
 
 const C = window.RTFS;
 const S = C.i18n || {};
-const MAX_STICKERS = 200;
 const KEEP_MS = 7 * 86400000;
 const SAME_CODE_MS = 3000;
 const API_TIMEOUT_MS = 10000;
@@ -28,6 +62,8 @@ let lastCode = '';
 let lastCodeAt = 0;
 let loggedOut = false;
 let toastTimer = 0;
+let cardId = null; // the product whose card is open
+let sheetKind = null; // what the open sheet shows: 'card', 'queue', 'job' or 'print'
 
 // ---------------------------------------------------------------- helpers
 
@@ -165,16 +201,27 @@ async function apiAuth(method, path, opts) {
   return res;
 }
 
-function send(item) {
-  const body = { id: item.productId, scan_id: item.scanId };
-  if (item.type === 'sell' && item.code) body.code = item.code;
-  return api('POST', item.type === 'sell' ? 'sell' : 'undo', { body });
+async function send(item) {
+  const res = await api('POST', item.type === 'sell' ? 'sell' : 'undo', { body: requestBody(item) });
+  // The shop says which mode it is in now (0.7.6): the banner follows a switch without a reload.
+  if (res.body && typeof res.body.order_mode === 'boolean' && res.body.order_mode !== !!C.orderMode) {
+    C.orderMode = res.body.order_mode;
+    renderBanner();
+  }
+  return res;
 }
 
-async function sync() {
+/**
+ * Sends what waits. own: the item whose result the caller shows itself
+ * (sell(), retryItem()); any other sale the shop did not book is said here
+ * (0.7.6): the record was handed over, so the seller must know.
+ */
+async function sync(own = null) {
   const res = await queue.replay(send, refreshNonce);
   if (res.needsLogin) setLoggedOut(true);
   else if (!res.stopped) setLoggedOut(false);
+  const others = (res.notSold || []).filter((i) => i.id !== own);
+  if (others.length) toast(t('notSoldToast', others.length), 'bad', others.map((i) => displayName(i.summary, i.code)).join(', '));
   await refreshCounts();
   if (view === 'today') await renderToday();
   return res;
@@ -218,9 +265,11 @@ async function refreshCounts() {
   pill.hidden = pending === 0;
   pill.textContent = t('pendingBanner', pending);
   const failed = items.filter((i) => i.status === 'failed').length;
+  // Sales sent later that the shop did not book, until the seller has seen them on Today (0.7.6).
+  const notSold = needsAttention(items);
   const bad = $('#failed');
-  bad.hidden = failed === 0;
-  bad.textContent = t('failedBanner', failed);
+  bad.hidden = failed === 0 && notSold === 0;
+  bad.textContent = [failed ? t('failedBanner', failed) : '', notSold ? t('notSoldBanner', notSold) : ''].filter(Boolean).join(' · ');
   const own = items.filter((i) => i.saleId === sale.id);
   const n = saleView(own).filter((r) => r.state === 'sold' || r.state === 'pending' || r.state === 'undo_failed').length;
   $('#sale-count').replaceChildren(
@@ -283,7 +332,10 @@ function setView(name) {
   else stopCamera();
   if (name === 'today') renderToday();
   if (name === 'search') setTimeout(() => $('#search-q').focus(), 50);
-  if (name === 'stickers' && !stickers.loaded) loadStickers(true);
+  if (name === 'stickers') {
+    if (stickers.loaded) renderStickers(); // the queue may have changed from a card
+    else loadStickers(true);
+  }
 }
 
 // ------------------------------------------------------------------ camera
@@ -324,7 +376,8 @@ async function onScan(text) {
   if (text === lastCode && now - lastCodeAt < SAME_CODE_MS) return;
   lastCode = text;
   lastCodeAt = now;
-  const parsed = parseScan(text, C.homeUrl);
+  // Every address the shop's stickers were printed under (0.7.6); an older shell only knows the current one.
+  const parsed = parseScan(text, C.homeUrls || C.homeUrl);
   if (parsed.error) {
     toast(t('foreign'), 'bad');
     return;
@@ -381,7 +434,11 @@ function showCard(code, s, offline, fromSearch) {
     fact(t('catno'), s.catno);
     fact(t('media'), s.media_condition);
     fact(t('sleeve'), s.sleeve_condition);
-    if (s.manage_stock && s.stock !== null && s.stock !== undefined) facts.push(h('dt', null, ''), h('dd', null, t('inStock', s.stock)));
+    fact(t('location'), s.location);
+    // Lines without a label: stock with both prices (0.7.6), and from Search whether the sticker is printed.
+    const line = (value) => value && facts.push(h('dt', null, ''), h('dd', null, value));
+    line(cardPriceLine(s, t));
+    if (fromSearch && !offline) line(stickerLine(s, t, C.locale));
     if (facts.length) body.push(h('dl', { class: 'facts' }, facts));
   } else {
     body.push(h('h2', { class: 'card-title', id: 'sheet-title' }, t('codeOnly', code)));
@@ -413,21 +470,31 @@ function showCard(code, s, offline, fromSearch) {
     prefetchPdf([s.id]); // ready before the tap, so iOS opens its print sheet at once
     // Discogs price chosen but unknown for this record: say so, as the Stickers list does.
     if (s.sticker_price_fallback) body.push(h('p', { class: 'note note-info' }, t('shopPriceUsed')));
-    actions.push(h('button', { class: 'btn', type: 'button', onclick: () => printStickers([s.id]) }, t('printSticker')));
+    actions.push(h('button', { class: 'btn', type: 'button', onclick: () => printPdf([s.id]) }, t('printSticker')));
+    // Print it later with others (0.7.6): the queue in the Stickers tab.
+    const queued = inQueue(stickerQueue, s.id);
+    actions.push(h('button', { class: 'btn', type: 'button', onclick: () => cardQueue(s, !queued) }, queued ? t('removeFromQueue') : t('addToQueue')));
+    // A print cancelled by mistake, or a sticker that never came out (0.7.6).
+    const printed = !!s.sticker_printed;
+    actions.push(h('button', { class: 'btn', type: 'button', onclick: (e) => markCardSticker(s, !printed, e.currentTarget) }, printed ? t('noStickerAfterAll') : t('hasSticker')));
   }
   actions.push(close);
   body.push(h('div', { class: 'actions' }, actions));
   openSheet(body);
+  cardId = s ? s.id : null;
 }
 
-function openSheet(nodes) {
+function openSheet(nodes, kind = 'card') {
   sheetOpen = true;
+  sheetKind = kind;
   $('#sheet-body').replaceChildren(...nodes);
   $('#sheet').hidden = false;
 }
 
 function closeSheet() {
   sheetOpen = false;
+  sheetKind = null;
+  cardId = null;
   lastCodeAt = Date.now(); // the sleeve is usually still in front of the camera
   $('#sheet').hidden = true;
   $('#sheet-body').replaceChildren();
@@ -460,9 +527,10 @@ async function sell(code, s, scanId) {
     return;
   }
   closeSheet();
-  await sync();
+  await sync(item.id);
   const fresh = (await queue.all()).find((i) => i.id === item.id) || item;
   showSellResult(fresh);
+  await seen(fresh); // its toast just said it
   if (view === 'search') doSearch($('#search-q').value); // show the new stock
 }
 
@@ -528,7 +596,7 @@ const UNDOABLE = new Set(['sold', 'pending', 'undo_failed']);
 async function renderToday() {
   // Today's scans, plus older ones that still wait or failed: those must stay in sight.
   const all = await queue.all();
-  const openSales = new Set(all.filter((i) => i.status === 'pending' || i.status === 'failed').map((i) => i.saleId));
+  const openSales = new Set(all.filter((i) => i.status === 'pending' || i.status === 'failed' || i.attention).map((i) => i.saleId));
   const items = all.filter((i) => sameDay(i.createdAt, Date.now()) || openSales.has(i.saleId));
   const list = $('#today-list');
   const sections = [];
@@ -549,11 +617,13 @@ async function renderToday() {
       const undoBody = (r.undo && r.undo.response && r.undo.response.body) || {};
       const hints = [];
       if (r.state === 'undone' && undoBody.hint === 'raise_discogs_qty') hints.push(t('raiseDiscogs'));
+      if (r.state === 'undone' && undoBody.hint === 'order_closed') hints.push(t('orderClosed'));
       if (r.state === 'undone' && undoBody.message) hints.push(undoBody.message);
+      if (r.attention) hints.push(t('notSoldCheck'));
       ul.append(
         h(
           'li',
-          { class: `row state-${r.state}` },
+          { class: `row state-${r.state}${r.attention ? ' attention' : ''}` },
           thumb(r.sell.summary && r.sell.summary.image),
           h(
             'div',
@@ -565,7 +635,8 @@ async function renderToday() {
           r.state === 'failed' || r.state === 'undo_failed'
             ? h('button', { class: 'btn btn-small', type: 'button', onclick: () => retryItem(r.state === 'failed' ? r.sell.id : r.undo.id) }, t('retry'))
             : null,
-          UNDOABLE.has(r.state) ? h('button', { class: 'btn btn-small', type: 'button', onclick: () => undoOne(r.sell.scanId) }, t('undo')) : null
+          UNDOABLE.has(r.state) ? h('button', { class: 'btn btn-small', type: 'button', onclick: () => undoOne(r.sell.scanId) }, t('undo')) : null,
+          r.attention ? h('button', { class: 'btn btn-small', type: 'button', onclick: () => seen(r.sell) }, t('checked')) : null
         )
       );
     }
@@ -576,10 +647,24 @@ async function renderToday() {
 
 async function retryItem(id) {
   if (!(await queue.retry(id))) return;
-  await sync();
+  await sync(id);
   const item = (await queue.all()).find((i) => i.id === id);
-  if (item && item.type === 'sell') showSellResult(item);
-  else if (item) showUndoResult([item]);
+  if (item && item.type === 'sell') {
+    showSellResult(item);
+    await seen(item);
+  } else if (item) showUndoResult([item]);
+}
+
+/** The seller has seen a sale the shop did not book: out of the red pill. */
+async function seen(item) {
+  if (!item || !item.attention) return;
+  try {
+    await queue.acknowledge(item.id);
+  } catch (e) {
+    return; // stays in the pill; the Today row has its own button
+  }
+  await refreshCounts();
+  if (view === 'today') await renderToday();
 }
 
 async function undoOne(scanId) {
@@ -623,6 +708,7 @@ function showUndoResult(undos) {
   for (const u of undos) {
     const b = (u.response && u.response.body) || {};
     if (b.hint === 'raise_discogs_qty') notes.push(t('raiseDiscogs'));
+    if (b.hint === 'order_closed') notes.push(t('orderClosed'));
     if (b.message) notes.push(b.message);
   }
   const restored = undos.filter((u) => u.result === 'restore').length;
@@ -634,8 +720,12 @@ function showUndoResult(undos) {
 let searchTimer = 0;
 let searchSeq = 0;
 
+/**
+ * A search result: catno · format · stock · shop price, then grading, Discogs
+ * price and location, then whether the sticker is printed (0.7.6), so two
+ * copies of the same record can be told apart.
+ */
 function productRow(s, onclick) {
-  const sub = [s.catno, (s.formats || []).join(', '), s.manage_stock ? t('inStock', s.stock) : t('resUnmanaged')].filter(Boolean).join(' · ');
   return h(
     'li',
     null,
@@ -643,7 +733,7 @@ function productRow(s, onclick) {
       'button',
       { class: 'row', type: 'button', onclick },
       thumb(s.image),
-      h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, displayName(s, s.code)), h('div', { class: 'row-sub' }, sub)),
+      h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, displayName(s, s.code)), searchLines(s, t, C.locale).map((x) => h('div', { class: 'row-sub' }, x))),
       h('span', { class: 'chevron', 'aria-hidden': 'true' })
     )
   );
@@ -682,67 +772,287 @@ async function doSearch(q) {
 // ---------------------------------------------------------------- stickers
 
 // changed: only stickers whose price changed since printing (0.7.3); changedCount: how many, from the server.
-const stickers = { loaded: false, format: 'LP', missing: true, changed: false, changedCount: 0, q: '', page: 0, items: [], total: 0, selected: new Set() };
+// since (0.7.6): { preset: 'hour'|'today'|'at', from: ms }, the records put on Discogs since then, oldest
+// first; perRecord: 'one' or 'all' copies per record then; counts: the −/+ of a record on top of that.
+// changedPartial (0.7.6): the server stopped counting after its time budget, so there may be more ("12+").
+// dropped (0.7.6): rows that left the list in place since its last page (afterRowMark(), nextPage()).
+const stickers = { loaded: false, busy: false, format: 'LP', missing: true, changed: false, changedCount: 0, changedPartial: false, q: '', page: 0, items: [], total: 0, dropped: 0, since: null, perRecord: 'all', counts: new Map() };
 let stickerTimer = 0;
 let stickerSeq = 0;
+let countSeq = 0;
+/** Since mode loads the whole list, so "Print all" covers it: pages of 100, this many at most (then Load more). */
+const SINCE_PAGES = 10;
+
+// The sticker queue and the last print job (0.7.6), kept on this phone for this shop (sticker-queue.js).
+const QUEUE_KEY = storageKey('sticker-queue', C.homeUrl);
+const JOB_KEY = storageKey('print-job', C.homeUrl);
+let stickerQueue = [];
+let printJob = null;
+let notKeptSaid = false;
+
+function localStore() {
+  try {
+    return window.localStorage;
+  } catch (e) {
+    return null; // blocked by the browser
+  }
+}
+
+/** Saved at every change. A browser that keeps nothing is said once; the queue then lasts until the app closes. */
+function keep(key, value) {
+  if (saveJSON(localStore(), key, value) || notKeptSaid) return;
+  notKeptSaid = true;
+  toast(t('queueNotKept'), 'warn');
+}
+
+function saveQueue() {
+  keep(QUEUE_KEY, stickerQueue);
+  renderQueueBar();
+}
+
+function saveJob() {
+  keep(JOB_KEY, printJob);
+  renderJobRow();
+}
+
+function stickersText(n) {
+  return t(n === 1 ? 'stickerOne' : 'stickerMany', n);
+}
+
+/** A moment as the app shows it: the time when it is today, else the date and the time. */
+function whenText(ms) {
+  if (sameDay(ms, Date.now())) return clock(ms);
+  try {
+    return new Date(ms).toLocaleString(String(C.locale || 'en').replace('_', '-'), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  } catch (e) {
+    return new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
+  }
+}
 
 async function loadStickers(reset) {
   if (reset) {
     stickers.page = 0;
     stickers.items = [];
     stickers.total = 0;
-    stickers.selected.clear();
+    stickers.dropped = 0;
   }
   stickers.loaded = true;
+  stickers.busy = true;
   renderStickers();
   const mine = ++stickerSeq; // a newer search or filter wins over a slower answer
   try {
-    const params = { format: stickers.format, missing_sticker: stickers.missing ? '1' : '0', page: stickers.page + 1, per_page: 100 };
-    if (stickers.changed) params.price_changed = '1';
-    else if (stickers.page === 0) params.count_changed = '1'; // the count on the first page only
+    const page = nextPage(stickers, 100);
+    const params = { format: stickers.format, missing_sticker: stickers.missing ? '1' : '0', page, per_page: 100 };
+    if (stickers.since) params.since = new Date(stickers.since.from).toISOString();
+    else if (stickers.changed) params.price_changed = '1';
     if (stickers.q.length >= 2) params.q = stickers.q;
     const res = await apiAuth('GET', 'products', { params });
     if (mine !== stickerSeq) return;
     if (res.status !== 200 || !res.body || !Array.isArray(res.body.items)) throw new Error(String(res.status));
-    stickers.page += 1;
-    stickers.items.push(...res.body.items);
-    stickers.total = res.body.total;
-    if (typeof res.body.changed === 'number') stickers.changedCount = res.body.changed;
+    Object.assign(stickers, addPage(stickers, page, res.body));
+    if (typeof res.body.changed === 'number') {
+      stickers.changedCount = res.body.changed;
+      stickers.changedPartial = !!res.body.changed_partial;
+    }
+    // The "changed price" count on the first page, as a request of its own (0.7.6).
+    if (stickers.page === 1 && !stickers.since && !stickers.changed) loadChangedCount();
     res.body.items.forEach((s) => stores.products.put(s));
+    // A queued record in this list: the queue shows its fresh price, stock and location.
+    if (res.body.items.some((s) => inQueue(stickerQueue, s.id))) {
+      stickerQueue = refreshSnaps(stickerQueue, res.body.items);
+      saveQueue();
+    }
+    const more = !!stickers.since && stickers.items.length < stickers.total && stickers.page < SINCE_PAGES;
+    stickers.busy = more;
     renderStickers();
+    if (more) loadStickers(false);
   } catch (e) {
     if (mine !== stickerSeq) return;
     stickers.loaded = false;
+    stickers.busy = false;
+    // A since list that loaded only in part is not offered as "Print all" (0.7.6).
+    Object.assign(stickers, afterLoadFailure(stickers));
+    renderStickerCount();
     $('#sticker-list').replaceChildren(h('li', { class: 'muted' }, navigator.onLine ? t('error') : t('needOnline')));
   }
 }
 
+/**
+ * How many stickers changed price since printing (0.7.3), asked on its own
+ * since 0.7.6: on a shop with thousands of priced stickers the count is
+ * slow, and a count that fails or comes late must not take the list down.
+ */
+async function loadChangedCount() {
+  const mine = ++countSeq;
+  const params = { format: stickers.format, count_only: '1' };
+  if (stickers.q.length >= 2) params.q = stickers.q;
+  try {
+    const res = await apiAuth('GET', 'products', { params });
+    if (mine !== countSeq || res.status !== 200 || !res.body || typeof res.body.changed !== 'number') return;
+    stickers.changedCount = res.body.changed;
+    stickers.changedPartial = !!res.body.changed_partial;
+    renderChangedCount();
+  } catch (e) {
+    /* only a hint: the list stays as it is */
+  }
+}
+
+/** "Only changed price (12)"; "12+" when the server stopped counting. */
+function renderChangedCount() {
+  const n = stickers.changedCount;
+  $('#changed-row').hidden = !!stickers.since || (!stickers.changed && n === 0);
+  $('#changed-count').textContent = n > 0 ? `${n}${stickers.changedPartial ? '+' : ''}` : '';
+}
+
 function renderStickers() {
-  for (const chip of document.querySelectorAll('.chip')) chip.setAttribute('aria-checked', String(chip.dataset.format === stickers.format));
+  const since = stickers.since;
+  for (const chip of document.querySelectorAll('.chip[data-format]')) chip.setAttribute('aria-checked', String(chip.dataset.format === stickers.format));
+  for (const chip of document.querySelectorAll('.chip[data-since]')) chip.setAttribute('aria-checked', String(chip.dataset.since === (since ? since.preset : '')));
+  $('#since-at').hidden = !since || since.preset !== 'at';
+  const info = $('#since-info');
+  info.hidden = !since;
+  info.textContent = since ? `${t('sinceFrom', whenText(since.from))} ${t('sinceNote')}` : '';
+  const per = $('#per-record');
+  per.hidden = !since;
+  per.replaceChildren(
+    since
+      ? perRecordChoice(stickers.perRecord, (rule) => {
+          stickers.perRecord = rule;
+          stickers.counts.clear();
+          renderStickers();
+        })
+      : ''
+  );
   $('#only-missing').checked = stickers.missing && !stickers.changed;
   $('#only-changed').checked = stickers.changed;
-  $('#changed-row').hidden = !stickers.changed && stickers.changedCount === 0;
-  $('#changed-count').textContent = stickers.changedCount > 0 ? String(stickers.changedCount) : '';
+  renderChangedCount();
   const ul = $('#sticker-list');
   if (stickers.loaded && stickers.page > 0 && !stickers.items.length) {
     ul.replaceChildren(h('li', { class: 'empty' }, stickers.q.length >= 2 ? t('noResults') : t('listEmpty')));
   } else {
-    ul.replaceChildren(
-      ...stickers.items.map((s) => {
-        const box = h('input', { type: 'checkbox', class: 'select', checked: stickers.selected.has(s.id) });
-        box.addEventListener('change', () => {
-          if (box.checked) stickers.selected.add(s.id);
-          else stickers.selected.delete(s.id);
-          renderStickerCount();
-        });
-        const sub = [s.catno, (s.formats || []).join(', '), s.sticker_printed ? t('printedOn', String(s.sticker_printed).slice(0, 10)) : ''].filter(Boolean).join(' · ');
-        const hints = [s.sticker_price_fallback ? t('shopPriceUsed') : '', s.sticker_price_changed ? t('priceChanged', s.sticker_price_printed) : ''].filter(Boolean);
-        return h('li', null, h('label', { class: 'row' }, box, thumb(s.image), h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, displayName(s, s.code)), sub ? h('div', { class: 'row-sub' }, sub) : null, stickerPrices(s), hints.map((x) => h('div', { class: 'row-hint' }, x)))));
-      })
-    );
+    const queued = new Set(stickerQueue.map((e) => e.id));
+    ul.replaceChildren(...stickers.items.map((s) => (since ? sinceRow(s) : tickRow(s, queued.has(s.id)))));
   }
-  $('#load-more').hidden = stickers.items.length >= stickers.total;
+  $('#load-more').hidden = stickers.items.length >= stickers.total || stickers.busy;
   renderStickerCount();
+  renderJobRow();
+}
+
+/** Title, the Stickers line (catno · format · grading · location), both prices and the hints of a record. */
+function stickerMain(s, extra) {
+  const sub = [stickerListLine(s, t, C.locale), extra].filter(Boolean).join(' · ');
+  const hints = [s.sticker_price_fallback ? t('shopPriceUsed') : '', s.sticker_price_changed ? t('priceChanged', s.sticker_price_printed) : ''].filter(Boolean);
+  return h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, displayName(s, t('codeOnly', s.code || s.id))), sub ? h('div', { class: 'row-sub' }, sub) : null, stickerPrices(s), hints.map((x) => h('div', { class: 'row-hint' }, x)));
+}
+
+/** A row to tick: ticked = in the sticker queue, which keeps it through other searches and filters (0.7.6). */
+function tickRow(s, queued) {
+  const box = h('input', { type: 'checkbox', class: 'select', checked: queued });
+  box.addEventListener('change', () => {
+    stickerQueue = box.checked ? addToQueue(stickerQueue, snapshot(s)) : removeFromQueue(stickerQueue, s.id);
+    saveQueue();
+    renderStickerCount();
+  });
+  return h('li', null, h('label', { class: 'row' }, box, thumb(s.image), stickerMain(s)), rowStickerAction(s));
+}
+
+/**
+ * "Has a sticker" / "No sticker after all" under a row of the Stickers list
+ * (0.7.6, wish 1c). Outside the row's label, so the tap does not tick it.
+ */
+function rowStickerAction(s) {
+  const mark = stickerMark(s);
+  return h('div', { class: 'row-actions' }, h('button', { class: 'btn btn-small', type: 'button', onclick: (e) => markRowSticker(s, e.currentTarget) }, t(mark.label)));
+}
+
+/**
+ * The row's sticker button. A list to tick shows the new mark in place, so
+ * the pages loaded with "Load more" stay (0.7.6). A since list loads again
+ * as a whole, as does a list with a page loading during the mark: the
+ * server may have cut that page before or after the mark.
+ */
+async function markRowSticker(s, button) {
+  const mark = stickerMark(s);
+  if (mark.ask && !window.confirm(t('noStickerAsk'))) return;
+  button.disabled = true;
+  const quiet = !stickers.busy;
+  const seq = stickerSeq;
+  const done = await markSticker([s.id], mark.printed, false);
+  if (!done || !done.ids.includes(s.id)) {
+    button.disabled = false;
+    return;
+  }
+  if (view !== 'stickers' || stickers.since || !quiet || stickers.busy || seq !== stickerSeq) {
+    stickersChanged();
+    return;
+  }
+  stores.products.put(markedRow(s, done.printed));
+  Object.assign(stickers, afterRowMark(stickers, s.id, done.printed));
+  renderStickers();
+  if (!stickers.changed && s.sticker_price_changed) loadChangedCount();
+  if (!stickers.items.length && stickers.total > 0) loadStickers(false);
+}
+
+/** Stickers for a record in since mode: its own −/+, else 1 or all copies. */
+function sinceCount(s) {
+  return stickers.counts.has(s.id) ? stickers.counts.get(s.id) : copiesOf(s, stickers.perRecord);
+}
+
+function sinceTotal() {
+  return stickers.items.reduce((n, s) => n + sinceCount(s), 0);
+}
+
+/** A row in since mode: when it was listed, and − n + (0 leaves it out of this print). */
+function sinceRow(s) {
+  const listed = Date.parse(s.listed || '');
+  const row = h('div', { class: 'row' }, thumb(s.image), stickerMain(s, Number.isNaN(listed) ? '' : t('listedAt', whenText(listed))));
+  const n = sinceCount(s);
+  row.classList.toggle('row-off', n === 0);
+  row.append(
+    stepper(n, 0, (next) => {
+      stickers.counts.set(s.id, next);
+      row.classList.toggle('row-off', next === 0);
+      renderStickerCount();
+    })
+  );
+  return h('li', null, row, rowStickerAction(s));
+}
+
+/** − n + for the stickers of one record. */
+function stepper(value, min, onChange) {
+  let n = clampCount(value, min);
+  const out = h('output', { class: 'count' }, String(n));
+  const less = h('button', { class: 'step', type: 'button', 'aria-label': t('fewer') }, '−');
+  const more = h('button', { class: 'step', type: 'button', 'aria-label': t('more') }, '+');
+  const show = () => {
+    out.textContent = String(n);
+    less.disabled = n <= min;
+    more.disabled = n >= MAX_COUNT;
+  };
+  const step = (d) => {
+    n = clampCount(n + d, min);
+    show();
+    onChange(n);
+  };
+  less.addEventListener('click', (e) => {
+    e.preventDefault();
+    step(-1);
+  });
+  more.addEventListener('click', (e) => {
+    e.preventDefault();
+    step(1);
+  });
+  show();
+  return h('div', { class: 'stepper', role: 'group', 'aria-label': t('perRecord') }, less, out, more);
+}
+
+/** "Stickers per record: 1 | All copies". */
+function perRecordChoice(current, onPick) {
+  const chips = [
+    ['one', t('perRecordOne')],
+    ['all', t('perRecordAll')],
+  ].map(([rule, label]) => h('button', { type: 'button', class: 'chip', role: 'radio', 'aria-checked': String(rule === current), onclick: () => onPick(rule) }, label));
+  return h('div', { class: 'per-record' }, h('span', null, t('perRecord')), h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': t('perRecord') }, chips));
 }
 
 /**
@@ -766,24 +1076,369 @@ function stickerPrices(s) {
 }
 
 function renderStickerCount() {
-  const n = stickers.selected.size;
-  $('#sticker-count').textContent = stickers.total ? t('shownOf', stickers.items.length, stickers.total) : '';
-  const btn = $('#print');
-  btn.textContent = t('printN', n);
-  btn.disabled = n === 0;
-  $('#select-all').textContent = allChosen() ? t('selectNone') : t('selectAll');
+  const all = $('#select-all');
+  const count = $('#sticker-count');
+  all.hidden = !!stickers.since;
+  if (stickers.since) {
+    const shown = stickers.items.length < stickers.total ? t('shownOf', stickers.items.length, stickers.total) : recordsText(stickers.total);
+    count.textContent = stickers.total ? `${shown} · ${stickersText(sinceTotal())}` : '';
+  } else {
+    count.textContent = stickers.total ? t('shownOf', stickers.items.length, stickers.total) : '';
+    all.textContent = allChosen() ? t('selectNone') : t('selectAll');
+  }
+  renderQueueBar();
 }
 
-/** Everything that can be chosen is chosen: all loaded, or the 200 maximum (Fable check 20-11). */
+/** The bottom of the Stickers tab: "Print all N" in since mode, else "Queue: N stickers · View · Print · Clear". */
+function renderQueueBar() {
+  const all = $('#print-all');
+  const bar = $('#queue-bar');
+  renderSearchQueueBar();
+  if (stickers.since) {
+    const n = sinceTotal();
+    bar.hidden = true;
+    all.hidden = false;
+    all.textContent = t('printAllN', n);
+    all.disabled = n === 0 || stickers.busy;
+    return;
+  }
+  all.hidden = true;
+  bar.hidden = stickerQueue.length === 0;
+  $('#queue-count').textContent = t('queueN', stickersText(totalStickers(stickerQueue)));
+}
+
+/** The bottom of Search (0.7.6): "Queue: N stickers · Print all N · View", so search, add and print go on there. */
+function renderSearchQueueBar() {
+  const bar = $('#search-queue-bar');
+  if (!bar) return; // a shell saved before 0.7.6's rebuild has no such bar
+  const n = totalStickers(stickerQueue);
+  bar.hidden = stickerQueue.length === 0;
+  $('#search-queue-count').textContent = t('queueN', stickersText(n));
+  $('#search-queue-print').textContent = t('printAllN', n);
+}
+
+/** Every record shown is in the queue. */
 function allChosen() {
-  const n = stickers.items.length;
-  return n > 0 && (stickers.items.every((s) => stickers.selected.has(s.id)) || stickers.selected.size >= Math.min(MAX_STICKERS, n));
+  return stickers.items.length > 0 && stickers.items.every((s) => inQueue(stickerQueue, s.id));
 }
 
+/** Select all: every record shown into the queue; select none: every record shown out of it. */
 function toggleAll() {
-  if (allChosen()) stickers.selected.clear();
-  else stickers.items.slice(0, MAX_STICKERS).forEach((s) => stickers.selected.add(s.id));
+  if (allChosen()) {
+    const shown = new Set(stickers.items.map((s) => s.id));
+    stickerQueue = stickerQueue.filter((e) => !shown.has(e.id));
+  } else {
+    for (const s of stickers.items) stickerQueue = addToQueue(stickerQueue, snapshot(s));
+  }
+  saveQueue();
   renderStickers();
+}
+
+/** "Last hour", "Today", "From…" (a date and time) or "Any time" (0.7.6). */
+function setSince(preset) {
+  if (!preset) {
+    stickers.since = null;
+  } else {
+    let from = sinceStart(preset);
+    const field = $('#since-at');
+    if (preset === 'at') {
+      if (parseLocalInput(field.value) === null) {
+        const d = new Date();
+        d.setMinutes(0, 0, 0); // this hour, to change
+        field.value = toLocalInput(d.getTime());
+      }
+      from = parseLocalInput(field.value);
+    }
+    if (!stickers.since) {
+      // "Print everything since": every format, only records without a sticker yet.
+      stickers.format = 'all';
+      stickers.missing = true;
+      stickers.changed = false;
+    }
+    stickers.since = { preset, from };
+    stickers.perRecord = 'all';
+    stickers.counts.clear();
+  }
+  loadStickers(true);
+  if (preset === 'at') {
+    try {
+      $('#since-at').showPicker();
+    } catch (e) {
+      $('#since-at').focus();
+    }
+  }
+}
+
+// ------------------------------------------------------ queue, print jobs
+
+/** The queue on its own: every record in it, its −/+, "Has a sticker" and Remove. */
+function openQueue() {
+  const body = [h('h2', { class: 'card-title', id: 'sheet-title' }, t('queueTitle'))];
+  const close = h('button', { class: 'btn', type: 'button', onclick: closeSheet }, t('close'));
+  if (!stickerQueue.length) {
+    body.push(h('p', { class: 'empty' }, t('queueEmpty')), h('div', { class: 'actions' }, close));
+    openSheet(body, 'queue');
+    return;
+  }
+  const print = h('button', { class: 'btn btn-primary btn-huge', type: 'button', onclick: () => startJob('queue') });
+  const showTotal = () => {
+    print.textContent = t('printAllN', totalStickers(stickerQueue));
+  };
+  body.push(
+    perRecordChoice(null, (rule) => {
+      stickerQueue = setAllCounts(stickerQueue, rule);
+      saveQueue();
+      openQueue();
+    })
+  );
+  const rows = stickerQueue.map((e) => {
+    const sub = stickerListLine(e.snap, t, C.locale);
+    const tools = h(
+      'div',
+      { class: 'row-tools' },
+      stepper(e.count, 1, (n) => {
+        stickerQueue = setQueueCount(stickerQueue, e.id, n);
+        saveQueue();
+        showTotal();
+      }),
+      h('button', { class: 'btn btn-small', type: 'button', onclick: (ev) => queueHasSticker(e.id, ev.currentTarget) }, t('hasSticker')),
+      h('button', { class: 'btn btn-small', type: 'button', onclick: () => leaveQueue(e.id) }, t('remove'))
+    );
+    return h('li', null, h('div', { class: 'row' }, thumb(e.snap.image), h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, displayName(e.snap, t('codeOnly', e.snap.code || e.id))), sub ? h('div', { class: 'row-sub' }, sub) : null, stickerPrices(e.snap), tools)));
+  });
+  body.push(h('ul', { class: 'list sheet-list' }, rows));
+  showTotal();
+  body.push(h('div', { class: 'actions actions-sticky' }, print, h('button', { class: 'btn', type: 'button', onclick: clearQueue }, t('clearQueue')), close));
+  keepScroll('queue', () => openSheet(body, 'queue'));
+}
+
+/** Re-render a sheet of the same kind without jumping back to its top. */
+function keepScroll(kind, render) {
+  const card = $('.sheet-card');
+  const top = sheetOpen && sheetKind === kind ? card.scrollTop : 0;
+  render();
+  card.scrollTop = top;
+}
+
+function leaveQueue(id) {
+  stickerQueue = removeFromQueue(stickerQueue, id);
+  saveQueue();
+  if (view === 'stickers') renderStickers();
+  openQueue();
+}
+
+/** "Has a sticker" in the queue (1c): marked like a print, and out of the queue. */
+async function queueHasSticker(id, button) {
+  button.disabled = true;
+  const done = await markSticker([id], true);
+  if (!done || !done.ids.includes(id)) {
+    button.disabled = false;
+    return;
+  }
+  stickerQueue = removeFromQueue(stickerQueue, id);
+  saveQueue();
+  if (sheetOpen && sheetKind === 'queue') openQueue();
+}
+
+/** Never by itself after a print (a paper jam must not lose the queue): only on purpose. */
+function clearQueue() {
+  if (!stickerQueue.length || !window.confirm(t('clearQueueAsk'))) return;
+  stickerQueue = [];
+  saveQueue();
+  toast(t('queueCleared'), 'good');
+  if (view === 'stickers') renderStickers();
+  if (sheetOpen && sheetKind === 'queue') closeSheet();
+  else if (sheetOpen && sheetKind === 'job') openJob();
+}
+
+/** The card's "Add to sticker queue" / "Remove from sticker queue". */
+function cardQueue(s, on) {
+  stickerQueue = on ? addToQueue(stickerQueue, snapshot(s)) : removeFromQueue(stickerQueue, s.id);
+  saveQueue();
+  if (view === 'stickers') renderStickers();
+  toast(on ? t('addedToQueue', stickersText(totalStickers(stickerQueue))) : t('removedFromQueue'), 'good');
+  if (sheetOpen && cardId === s.id) showCard(s.code, s, false, true);
+}
+
+/** A numbered print job out of the queue or the since list; it replaces the last one. */
+function startJob(source) {
+  const entries = source === 'since' ? stickers.items.map((s) => ({ id: s.id, count: sinceCount(s), snap: snapshot(s) })) : stickerQueue;
+  const job = createJob(entries, { source });
+  if (!job.ids.length) return;
+  if (printJob && !jobFinished(printJob) && !window.confirm(t('jobReplaceAsk', printJob.done, printJob.ids.length))) return;
+  printJob = job;
+  saveJob();
+  openJob();
+}
+
+function renderJobRow() {
+  const row = $('#job-open');
+  row.hidden = !printJob;
+  if (!printJob) return;
+  const n = printJob.ids.length;
+  row.textContent = jobFinished(printJob) ? t('jobRowDone', whenText(printJob.createdAt), n) : t('jobRow', whenText(printJob.createdAt), printJob.done, n);
+}
+
+/**
+ * The print job (1b', 1f): one numbered line per sticker with its grading,
+ * location and prices. Tap the last sticker that came out right, then
+ * continue from the next one, or mark everything up to it as printed.
+ * sel: the number tapped, or null.
+ */
+function openJob(sel = null) {
+  const job = printJob;
+  if (!job || !job.ids.length) {
+    closeSheet();
+    return;
+  }
+  const n = job.ids.length;
+  const finished = jobFinished(job);
+  const status = finished ? t('jobDone', stickersText(n)) : `${job.done ? `${t('jobProgress', job.done, n)} ` : ''}${t('jobHint')}`;
+  const list = h(
+    'ol',
+    { class: 'list job-list' },
+    job.ids.map((id, i) => {
+      const k = i + 1;
+      const snap = job.snaps[String(id)] || { id };
+      const sub = jobLine(snap, t);
+      return h(
+        'li',
+        null,
+        h(
+          'button',
+          { type: 'button', class: `row job-line${k <= job.done ? ' is-done' : ''}${k === sel ? ' is-sel' : ''}`, 'aria-pressed': String(k === sel), onclick: () => openJob(k === sel ? null : k) },
+          h('span', { class: 'job-nr' }, String(k)),
+          h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, displayName(snap, t('codeOnly', snap.code || id))), sub ? h('div', { class: 'row-sub' }, sub) : null)
+        )
+      );
+    })
+  );
+  const actions = [];
+  if (sel !== null) {
+    if (sel < n) {
+      const rest = portion(job, sel);
+      actions.push(h('button', { class: 'btn btn-primary btn-huge', type: 'button', onclick: () => printPortion(sel) }, t('continueFrom', rest.start, stickersText(rest.ids.length))));
+      prefetchSoon(rest.ids);
+    }
+    actions.push(
+      h('button', {
+        class: 'btn',
+        type: 'button',
+        onclick: (e) => {
+          e.currentTarget.disabled = true;
+          markUpTo(sel);
+        },
+      }, t('upToFine', sel))
+    );
+  } else if (!finished) {
+    const next = portion(job, job.done);
+    let label = t('printAllN', n);
+    if (job.done > 0) label = t('continueFrom', next.start, stickersText(next.ids.length));
+    else if (next.end < n) label = t('printFromTo', next.start, next.end);
+    actions.push(h('button', { class: 'btn btn-primary btn-huge', type: 'button', onclick: () => printPortion(job.done) }, label));
+    prefetchPdf(next.ids, true); // ready before the tap, so iOS opens its print sheet at once
+  } else if (job.source === 'queue' && stickerQueue.length) {
+    actions.push(h('button', { class: 'btn btn-primary', type: 'button', onclick: clearQueue }, t('clearQueue')));
+  }
+  actions.push(h('button', { class: 'btn', type: 'button', onclick: removeJob }, t('jobRemove')));
+  actions.push(h('button', { class: 'btn', type: 'button', onclick: closeSheet }, t('close')));
+  const body = [h('h2', { class: 'card-title', id: 'sheet-title' }, t('jobTitle', stickersText(n))), h('p', { class: 'job-status muted' }, status)];
+  if (n > MAX_PER_PDF && !finished) body.push(h('p', { class: 'note note-info' }, t('portionNote', MAX_PER_PDF)));
+  body.push(list, h('div', { class: 'actions actions-sticky' }, actions));
+  keepScroll('job', () => openSheet(body, 'job'));
+}
+
+/** One PDF from sticker from + 1 on, at most MAX_PER_PDF. */
+function printPortion(from) {
+  const job = printJob;
+  if (!job) return;
+  const part = portion(job, from);
+  if (!part.ids.length) return;
+  printPdf(part.ids, {
+    repeats: true,
+    title: t('printFromTo', part.start, part.end),
+    after: () => askRange(job.id, part),
+    gone: jobGone,
+    back: () => openJob(),
+  });
+}
+
+async function askRange(jobId, part) {
+  // Give the print dialog a moment before asking.
+  await new Promise((r) => setTimeout(r, 400));
+  if (!printJob || printJob.id !== jobId) return;
+  if (window.confirm(t('rangeAsk', part.start, part.end))) await markUpTo(part.end);
+  else openJob(); // tap the last sticker that came out right
+}
+
+/**
+ * "Everything up to no. k printed fine": the records all of whose stickers
+ * are within 1..k get the mark a confirmed print gives (stickers/printed),
+ * in requests of at most 200 records; the job remembers k.
+ */
+async function markUpTo(k) {
+  const job = printJob;
+  if (!job) return;
+  const ids = toMark(job, k);
+  const marked = [];
+  if (ids.length) {
+    if (!navigator.onLine) {
+      toast(t('needOnline'), 'warn');
+      openJob(k);
+      return;
+    }
+    try {
+      for (const part of chunk(ids, MAX_PER_PDF)) {
+        const res = await apiAuth('POST', 'stickers/printed', { body: { ids: part } });
+        if (res.status !== 200 || !res.body || !Array.isArray(res.body.ids)) throw new Error(String(res.status));
+        marked.push(...part); // what the server left out (gone, or a draft for a helper) has nothing to mark
+        noteMarked(res.body.ids, res.body.printed || null);
+      }
+    } catch (e) {
+      if (printJob && printJob.id === job.id) {
+        printJob = withDone(job, job.done, marked);
+        saveJob();
+      }
+      toast(t('error'), 'bad');
+      openJob(k);
+      return;
+    }
+  }
+  if (!printJob || printJob.id !== job.id) return;
+  printJob = withDone(job, k, marked);
+  saveJob();
+  toast(t('markedUpTo', k), 'good');
+  if (ids.length) stickersChanged();
+  openJob();
+}
+
+/** The server marked records: the queue shows their sticker date. */
+function noteMarked(ids, printed) {
+  const set = new Set(ids);
+  if (!stickerQueue.some((e) => set.has(e.id))) return;
+  stickerQueue = stickerQueue.map((e) => (set.has(e.id) ? { ...e, snap: { ...e.snap, sticker_printed: printed } } : e));
+  saveQueue();
+}
+
+/** Records the PDF could not be made for (gone from the shop): out of the job and the queue, the numbers close up. */
+function jobGone(ids) {
+  if (!printJob) return;
+  printJob = dropRecords(printJob, ids);
+  if (!printJob.ids.length) printJob = null;
+  saveJob();
+  stickerQueue = stickerQueue.filter((e) => !ids.includes(e.id));
+  saveQueue();
+  if (view === 'stickers') renderStickers();
+  toast(t('jobGone', recordsText(ids.length)), 'warn');
+  if (printJob) openJob();
+  else closeSheet();
+}
+
+function removeJob() {
+  if (printJob && !jobFinished(printJob) && !window.confirm(t('jobRemoveAsk'))) return;
+  printJob = null;
+  saveJob();
+  closeSheet();
 }
 
 /**
@@ -791,41 +1446,84 @@ function toggleAll() {
  * PDF is fetched here (with the nonce) and handed to the share sheet, which
  * has "Print" (AirPrint). iOS only opens that sheet right after a tap, so the
  * sheet is opened at once when the PDF is already here (a single sticker is
- * fetched while its card is open) or arrives quickly; only when iOS refuses
- * because the fetch took too long does a "Print sticker" button appear for a
- * fresh tap (one tap instead of two).
+ * fetched while its card is open, a print job's next PDF while the job is
+ * shown) or arrives quickly; only when iOS refuses because the fetch took too
+ * long does a "Print sticker" button appear for a fresh tap (one tap instead
+ * of two). A print job is one PDF per portion of at most 200, not a print
+ * per record: fewer AirPrint jobs that can hang.
  * Desktop: open the PDF in a new tab and print from there.
  */
-const pdfReady = new Map(); // "ids" -> { blob }: fetched ahead for the share sheet
+const pdfReady = new Map(); // pdfKey() -> { blob }: fetched ahead for the share sheet
+let prefetchTimer = 0;
 
 function usesShare() {
   const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
   return coarse && !!navigator.canShare;
 }
 
-async function fetchPdf(ids) {
-  const pdf = () => fetchWithTimeout(apiUrl('stickers.pdf', { ids: ids.join(','), _wpnonce: nonce }), { credentials: 'same-origin', cache: 'no-store' }, PDF_TIMEOUT_MS);
+/** repeats (0.7.6): the ids as given, order and copies, one page each (a print job). */
+function pdfParams(ids, repeats) {
+  const params = { ids: ids.join(','), _wpnonce: nonce };
+  if (repeats) params.repeats = '1';
+  return params;
+}
+
+function pdfKey(ids, repeats) {
+  return `${repeats ? 'r:' : ''}${ids.join(',')}`;
+}
+
+async function fetchPdf(ids, repeats = false) {
+  const pdf = () => fetchWithTimeout(apiUrl('stickers.pdf', pdfParams(ids, repeats)), { credentials: 'same-origin', cache: 'no-store' }, PDF_TIMEOUT_MS);
   let res = await pdf();
   if ((res.status === 401 || res.status === 403) && (await refreshNonce())) res = await pdf();
+  if (res.status === 409) {
+    // A print job with records that are gone: the server names them (RTFS_Rest::pdf_rows()).
+    let body = null;
+    try {
+      body = await res.json();
+    } catch (e) {
+      body = null;
+    }
+    const gone = body && body.data && Array.isArray(body.data.ids) ? body.data.ids.map(Number).filter((id) => id > 0) : [];
+    if (gone.length) throw Object.assign(new Error(t('jobGone', recordsText(gone.length))), { gone });
+  }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.blob();
 }
 
-function prefetchPdf(ids) {
-  const key = ids.join(',');
+function prefetchPdf(ids, repeats = false) {
+  const key = pdfKey(ids, repeats);
   if (!usesShare() || !navigator.onLine || pdfReady.has(key)) return;
+  // One print job's PDF ahead at a time: each is up to 200 pages.
+  if (repeats) for (const k of [...pdfReady.keys()]) if (k.startsWith('r:')) pdfReady.delete(k);
   const entry = { blob: null, promise: null };
-  entry.promise = fetchPdf(ids).then((b) => (entry.blob = b));
+  entry.promise = fetchPdf(ids, repeats).then((b) => (entry.blob = b));
   entry.promise.catch(() => pdfReady.delete(key));
   pdfReady.set(key, entry);
 }
 
-async function printStickers(ids) {
+/** A tapped number's PDF ahead, once the taps settle: one PDF per choice, not per tap. */
+function prefetchSoon(ids) {
+  clearTimeout(prefetchTimer);
+  prefetchTimer = setTimeout(() => prefetchPdf(ids, true), 600);
+}
+
+/**
+ * Prints ids as one PDF. repeats: a print job's list as given; title: the
+ * fresh-tap sheet's title; after(ids): once the PDF is on its way (default:
+ * ask whether it came out right); gone(ids): records the server says are
+ * gone; back(): after a cancelled or failed share (default: nothing).
+ */
+async function printPdf(ids, { repeats = false, title = '', after = askPrinted, gone = null, back = null } = {}) {
   if (!ids.length) return;
-  if (ids.length > MAX_STICKERS) {
-    toast(t('maxStickers', MAX_STICKERS), 'warn');
+  if (ids.length > MAX_PER_PDF) {
+    toast(t('maxStickers', MAX_PER_PDF), 'warn');
     return;
   }
+  const failed = (e) => {
+    if (e && e.gone && gone) gone(e.gone);
+    else toast(t('printFailed', (e && e.message) || e), 'bad');
+  };
   if (!usesShare()) {
     // Open the tab now (still inside the click, or it is blocked), then fetch the
     // PDF ourselves: a refused or expired login no longer opens an error tab
@@ -837,32 +1535,32 @@ async function printStickers(ids) {
     }
     let blob;
     try {
-      blob = await fetchPdf(ids);
+      blob = await fetchPdf(ids, repeats);
     } catch (e) {
       try { tab.close(); } catch (x) { /* already gone */ }
-      toast(t('printFailed', e.message || e), 'bad');
+      failed(e);
       return;
     }
     const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
     try {
       tab.location.href = url;
     } catch (e) {
-      tab.location.href = apiUrl('stickers.pdf', { ids: ids.join(','), _wpnonce: nonce });
+      tab.location.href = apiUrl('stickers.pdf', pdfParams(ids, repeats));
     }
     setTimeout(() => URL.revokeObjectURL(url), 120000);
-    askPrinted(ids);
+    after(ids);
     return;
   }
-  const key = ids.join(',');
+  const key = pdfKey(ids, repeats);
   const ahead = pdfReady.get(key);
   pdfReady.delete(key); // used once: a later print fetches fresh data
   let blob = ahead ? ahead.blob : null;
   if (!blob) {
     try {
       // Still on its way: wait for that fetch instead of starting another.
-      blob = ahead && ahead.promise ? await ahead.promise.catch(() => fetchPdf(ids)) : await fetchPdf(ids);
+      blob = ahead && ahead.promise ? await ahead.promise.catch(() => fetchPdf(ids, repeats)) : await fetchPdf(ids, repeats);
     } catch (e) {
-      toast(t('printFailed', e.message || e), 'bad');
+      failed(e);
       return;
     }
   }
@@ -877,17 +1575,21 @@ async function printStickers(ids) {
       if (!fresh && e && e.name === 'NotAllowedError') return 'again';
       closeSheet();
       if (!(e && e.name === 'AbortError')) toast(t('printFailed', e.message || e), 'bad');
+      if (back) back();
       return 'done';
     }
     closeSheet();
-    askPrinted(ids);
+    after(ids);
     return 'done';
   };
   if ((await share(false)) !== 'again') return;
-  openSheet([
-    h('h2', { class: 'card-title', id: 'sheet-title' }, t('printN', ids.length)),
-    h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary btn-huge', type: 'button', onclick: () => share(true) }, t('printSticker')), h('button', { class: 'btn', type: 'button', onclick: closeSheet }, t('cancel'))),
-  ]);
+  openSheet(
+    [
+      h('h2', { class: 'card-title', id: 'sheet-title' }, title || t('printN', ids.length)),
+      h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary btn-huge', type: 'button', onclick: () => share(true) }, t('printSticker')), h('button', { class: 'btn', type: 'button', onclick: () => { closeSheet(); if (back) back(); } }, t('cancel'))),
+    ],
+    'print'
+  );
 }
 
 async function askPrinted(ids) {
@@ -898,10 +1600,61 @@ async function askPrinted(ids) {
     const res = await apiAuth('POST', 'stickers/printed', { body: { ids } });
     if (res.status !== 200) throw new Error(String(res.status));
     toast(t('markedPrinted'), 'good');
-    if (view === 'stickers') loadStickers(true);
+    if (res.body && Array.isArray(res.body.ids)) noteMarked(res.body.ids, res.body.printed || null);
+    stickersChanged();
   } catch (e) {
     toast(t('error'), 'bad');
   }
+}
+
+/** Stickers were marked: the lists that show it load again (the Stickers list when it is next opened). */
+function stickersChanged() {
+  if (view === 'stickers') loadStickers(true);
+  else stickers.loaded = false;
+  if (view === 'search') doSearch($('#search-q').value);
+}
+
+/**
+ * "Has a sticker" / "No sticker after all" (0.7.6): the same mark as a
+ * confirmed print (date, and the price on the sticker), or that mark taken
+ * away. Resolves to { ids, printed } for what the server marked, or null
+ * after a failure, which a toast has already said. reload false: the
+ * caller shows the change itself (a row of the Stickers list).
+ */
+async function markSticker(ids, printed, reload = true) {
+  if (!navigator.onLine) {
+    toast(t('needOnline'), 'warn');
+    return null;
+  }
+  try {
+    const res = await apiAuth('POST', printed ? 'stickers/printed' : 'stickers/unprinted', { body: { ids } });
+    if (res.status !== 200 || !res.body || !Array.isArray(res.body.ids)) throw new Error(String(res.status));
+    if (!res.body.ids.length) {
+      toast(t('notFound'), 'bad');
+      return null;
+    }
+    toast(printed ? t('markedPrinted') : t('markedNoSticker'), 'good');
+    noteMarked(res.body.ids, printed ? res.body.printed || null : null);
+    if (reload) stickersChanged();
+    return { ids: res.body.ids, printed: printed ? res.body.printed || null : null };
+  } catch (e) {
+    toast(t('error'), 'bad');
+    return null;
+  }
+}
+
+/** The card's sticker button; the card then shows the new state. */
+async function markCardSticker(s, printed, button) {
+  if (!printed && !window.confirm(t('noStickerAsk'))) return;
+  button.disabled = true;
+  const done = await markSticker([s.id], printed);
+  if (!done || !done.ids.includes(s.id)) {
+    button.disabled = false;
+    return;
+  }
+  const fresh = { ...s, sticker_printed: done.printed };
+  stores.products.put(fresh);
+  if (sheetOpen && cardId === s.id) showCard(fresh.code, fresh, false, true);
 }
 
 // -------------------------------------------------------------------- init
@@ -916,7 +1669,7 @@ function bind() {
   });
   for (const b of document.querySelectorAll('.lang')) b.addEventListener('click', () => setLocale(b.dataset.locale));
   $('#to-search').addEventListener('click', () => setView('search'));
-  $('#pending').addEventListener('click', sync);
+  $('#pending').addEventListener('click', () => sync());
   $('#failed').addEventListener('click', () => setView('today'));
   $('#sheet').addEventListener('click', (e) => {
     if (e.target === $('#sheet')) closeSheet();
@@ -940,12 +1693,20 @@ function bind() {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => doSearch(e.target.value), 300);
   });
-  for (const chip of document.querySelectorAll('.chip')) {
+  for (const chip of document.querySelectorAll('.chip[data-format]')) {
     chip.addEventListener('click', () => {
       stickers.format = chip.dataset.format;
       loadStickers(true);
     });
   }
+  for (const chip of document.querySelectorAll('.chip[data-since]')) chip.addEventListener('click', () => setSince(chip.dataset.since));
+  $('#since-at').addEventListener('change', (e) => {
+    const from = parseLocalInput(e.target.value);
+    if (from === null || !stickers.since) return;
+    stickers.since = { preset: 'at', from };
+    stickers.counts.clear();
+    loadStickers(true);
+  });
   $('#sticker-q').addEventListener('input', (e) => {
     clearTimeout(stickerTimer);
     stickerTimer = setTimeout(() => {
@@ -970,7 +1731,17 @@ function bind() {
   });
   $('#select-all').addEventListener('click', toggleAll);
   $('#load-more').addEventListener('click', () => loadStickers(false));
-  $('#print').addEventListener('click', () => printStickers([...stickers.selected]));
+  $('#queue-view').addEventListener('click', openQueue);
+  $('#queue-print').addEventListener('click', () => startJob('queue'));
+  const searchPrint = $('#search-queue-print');
+  const searchView = $('#search-queue-view');
+  if (searchPrint && searchView) {
+    searchPrint.addEventListener('click', () => startJob('queue'));
+    searchView.addEventListener('click', openQueue);
+  }
+  $('#queue-clear').addEventListener('click', clearQueue);
+  $('#print-all').addEventListener('click', () => startJob('since'));
+  $('#job-open').addEventListener('click', () => openJob());
   window.addEventListener('online', () => {
     renderNet();
     sync();
@@ -993,10 +1764,13 @@ async function init() {
   // Ask the browser to keep the scan queue even when space runs low (best effort).
   if (stores.persistent && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   queue = createQueue(stores.queue);
+  stickerQueue = loadQueue(localStore(), QUEUE_KEY);
+  printJob = loadJob(localStore(), JOB_KEY);
   scanner = createScanner($('#video'), onScan);
   await loadSale();
   await queue.prune(KEEP_MS);
   bind();
+  renderSearchQueueBar(); // a queue kept from before shows in Search at once
   renderBanner();
   renderNet();
   setView('scan');

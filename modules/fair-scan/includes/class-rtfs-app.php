@@ -18,6 +18,7 @@ final class RTFS_App {
 	const SLUG_OPTION = 'rtfs_app_slug';          // the address chosen on the settings page
 	const OLD_SLUGS   = 'rtfs_app_slug_previous'; // addresses used before, still redirected
 	const LOCALE_META = 'rtfs_locale'; // user meta: the app language chosen with the NL/EN button
+	const HOME_OPTION = 'rtfs_home_history'; // the shop addresses stickers were printed under (0.7.6)
 	const DOMAIN      = 'recordtoko'; // the app's texts are part of RecordToko's translations
 
 	/** Published file => [path inside the plugin, content type]. */
@@ -27,6 +28,8 @@ final class RTFS_App {
 			'queue.js'         => array( 'assets/js/queue.js', 'text/javascript' ),
 			'net.js'           => array( 'assets/js/net.js', 'text/javascript' ),
 			'scan-parse.js'    => array( 'assets/js/scan-parse.js', 'text/javascript' ),
+			'product-info.js'  => array( 'assets/js/product-info.js', 'text/javascript' ),
+			'sticker-queue.js' => array( 'assets/js/sticker-queue.js', 'text/javascript' ),
 			'idb-store.js'     => array( 'assets/js/idb-store.js', 'text/javascript' ),
 			'scanner.js'       => array( 'assets/js/scanner.js', 'text/javascript' ),
 			'jsQR.js'          => array( 'assets/vendor/jsQR.js', 'text/javascript' ),
@@ -41,6 +44,9 @@ final class RTFS_App {
 	public static function recordtoko_state(): array {
 		$active   = defined( 'RECORDTOKO_VERSION' ) && class_exists( 'RecordToko_Sync_Scheduler' );
 		$settings = $active ? RecordToko_Sync_Scheduler::sync_settings() : array();
+		if ( $active && class_exists( 'RecordToko_Site_Guard' ) ) {
+			$settings = RecordToko_Site_Guard::effective( $settings ); // a copy of the shop writes nothing to Discogs (0.7.6)
+		}
 		return \RecordToko\FairScan\RecordTokoState::from(
 			$active,
 			$settings,
@@ -99,6 +105,39 @@ final class RTFS_App {
 		return null === $slug ? self::SLUG : $slug;
 	}
 
+	/**
+	 * Every address of this shop that QR stickers carry, as the app compares
+	 * them (QrUrl::base()): the current one, the ones stickers were printed
+	 * under before (remember_home()), and any the filter rtfs_home_addresses
+	 * adds, for stickers printed before 0.7.6 under an earlier address.
+	 *
+	 * @return string[]
+	 */
+	public static function home_addresses(): array {
+		$homes = \RecordToko\FairScan\QrUrl::remember( (array) get_option( self::HOME_OPTION, array() ), home_url( '/' ) );
+		$out   = array();
+		foreach ( (array) apply_filters( 'rtfs_home_addresses', $homes ) as $home ) {
+			$base = is_string( $home ) ? \RecordToko\FairScan\QrUrl::base( $home ) : '';
+			if ( '' !== $base ) {
+				$out[] = $base;
+			}
+		}
+		return array_values( array_unique( $out ) );
+	}
+
+	/**
+	 * Remembers the shop's current address: stickers printed now carry it,
+	 * and the app keeps taking them as its own after the shop moves to
+	 * another domain or drops "www.". Written only when it is new.
+	 */
+	public static function remember_home(): void {
+		$known = (array) get_option( self::HOME_OPTION, array() );
+		$homes = \RecordToko\FairScan\QrUrl::remember( $known, home_url( '/' ) );
+		if ( $homes !== $known ) {
+			update_option( self::HOME_OPTION, $homes, false );
+		}
+	}
+
 	/** Earlier addresses that redirect to the current one. */
 	public static function legacy_slugs(): array {
 		return \RecordToko\FairScan\AppPath::legacy( self::slug(), (array) get_option( self::OLD_SLUGS, array() ) );
@@ -114,7 +153,29 @@ final class RTFS_App {
 	}
 
 	public static function asset_url( string $file ): string {
-		return self::base_path() . 'v' . RTFS_VERSION . '/' . $file;
+		return self::base_path() . 'v' . self::asset_version() . '/' . $file;
+	}
+
+	/**
+	 * The version in the file URLs: the plugin version and a fingerprint of
+	 * the files (AssetVersion), so a fix under the same version reaches
+	 * phones that keep the old URLs for good (0.7.6).
+	 */
+	public static function asset_version(): string {
+		static $version = null;
+		if ( null === $version ) {
+			$paths = array();
+			foreach ( self::files() as $file ) {
+				$paths[] = dirname( __DIR__ ) . '/' . $file[0];
+			}
+			$version = \RecordToko\FairScan\AssetVersion::of( RTFS_VERSION, $paths );
+		}
+		return $version;
+	}
+
+	/** Is this the URL version of the files as they are now (cached for good), not an older one? */
+	public static function current_assets( string $version ): bool {
+		return self::asset_version() === $version;
 	}
 
 	/**
@@ -144,7 +205,7 @@ final class RTFS_App {
 	 * when WordPress lives in a subfolder.
 	 */
 	public static function asset_src( string $file ): string {
-		return home_url( '/' . self::slug() . '/v' . RTFS_VERSION . '/' . $file );
+		return home_url( '/' . self::slug() . '/v' . self::asset_version() . '/' . $file );
 	}
 
 	/** Every URL the service worker precaches. */
@@ -189,7 +250,7 @@ final class RTFS_App {
 		} elseif ( 'manifest.json' === $file ) {
 			self::manifest();
 		} elseif ( preg_match( '#^v([0-9A-Za-z.\-]+)/([A-Za-z0-9.\-]+)$#', $file, $m ) && isset( self::files()[ $m[2] ] ) ) {
-			self::asset( $m[2], RTFS_VERSION === $m[1] );
+			self::asset( $m[2], self::current_assets( $m[1] ) );
 		}
 		status_header( 404 );
 		nocache_headers();
@@ -220,6 +281,7 @@ final class RTFS_App {
 		header( 'Referrer-Policy: same-origin' );
 		$locale = self::app_locale();
 		self::use_locale( $locale );
+		self::remember_home(); // stickers printed before 0.7.6 carry this address too
 		$config = self::config( $locale );
 		require RTFS_DIR . '/assets/app.html.php';
 		exit;
@@ -236,6 +298,7 @@ final class RTFS_App {
 		return array(
 			'version'    => RTFS_VERSION,
 			'homeUrl'    => home_url( '/' ),
+			'homeUrls'   => self::home_addresses(), // every address stickers were printed under (0.7.6)
 			'appUrl'     => self::url(),
 			'restRoot'   => esc_url_raw( rest_url() ),
 			'nonce'      => wp_create_nonce( 'wp_rest' ),
@@ -257,20 +320,26 @@ final class RTFS_App {
 		header( 'Content-Type: text/javascript; charset=utf-8' );
 		header( 'Cache-Control: no-cache, max-age=0' );
 		header( 'Service-Worker-Allowed: ' . $scope );
-		$vars = 'const RTFS_SW = ' . wp_json_encode(
-			array(
-				'cache'     => 'rtfs-' . RTFS_VERSION,
-				'timeoutMs' => 3000,
-				'marker'    => '<meta name="rtfs-app"',
-				'scope'    => $scope,
-				'shell'    => $scope,
-				'precache' => self::precache(),
-			),
-			JSON_UNESCAPED_SLASHES
-		) . ";\n";
+		$vars = 'const RTFS_SW = ' . wp_json_encode( self::worker_vars(), JSON_UNESCAPED_SLASHES ) . ";\n";
 		echo $vars; // phpcs:ignore WordPress.Security.EscapeOutput -- JSON from our own values.
 		readfile( RTFS_DIR . '/assets/sw.js' ); // phpcs:ignore WordPress.WP.AlternativeFunctions
 		exit;
+	}
+
+	/**
+	 * What the service worker gets: its cache is named after the files'
+	 * version, so changed files make a new cache and the old one goes.
+	 */
+	public static function worker_vars(): array {
+		$scope = self::base_path();
+		return array(
+			'cache'     => 'rtfs-' . self::asset_version(),
+			'timeoutMs' => 3000,
+			'marker'    => '<meta name="rtfs-app"',
+			'scope'     => $scope,
+			'shell'     => $scope,
+			'precache'  => self::precache(),
+		);
 	}
 
 	private static function manifest(): void {

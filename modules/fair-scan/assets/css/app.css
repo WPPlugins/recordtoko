@@ -90,7 +90,9 @@ button { cursor: pointer; touch-action: manipulation; }
 .camera-msg,
 .toast,
 .sheet-card,
-.print-bar .btn {
+.print-bar > .btn,
+.queue-bar,
+.actions-sticky {
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
 }
@@ -489,6 +491,9 @@ label.row { cursor: pointer; }
 .state-sold .row-sub { color: var(--tint); }
 .state-failed .row-sub, .state-undo_failed .row-sub { color: var(--bad); }
 .state-undone .row-title, .state-not_sold .row-title { text-decoration: line-through; color: var(--label-2); }
+/* A sale sent later that the shop did not book, not seen yet (0.7.6): it must stand out. */
+.row.attention { background: var(--bad-soft); }
+.row.attention .row-sub, .row.attention .row-hint { color: var(--bad); }
 .empty { margin: 32px 16px; text-align: center; color: var(--label-2); list-style: none; }
 .list > .empty { margin: 0; padding: 28px 16px; }
 .list > li.muted { padding: 20px 16px; }
@@ -518,16 +523,106 @@ label.row { cursor: pointer; }
   justify-content: center;
   pointer-events: none;
 }
-.print-bar .btn {
+.print-bar > .btn {
   pointer-events: auto;
   width: auto;
   min-width: 220px;
   min-height: 54px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
-.print-bar .btn:disabled { opacity: 0; transform: translateY(12px); pointer-events: none; }
+.print-bar > .btn:disabled { opacity: 0; transform: translateY(12px); pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
-  .print-bar .btn { transition: opacity 0.2s ease, transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+  .print-bar > .btn { transition: opacity 0.2s ease, transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+}
+/* The sticker queue (0.7.6): "Queue: 5 stickers · View · Print · Clear". */
+.queue-bar {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(100%, 440px);
+  padding: 6px 6px 6px 16px;
+  border-radius: 999px;
+  background: var(--glass);
+  border: 0.5px solid var(--glass-edge);
+  box-shadow: var(--glass-shine), var(--glass-shadow);
+}
+.queue-count { flex: 1; min-width: 0; margin-right: 2px; font-size: 15px; font-weight: 700; line-height: 1.15; }
+.queue-bar .btn-small { flex: none; min-height: 40px; padding: 0 11px; background: var(--fill); color: var(--label); }
+.queue-bar .btn-primary { background: var(--tint); color: var(--on-tint); }
+
+/* Print everything since a moment (0.7.6). */
+.group-label { margin: 16px 4px 6px; color: var(--label-2); font-size: 13px; font-weight: 600; }
+.since-at {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin: 10px 0 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--fill);
+  color: var(--label);
+  font: inherit;
+}
+.since-info { margin: 8px 4px 0; color: var(--label-2); font-size: 14px; }
+.per-record { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 4px 0; }
+.per-record > span { color: var(--label-2); font-size: 15px; }
+.per-record .segmented { flex: none; min-width: 170px; }
+.stepper { flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px; background: var(--fill); }
+.step {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--tint);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1;
+}
+.step:disabled { color: var(--label-3); }
+.step:active:not(:disabled) { background: var(--fill-strong); }
+.stepper .count { min-width: 2ch; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.row-off .row-main, .row-off .thumb { opacity: 0.45; }
+.row-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.row-tools .btn-small { background: var(--fill); }
+/* "Has a sticker" / "No sticker after all" under a row of the Stickers list, lined up with its text. */
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: -4px; padding: 0 16px 10px 80px; }
+label.row + .row-actions { padding-left: 116px; }
+.row-actions .btn-small { background: var(--fill); }
+
+/* The numbered print job (0.7.6). */
+.job-row {
+  display: block;
+  width: 100%;
+  margin: 12px 0 0;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--info-soft);
+  color: var(--label);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+}
+.job-row::after { content: " ›"; color: var(--label-2); }
+.job-status { margin: 0 4px 10px; text-align: center; }
+.sheet-list { margin-top: 10px; }
+.list.job-list > li > .row { min-height: 56px; }
+.job-nr { flex: none; min-width: 3ch; color: var(--label-2); font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.job-line.is-done .job-nr { color: var(--tint); }
+.job-line.is-done .row-title::before { content: "✓ "; color: var(--tint); }
+.job-line.is-sel, .job-line.is-sel:hover { background: var(--tint-soft); }
+/* The buttons of a long sheet stay in sight while its list scrolls. */
+.actions-sticky {
+  position: sticky;
+  bottom: -20px;
+  margin: 14px -20px -20px;
+  padding: 12px 20px 20px;
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  border-top: 0.5px solid var(--sep);
 }
 
 /* -------------------------------------------------------------- sheet */

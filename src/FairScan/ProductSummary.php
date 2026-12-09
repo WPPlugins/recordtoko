@@ -9,7 +9,8 @@ final class ProductSummary {
 	/**
 	 * @param array $p keys: id, name, sku, stock, manage_stock, image, permalink,
 	 *                 listing_id, release_id, media_condition, sleeve_condition,
-	 *                 formats (string[]), catno, description. Other keys are ignored.
+	 *                 formats (string[]), catno, description, location (the
+	 *                 seller's own Discogs location, 0.7.6). Other keys are ignored.
 	 *                 Conditions and catno missing from the meta are read from the
 	 *                 imported description (most records only have them there).
 	 */
@@ -49,6 +50,7 @@ final class ProductSummary {
 			'grade'            => self::gradeLine( $media, $sleeve ),
 			'formats'          => $formats,
 			'catno'            => $catno,
+			'location'         => trim( (string) ( $p['location'] ?? '' ) ),
 			'on_discogs'       => '' !== $listing_id,
 			'kind'             => self::kind( $sku, $formats ),
 		);

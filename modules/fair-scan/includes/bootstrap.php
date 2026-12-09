@@ -27,6 +27,9 @@ function rtfs_boot() {
 	RTFS_Rest::init();
 	RTFS_Settings::init();
 	add_filter( 'woocommerce_email_enabled_new_order', array( 'RTFS_Sales', 'no_new_order_mail' ), 10, 2 );
+	// When the shop switches between Fair and Shop mode: queued scans keep the mode they were made in (0.7.6).
+	add_action( 'update_option_' . RTFS_Sales::ORDER_OPTION, array( 'RTFS_Sales', 'mode_changed' ), 10, 2 );
+	add_action( 'add_option_' . RTFS_Sales::ORDER_OPTION, array( 'RTFS_Sales', 'mode_added' ), 10, 2 );
 	do_action( 'rtfs_loaded' );
 }
 add_action( 'plugins_loaded', 'rtfs_boot', 20 );

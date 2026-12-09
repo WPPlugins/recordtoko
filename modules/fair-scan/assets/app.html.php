@@ -67,6 +67,13 @@ $rtfs_lang = substr( (string) $config['locale'], 0, 2 );
 		</div>
 		<p id="search-msg" class="muted"></p>
 		<ul id="search-results" class="list"></ul>
+		<div class="print-bar">
+			<div id="search-queue-bar" class="queue-bar" role="group" aria-label="<?php echo esc_attr( $config['i18n']['queueTitle'] ); ?>" hidden>
+				<span id="search-queue-count" class="queue-count"></span>
+				<button id="search-queue-print" class="btn btn-small btn-primary" type="button"></button>
+				<button id="search-queue-view" class="btn btn-small" type="button"><?php echo esc_html( $config['i18n']['view'] ); ?></button>
+			</div>
+		</div>
 	</section>
 	<section id="view-stickers" class="view" hidden aria-label="<?php echo esc_attr( $config['i18n']['tabStickers'] ); ?>">
 		<h2 class="large-title"><?php echo esc_html( $config['i18n']['tabStickers'] ); ?></h2>
@@ -80,6 +87,16 @@ $rtfs_lang = substr( (string) $config['locale'], 0, 2 );
 			<button type="button" class="chip" data-format="other"><?php echo esc_html( $config['i18n']['fOther'] ); ?></button>
 			<button type="button" class="chip" data-format="all"><?php echo esc_html( $config['i18n']['fAll'] ); ?></button>
 		</div>
+		<p class="group-label" id="since-label"><?php echo esc_html( $config['i18n']['sinceLabel'] ); ?></p>
+		<div class="filters segmented" role="radiogroup" aria-labelledby="since-label">
+			<button type="button" class="chip" role="radio" data-since=""><?php echo esc_html( $config['i18n']['sinceAny'] ); ?></button>
+			<button type="button" class="chip" role="radio" data-since="hour"><?php echo esc_html( $config['i18n']['sinceHour'] ); ?></button>
+			<button type="button" class="chip" role="radio" data-since="today"><?php echo esc_html( $config['i18n']['sinceToday'] ); ?></button>
+			<button type="button" class="chip" role="radio" data-since="at"><?php echo esc_html( $config['i18n']['sinceAt'] ); ?></button>
+		</div>
+		<input id="since-at" class="since-at" type="datetime-local" aria-labelledby="since-label" hidden>
+		<p id="since-info" class="since-info" hidden></p>
+		<div id="per-record" hidden></div>
 		<div class="switch-group">
 			<label class="check switch-row"><span><?php echo esc_html( $config['i18n']['onlyMissing'] ); ?></span><input id="only-missing" class="switch" type="checkbox" role="switch" checked></label>
 			<label id="changed-row" class="check switch-row" hidden><span><?php echo esc_html( $config['i18n']['onlyChanged'] ); ?> <span id="changed-count" class="count-badge"></span></span><input id="only-changed" class="switch" type="checkbox" role="switch"></label>
@@ -88,9 +105,18 @@ $rtfs_lang = substr( (string) $config['locale'], 0, 2 );
 			<button id="select-all" class="btn" type="button"><?php echo esc_html( $config['i18n']['selectAll'] ); ?></button>
 			<span id="sticker-count" class="muted"></span>
 		</div>
+		<button id="job-open" class="job-row" type="button" hidden></button>
 		<ul id="sticker-list" class="list"></ul>
 		<button id="load-more" class="btn btn-wide" type="button" hidden><?php echo esc_html( $config['i18n']['loadMore'] ); ?></button>
-		<div class="print-bar"><button id="print" class="btn btn-primary btn-wide" type="button" disabled></button></div>
+		<div class="print-bar">
+			<div id="queue-bar" class="queue-bar" role="group" aria-label="<?php echo esc_attr( $config['i18n']['queueTitle'] ); ?>" hidden>
+				<span id="queue-count" class="queue-count"></span>
+				<button id="queue-view" class="btn btn-small" type="button"><?php echo esc_html( $config['i18n']['view'] ); ?></button>
+				<button id="queue-print" class="btn btn-small btn-primary" type="button"><?php echo esc_html( $config['i18n']['print'] ); ?></button>
+				<button id="queue-clear" class="btn btn-small" type="button"><?php echo esc_html( $config['i18n']['clear'] ); ?></button>
+			</div>
+			<button id="print-all" class="btn btn-primary" type="button" hidden></button>
+		</div>
 	</section>
 </main>
 <nav class="tabs" aria-label="<?php echo esc_attr( $config['i18n']['appName'] ); ?>">

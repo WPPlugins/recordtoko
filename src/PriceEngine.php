@@ -21,6 +21,14 @@ class PriceEngine {
             ? $discogsPrice * ( 1 + $this->rule['amount'] / 100 )
             : $discogsPrice + $this->rule['amount'];
 
+        // A reduction that takes the price to zero or below (a fixed amount larger than the
+        // price, or -100 %) keeps the Discogs price, as the readme promises. This must run
+        // before rounding: down_99 lifts anything below 0.99 to 0.99, which hid the case.
+        // A floor price still controls such a record (it is applied further down).
+        if ( $price <= 0 && ! isset( $this->rule['floor'] ) ) {
+            return round( $discogsPrice, 2 );
+        }
+
         $rounding = $this->rule['rounding'] ?? 'none';
 
         // 'psychological' (.95, always DOWN) mag een prijs nooit verhogen: onder de

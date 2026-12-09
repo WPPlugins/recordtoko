@@ -5,8 +5,9 @@ namespace RecordToko\FairScan;
  * Scan ids the server has already acted on, so a scan replayed from the
  * offline queue (or sent twice) changes stock only once. Sells are stored
  * under their scan id, undos under "undo:<scan id>". Before a sale writes the
- * stock it is stored as 'intent' with its target stock, so a request that dies
- * between the stock write and the final log write is still recognised.
+ * stock it is stored as 'intent' with its target stock (and in Shop mode the
+ * order it created), so a request that dies between the stock write and the
+ * final log write is still recognised (RTFS_Sales::sale_done()).
  */
 final class ScanLog {
 	private const MAX_ENTRIES = 5000;

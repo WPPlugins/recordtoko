@@ -47,7 +47,9 @@ class RecordToko_Restore_Points {
         self::raise_limits();
 
         $records = array();
-        foreach ( array_chunk( self::product_ids(), self::CHUNK ) as $chunk ) {
+        $linked  = 0;
+        $ids     = self::product_ids( $linked );
+        foreach ( array_chunk( $ids, self::CHUNK ) as $chunk ) {
             _prime_post_caches( $chunk, true, true );
             foreach ( $chunk as $id ) {
                 $product = wc_get_product( $id );
@@ -72,9 +74,36 @@ class RecordToko_Restore_Points {
         while ( count( $snapshots ) > self::MAX_SNAPSHOTS ) {
             array_shift( $snapshots );
         }
-        update_option( self::OPTION, $snapshots, false );
+        $saved = update_option( self::OPTION, $snapshots, false );
+        if ( ! $saved ) {
+            // false is also WordPress' answer for "unchanged" (the same restore point twice in a minute).
+            $stored = get_option( self::OPTION, array() );
+            $saved  = is_array( $stored ) && isset( $stored[ $key ] ) && $stored[ $key ] === $records;
+        }
 
-        recordtoko_container()['logger']->log( '-', 'snapshot', sprintf( 'restore point saved: %d records', count( $records ) ) );
+        $c     = recordtoko_container();
+        $state = $c['sync_state'];
+        if ( ! $saved ) {
+            // All restore points live in one option; a big shop can pass the size the
+            // database takes in one write (MySQL max_allowed_packet). Never say "saved" then.
+            $state->set( 'snapshot_failed', '1' );
+            $c['logger']->log( '-', 'sync-error', sprintf(
+                'restore point could not be saved: the database did not take it (%d records; in a very large shop the restore points can pass the size the database accepts in one write) — the earlier restore points are kept',
+                count( $records )
+            ) );
+            return null;
+        }
+        $state->set( 'snapshot_failed', '0' );
+
+        // A restore point holds the PRODUCT_CAP linked records with the lowest product ids (0.7.6: said so).
+        $capped = $linked > count( $ids );
+        $state->set( 'snapshot_capped', $capped ? (string) $linked : '0' );
+        $c['logger']->log( '-', 'snapshot', $capped
+            ? sprintf(
+                'restore point saved: %d of %d linked records — a restore point holds the %s linked records with the lowest product ids; a restore leaves the others as they are',
+                count( $records ), $linked, number_format( self::PRODUCT_CAP )
+            )
+            : sprintf( 'restore point saved: %d records', count( $records ) ) );
 
         return $key;
     }
@@ -83,9 +112,10 @@ class RecordToko_Restore_Points {
      * Ids of every product with a non-empty _recordtoko_listing_id, capped
      * at PRODUCT_CAP. 'any' deliberately leaves trashed products out.
      *
+     * @param int $linked set to how many linked products there are in all
      * @return int[]
      */
-    private static function product_ids(): array {
+    private static function product_ids( int &$linked = 0 ): array {
         $query = new WP_Query(
             array(
                 'post_type'      => 'product',
@@ -94,7 +124,7 @@ class RecordToko_Restore_Points {
                 'orderby'        => 'ID',
                 'order'          => 'ASC',
                 'fields'         => 'ids',
-                'no_found_rows'  => true,
+                'no_found_rows'  => false, // found_posts: how many there are past the cap
                 // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- background/admin-only job; selecting on the plugin's own meta is the point.
                 'meta_query'     => array(
                     'relation' => 'AND',
@@ -111,7 +141,9 @@ class RecordToko_Restore_Points {
             )
         );
 
-        return array_map( 'intval', $query->posts );
+        $ids    = array_map( 'intval', $query->posts );
+        $linked = max( count( $ids ), (int) $query->found_posts );
+        return $ids;
     }
 
     /**
@@ -176,8 +208,11 @@ class RecordToko_Restore_Points {
         }
 
         $key = self::take_snapshot();
-        if ( null === $key ) {
+        if ( null === $key && ! function_exists( 'wc_get_product' ) ) {
             return array( array( 'type' => 'error', 'message' => __( 'WooCommerce is not available — no restore point was taken.', 'recordtoko' ) ) );
+        }
+        if ( null === $key ) {
+            return array( array( 'type' => 'error', 'message' => __( 'The restore point could not be saved. The log below says why; the earlier restore points are kept.', 'recordtoko' ) ) );
         }
 
         $snapshots = self::snapshots();
@@ -199,7 +234,10 @@ class RecordToko_Restore_Points {
     /**
      * Puts stock, price and status of every product in the chosen snapshot
      * back. Products that no longer exist are skipped; the listing link and
-     * the sync bookkeeping are never touched.
+     * the sync bookkeeping are never touched. A product the seller moved to
+     * the trash since stays there: the order check and the reconcile skip
+     * trashed products, so its listing may have sold on Discogs meanwhile,
+     * and publishing it again would put it back on sale with its old stock.
      */
     private static function handle_restore(): array {
         $key = self::posted_key();
@@ -222,6 +260,7 @@ class RecordToko_Restore_Points {
         $restored = 0;
         $same     = 0;
         $missing  = 0;
+        $trashed  = 0;
         self::raise_limits();
 
         foreach ( array_chunk( array_keys( $records ), self::CHUNK ) as $chunk ) {
@@ -230,6 +269,12 @@ class RecordToko_Restore_Points {
                 $product = wc_get_product( (int) $id );
                 if ( ! $product ) {
                     $missing++;
+                    continue;
+                }
+                if ( 'trash' === $product->get_status() ) {
+                    $trashed++;
+                    $sku = (string) $product->get_sku();
+                    $logger->log( '' !== $sku ? $sku : '-', 'restore', sprintf( 'not restored from snapshot %s: the record is in the trash', $key ) );
                     continue;
                 }
                 $record  = $records[ $id ];
@@ -292,7 +337,7 @@ class RecordToko_Restore_Points {
             }
         }
 
-        $logger->log( '-', 'restore', sprintf( 'restore from snapshot %s: %d restored, %d unchanged, %d missing', $key, $restored, $same, $missing ) );
+        $logger->log( '-', 'restore', sprintf( 'restore from snapshot %s: %d restored, %d unchanged, %d missing, %d in the trash', $key, $restored, $same, $missing, $trashed ) );
 
         $message = sprintf(
             /* translators: 1: number of records changed, 2: date and time of the restore point, 3: number of records that already matched */
@@ -306,6 +351,13 @@ class RecordToko_Restore_Points {
                 /* translators: %d: number of records in the restore point that no longer exist in the shop */
                 _n( '%d record no longer exists and was skipped.', '%d records no longer exist and were skipped.', $missing, 'recordtoko' ),
                 $missing
+            );
+        }
+        if ( $trashed > 0 ) {
+            $message .= ' ' . sprintf(
+                /* translators: %d: number of records in the restore point that are in the trash now */
+                _n( '%d record is in the trash and was left there.', '%d records are in the trash and were left there.', $trashed, 'recordtoko' ),
+                $trashed
             );
         }
 

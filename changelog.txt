@@ -1,0 +1,40 @@
+RecordToko: changes in versions 0.1.0 to 0.4.1. Newer versions: see the Changelog in readme.txt.
+
+= 0.4.1 - 2026-08-26 =
+* The "Listen" tab (YouTube previews from the Discogs release) can now be switched off under Settings; it stays on by default.
+* Neutral wording in two code comments.
+
+= 0.4.0 - 2026-08-26 =
+* Bulk listing: queue Draft creation for every listable record in one click — processed in the background, one record at a time, within Discogs' rate limits; records without a linked release are skipped and logged.
+* New Orders tab: your latest Discogs and shop orders combined in one read-only overview, with 30/90-day order counts and revenue per channel.
+* Slow movers: the ten records that have been in stock the longest, with their age.
+* New FAQ: which marketplace next? Voting happens in the support forum (eBay is the frontrunner; Vinted has no open API).
+
+= 0.3.0 - 2026-08-26 =
+* New "List on Discogs" tab: create Discogs listings from shop products — always as Draft first, with a review queue, per-condition price suggestions from Discogs, a built-in release search for hand-added records, and separate deliberate publishing (per record or in bulk).
+* Price lock: a price you edit by hand is kept through every re-import; unlock it on the product page to hand control back to the price rule.
+* Product editor: media/sleeve condition fields and a Discogs release link on every product.
+* Imports now store the release id and conditions, so listing your stock needs no re-import.
+
+= 0.2.0 - 2026-08-26 =
+* Two-way sync: Discogs orders set shop stock to 0 within minutes (configurable poll); paid shop orders set the Discogs listing to Draft (reversible), with automatic relisting on cancellation/refund and an optional delete mode.
+* Daily reconciliation between your full Discogs inventory and shop stock, repairing any drift.
+* Practice mode (default ON): the sync logs everything it would do without writing anything, until you switch it off.
+* Conflict handling: stock never goes negative; double sales are logged prominently with clear advice — RecordToko never cancels a Discogs order itself.
+* Per-record "do not offer on Discogs" switch in the product editor.
+* Optional price push from shop to Discogs (off by default).
+* VAT tools: margin-scheme mode with the mandatory per-country mention (product page + order confirmation), purchase-price field, margin report (period totals with carry-over, and per-item), exempt mode for small-business schemes, turnover monitor and a five-country reference guide.
+* Listen tab with YouTube previews from the Discogs release, shipping-weight import (grams, converted to your store unit) and three new price-rule modes.
+
+= 0.1.1 - 2026-08-25 =
+* Strict price validation: comma-decimal prices in a hand-edited CSV are now rejected with a clear error instead of being silently misread.
+* Full uninstall cleanup: options (including your Discogs token), cached data and the log table are removed when the plugin is deleted.
+* Progress bar shows correct totals immediately after confirming an import.
+* Products not created by RecordToko are never overwritten on a SKU collision - they are skipped and logged.
+* Clear admin notice when WooCommerce is missing; requires WordPress 6.5+ for the plugin-dependency system.
+* Many smaller hardening and polish fixes from a full end-to-end test round.
+
+
+= 0.1.0 - 2026-08-23 =
+* Initial release: CSV and API import, Discogs enrichment, price rules, mandatory dry-run preview, change log.
+* Import product weight (grams, converted to the store's configured weight unit) and the "counts as" format quantity from the inventory CSV; an existing hand-set weight is preserved when a listing has no weight value.

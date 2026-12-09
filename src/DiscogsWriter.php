@@ -13,6 +13,10 @@ class DiscogsWriter {
     private DiscogsClient $client;
     private ChangeLogger $log;
     private bool $practice;
+    /** HTTP status Discogs refused the token with on the last 'error' (0.7.6); 0 when that was another failure. */
+    private int $refused = 0;
+    /** The quantity edit the last lowerQuantity()/lowerQuantityBy() call sent (0.7.6); empty when it sent none. */
+    private array $sentEdit = array();
 
     public function __construct( DiscogsClient $client, ChangeLogger $log, bool $practice ) {
         $this->client   = $client;
@@ -76,8 +80,9 @@ class DiscogsWriter {
      *         'gone' (the listing no longer exists on Discogs — nothing to lower, not an error)
      */
     public function lowerQuantity( int $listingId, int $newQty, int $productId ): string {
-        $sku    = 'RTK-' . $listingId;
-        $newQty = max( 0, $newQty );
+        $sku            = 'RTK-' . $listingId;
+        $newQty         = max( 0, $newQty );
+        $this->sentEdit = array();
         try {
             $listing = $this->client->getListing( $listingId );
             $status  = (string) ( $listing['status'] ?? '' );
@@ -97,6 +102,7 @@ class DiscogsWriter {
             }
             $fields             = $this->editFields( $listing, $productId, $status );
             $fields['quantity'] = $newQty;
+            $this->sentEdit     = array( 'listing' => $listingId, 'before' => $current, 'target' => $newQty );
             $this->client->editListing( $listingId, $fields );
 
             $after    = $this->client->getListing( $listingId );
@@ -135,7 +141,8 @@ class DiscogsWriter {
      *         whose number of copies was never read
      */
     public function lowerQuantityBy( int $listingId, int $by, int $productId, bool $offlineWhenEmpty = false ): array {
-        $sku = 'RTK-' . $listingId;
+        $sku            = 'RTK-' . $listingId;
+        $this->sentEdit = array();
         if ( $by <= 0 ) {
             $this->log->log( $sku, 'sync-skip', 'nothing to lower (no open shop-side removals)' );
             return array( 'outcome' => 'skip', 'quantity' => -1 );
@@ -159,9 +166,24 @@ class DiscogsWriter {
     }
 
     /**
+     * The quantity edit the last lowerQuantity() or lowerQuantityBy() call
+     * sent to Discogs, answered or not (0.7.6): what the listing held right
+     * before and the quantity asked. A hard rate limit after the edit went
+     * out (on the read that confirms it) ends the call with an exception, yet
+     * Discogs may have applied the edit: the caller checks that before it
+     * lowers the quantity again. Empty when the call sent no edit.
+     *
+     * @return array{listing:int,before:int,target:int}|array{}
+     */
+    public function sentQuantityEdit(): array {
+        return $this->sentEdit;
+    }
+
+    /**
      * Shop order cancelled or refunded: put the Draft listing back on sale.
      *
      * @return string 'ok' | 'practice' | 'skip' | 'error' |
+     *         'for-sale' (already For Sale on Discogs — nothing to relist; 0.7.6) |
      *         'gone' (the listing no longer exists on Discogs — nothing to relist, not an error)
      */
     public function resumeListing( int $listingId, int $productId ): string {
@@ -171,7 +193,7 @@ class DiscogsWriter {
             $status  = (string) ( $listing['status'] ?? '' );
             if ( 'Draft' !== $status ) {
                 $this->log->log( $sku, 'sync-skip', sprintf( 'status "%s" is not Draft — nothing to relist', $status ) );
-                return 'skip';
+                return 'For Sale' === $status ? 'for-sale' : 'skip';
             }
             $detail = 'listing back For Sale';
             if ( $this->practice ) {
@@ -257,10 +279,25 @@ class DiscogsWriter {
      * because a hard rate-limit means every next write would fail too; and
      * NotFoundException is routed to gone() first, because a listing the
      * seller removed on Discogs is not a failure at all.
+     *
+     * Whether the 'error' was Discogs refusing the token (AuthException,
+     * HTTP 401/403) is kept for refusedStatus() (0.7.6); the outcome stays
+     * 'error' for every caller.
      */
     private function fail( string $sku, \RuntimeException $e ): string {
+        $this->refused = $e instanceof AuthException ? (int) $e->getCode() : 0;
         $this->log->log( $sku, 'sync-error', $e->getMessage() );
         return 'error';
+    }
+
+    /**
+     * Right after a call that answered 'error' (0.7.6): the HTTP status
+     * (401/403) Discogs refused the token with, so a caller can note it for
+     * the token notice and skip retries that cannot succeed until the token
+     * is replaced. 0 when the error was something else, such as no answer.
+     */
+    public function refusedStatus(): int {
+        return $this->refused;
     }
 
     /**
@@ -391,6 +428,10 @@ class DiscogsWriter {
             $id = $this->client->createListing( $fields );
         } catch ( RateLimitedException $e ) {
             throw $e;
+        } catch ( UnconfirmedWriteException $e ) {
+            // Not sent again (a second Draft for one record): the seller looks first.
+            $this->log->log( $sku, 'sync-error', 'Create listing failed: ' . $e->getMessage() . ' — the listing may have been created anyway: check your Drafts on Discogs before you try again' );
+            return array( 'outcome' => 'error', 'listing_id' => 0 );
         } catch ( \RuntimeException $e ) {
             $this->log->log( $sku, 'sync-error', 'Create listing failed: ' . $e->getMessage() );
             return array( 'outcome' => 'error', 'listing_id' => 0 );

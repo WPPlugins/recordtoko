@@ -13,17 +13,27 @@ interface ProductStore {
      *               copies than the shop, not read yet: the shop-side removals
      *               that came from the copies the listing never held. They stay
      *               sold when the listing is read later (0.7.1); absent = 0
+     * absorbed    = what the last read took off pending for a drop in the
+     *               Discogs quantity the Discogs sales did not explain, kept
+     *               until the next read (0.7.6, see ReconcileRunner); absent = 0
+     * shop_stock_seen = the shop stock as the order listener last saw it,
+     *               moved by every stock change it sees and every RecordToko
+     *               write; a different stock now is a change none of its hooks
+     *               saw (0.7.6). null = not known
      * managed     = the product manages its stock (false: the stock reads 0 but
      *               says nothing about copies); absent = true
      * published   = the product is published; absent = true
      * in_stock    = the product's stock status is "in stock"; absent = true
      * in_review   = the listing was created from the shop as a Draft and has not
-     *               been published through the plugin yet: the record is for
-     *               sale in the shop, Discogs never sold it
+     *               been published yet (through the plugin, or read For Sale
+     *               since 0.7.6): the record is for sale in the shop, Discogs
+     *               never sold it
      * listing_id  = the listing the product is linked to right now (0 = none).
      *               A record relisted under a new listing keeps its old
      *               RTK-{old id} SKU, so a lookup by the old SKU can land on a
      *               product that now belongs to another listing.
+     * created     = when the product was added to the shop, as a Unix time
+     *               (0.7.6); absent or 0 = not known
      *
      * @return ?array{id:int,has_own_photo:bool,owned:bool,stock:int,pending:int,last_qty:int,sales_since:int,took_since:int,in_review:bool,listing_id:int,managed:bool,published:bool}
      */
@@ -34,7 +44,8 @@ interface ProductStore {
     public function setStock( int $id, int $qty ): void;
     /**
      * Updates sync bookkeeping. Accepted keys: pending, last_qty, sales_since,
-     * took_since, extra_sold (ints) and detach (true = archive the current
+     * took_since, extra_sold, absorbed (ints), shop_stock_seen (int, may be
+     * negative) and detach (true = archive the current
      * listing link so the product becomes listable again). Unknown keys are
      * ignored.
      */

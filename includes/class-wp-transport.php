@@ -5,12 +5,19 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  * Thin wp_remote_request() adapter for \RecordToko\HttpTransport.
  */
 class RecordToko_WP_Transport implements \RecordToko\HttpTransport {
+    /** @var int seconds to wait for Discogs; a page load uses a shorter one than the background jobs (0.7.6) */
+    private $timeout;
+
+    public function __construct( int $timeout = 20 ) {
+        $this->timeout = max( 1, $timeout );
+    }
+
     /** @return array{status:int,headers:array<string,string>,body:string} */
     public function request( string $method, string $url, array $headers, ?string $body ): array {
         $args = array(
             'method'  => $method,
             'headers' => $headers,
-            'timeout' => 20,
+            'timeout' => $this->timeout,
         );
         if ( null !== $body ) {
             $args['body'] = $body;

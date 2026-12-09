@@ -68,6 +68,23 @@ final class SaleDecision {
 	}
 
 	/**
+	 * Whether the stock write of a sale left as 'intent' happened (0.7.6).
+	 * The stock reaching the target is no proof on its own: another sale can
+	 * have lowered it in the meantime. In Shop mode the intent carries the
+	 * order it created: done when WooCommerce lowered the stock for that
+	 * order ($orderStockReduced; null when that order is gone or not ours).
+	 * In Fair mode the sale leaves its scan id on the product in the same
+	 * save as the stock ($marked): done when it is there and the stock
+	 * reached the target.
+	 */
+	public static function intentDone( array $entry, ?int $stock, bool $marked, ?bool $orderStockReduced ): bool {
+		if ( (int) ( $entry['order'] ?? 0 ) > 0 ) {
+			return true === $orderStockReduced;
+		}
+		return $marked && self::scanDone( $entry, $stock );
+	}
+
+	/**
 	 * Discogs copies that decide the undo hint. RecordToko lowers its own copy
 	 * count after its push, so the count from the moment of the sale counts. A
 	 * single copy goes back For Sale by itself; anything else (several copies,

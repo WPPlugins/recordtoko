@@ -41,6 +41,12 @@ interface ListingRelinkStore {
      * listing marker for a record listed from the shop, pending, last_qty
      * and a fresh sales_since. The archived entry for the listing leaves the
      * history. The stock is not touched: the caller sets it.
+     *
+     * $pushOpen: shop sales still open (pending) get the removal push a shop
+     * sale gets, if shop sales are followed on Discogs. Only the automatic
+     * relink after a cancelled Discogs order asks for it; "Link back" on the
+     * Sync tab writes nothing to Discogs and leaves them to the seller
+     * (0.7.6).
      */
-    public function relink( int $productId, int $listingId, bool $fromShop, int $pending, int $lastQty ): void;
+    public function relink( int $productId, int $listingId, bool $fromShop, int $pending, int $lastQty, bool $pushOpen = false ): void;
 }

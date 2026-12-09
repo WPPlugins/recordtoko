@@ -18,6 +18,8 @@ class RecordToko_Admin {
     const OPT_STARTED         = 'recordtoko_import_started';
     const OPT_BATCHES_EXPECTED = 'recordtoko_import_batches_expected';
     const OPT_BATCHES_DONE    = 'recordtoko_import_batches_done';
+    /** Records the running import created so far (0.7.6): a reconcile follows when it is done. */
+    const OPT_CREATED         = 'recordtoko_import_created';
     const BATCH_SIZE          = 25;
     const PREVIEW_ENRICH_LIMIT = 20;
 
@@ -128,6 +130,11 @@ class RecordToko_Admin {
                 '</p></div>';
         }
 
+        // After the tab's own handling, so a token saved just now counts (the site-wide
+        // notices are printed before this page and skip the RecordToko screen).
+        RecordToko_Notices::render_account_notice( true );
+        RecordToko_Notices::render_token_notice( true );
+
         foreach ( $notices as $notice ) {
             $class = 'notice notice-' . ( in_array( $notice['type'], array( 'error', 'warning', 'info' ), true ) ? $notice['type'] : 'success' );
             if ( ! empty( $notice['prominent'] ) ) {
@@ -213,8 +220,9 @@ class RecordToko_Admin {
         }
 
         // The saved token is never sent back to the browser: an empty field keeps it,
-        // the remove box clears it. A different token may belong to another Discogs
-        // account, so the cached username is dropped and looked up again.
+        // the remove box clears it. A new token is first checked with Discogs (one
+        // identity call): one Discogs refuses is not saved, and the username it
+        // belongs to is shown and kept (a different token may be another account).
         $token = sanitize_text_field( wp_unslash( $_POST['recordtoko_token'] ?? '' ) );
         $old   = (string) get_option( 'recordtoko_token', '' );
         if ( recordtoko_token_in_config() ) {
@@ -232,11 +240,34 @@ class RecordToko_Admin {
             );
             $token = $old;
         }
+        $username = '';
+        if ( $token !== $old && '' !== $token ) {
+            $check = RecordToko_Sync_Scheduler::check_token( $token );
+            if ( 'refused' === $check['result'] ) {
+                $notices[] = array(
+                    'type'    => 'error',
+                    /* translators: %d: HTTP status code Discogs answered with, e.g. 401 */
+                    'message' => sprintf( __( 'Discogs does not accept this token (HTTP %d), so the saved token was kept. Copy the token again from discogs.com/settings/developers.', 'recordtoko' ), $check['status'] ),
+                );
+                $token = $old;
+            } elseif ( 'ok' === $check['result'] ) {
+                $username  = $check['username'];
+                $notices[] = array(
+                    'type'    => 'success',
+                    /* translators: %s: Discogs username */
+                    'message' => sprintf( __( 'Discogs accepted the token: it belongs to Discogs user %s.', 'recordtoko' ), $username ),
+                );
+            } else {
+                $notices[] = array(
+                    'type'    => 'warning',
+                    /* translators: %s: what went wrong, as Discogs or the connection reported it */
+                    'message' => sprintf( __( 'The token was saved, but Discogs could not be reached to check it (%s). RecordToko checks it again with the next sync.', 'recordtoko' ), $check['error'] ),
+                );
+            }
+        }
         if ( $token !== $old ) {
             update_option( 'recordtoko_token', $token, false ); // not autoloaded: only read when needed
-            $state = (array) get_option( 'recordtoko_sync_state', array() );
-            unset( $state['username'] );
-            update_option( 'recordtoko_sync_state', $state, false );
+            RecordToko_Sync_Scheduler::token_saved( $token, $username );
         }
 
         update_option( 'recordtoko_listen_tab', isset( $_POST['recordtoko_listen_tab'] ) ? '1' : '0' );
@@ -279,8 +310,9 @@ class RecordToko_Admin {
     }
 
     private function render_settings_tab(): void {
-        $token = (string) get_option( 'recordtoko_token', '' );
-        $rule  = $this->get_price_rule();
+        $token    = (string) get_option( 'recordtoko_token', '' );
+        $rule     = $this->get_price_rule();
+        $username = '' === $token ? '' : RecordToko_Sync_Scheduler::token_username();
         ?>
         <form method="post">
             <?php wp_nonce_field( 'recordtoko_save_settings', 'recordtoko_settings_nonce' ); ?>
@@ -298,6 +330,9 @@ class RecordToko_Admin {
                             <p><label for="recordtoko_token_remove"><input type="checkbox" id="recordtoko_token_remove" name="recordtoko_token_remove" value="1" /> <?php esc_html_e( 'Remove the saved token', 'recordtoko' ); ?></label></p>
                         <?php endif; ?>
                         <p class="description"><?php esc_html_e( 'Keep this token secret, like a password: it can change your Discogs listings. It is stored in your WordPress database. Safer: put it in wp-config.php instead (see Installation, "Keeping your token safe").', 'recordtoko' ); ?></p>
+                        <?php endif; ?>
+                        <?php if ( '' !== $username ) : ?>
+                            <p><?php echo esc_html( sprintf( /* translators: %s: Discogs username the token belongs to */ __( 'Discogs account: %s', 'recordtoko' ), $username ) ); ?></p>
                         <?php endif; ?>
                     </td>
                 </tr>
@@ -341,6 +376,7 @@ class RecordToko_Admin {
             </table>
 
             <h2><?php esc_html_e( 'Price rule', 'recordtoko' ); ?></h2>
+            <?php RecordToko_Notices::render_tax_entry_notice(); ?>
             <table class="form-table" role="presentation">
                 <tr>
                     <th scope="row"><label for="recordtoko_price_type"><?php esc_html_e( 'Adjustment type', 'recordtoko' ); ?></label></th>
@@ -458,7 +494,9 @@ class RecordToko_Admin {
         if ( empty( $rows ) ) {
             return array( array( 'type' => 'error', 'message' => __( 'The CSV contained no data rows (only a header). Nothing to import.', 'recordtoko' ) ) );
         }
-        update_option( self::OPT_PENDING, $rows, false );
+        if ( ! $this->store_pending_rows( $rows ) ) {
+            return array( $this->rows_not_saved_notice( count( $rows ) ) );
+        }
         /* translators: %d: number of rows parsed from the uploaded CSV */
         return array( array( 'type' => 'success', 'message' => sprintf( __( 'Uploaded and parsed %d rows. Review the dry-run preview below.', 'recordtoko' ), count( $rows ) ) ) );
     }
@@ -504,9 +542,37 @@ class RecordToko_Admin {
         if ( empty( $rows ) ) {
             return array( array( 'type' => 'error', 'message' => __( 'The export contained no data rows. Nothing to import.', 'recordtoko' ) ) );
         }
-        update_option( self::OPT_PENDING, $rows, false );
+        if ( ! $this->store_pending_rows( $rows ) ) {
+            return array( $this->rows_not_saved_notice( count( $rows ) ) );
+        }
         /* translators: %d: number of rows parsed from the downloaded export */
         return array( array( 'type' => 'success', 'message' => sprintf( __( 'Downloaded and parsed %d rows. Review the dry-run preview below.', 'recordtoko' ), count( $rows ) ) ) );
+    }
+
+    /**
+     * Keeps the parsed rows until the import runs (0.7.6, gap2.5-12): one
+     * option, so a very large export can be refused by the database
+     * (max_allowed_packet). The old rows go first, so a refused write never
+     * leaves an older upload looking like the new one; the write is checked.
+     */
+    private function store_pending_rows( array $rows ): bool {
+        delete_option( self::OPT_PENDING );
+        if ( ! update_option( self::OPT_PENDING, $rows, false ) ) {
+            return false;
+        }
+        return count( (array) get_option( self::OPT_PENDING, array() ) ) === count( $rows );
+    }
+
+    /** @return array{type:string,message:string} */
+    private function rows_not_saved_notice( int $count ): array {
+        return array(
+            'type'    => 'error',
+            'message' => sprintf(
+                /* translators: %d: number of rows read from the export */
+                __( 'The %d rows were read but could not be saved in the database, probably because the export is too large for it. Nothing was imported. Split the export into smaller CSV files (keep the header line in each) and upload them one after the other.', 'recordtoko' ),
+                $count
+            ),
+        );
     }
 
     private function handle_confirm_import(): array {
@@ -582,11 +648,36 @@ class RecordToko_Admin {
      * An import that is reset (or cleared as stale) before all its batches
      * ran: put the high-water mark back where it was, so the listings it
      * never reached stay candidates for the automatic import.
+     *
+     * 0.7.6 (import-15): not below the records the import did create. A
+     * first import that died half way went back to 0, and a stored 0 is
+     * never derived again, so the automatic import never added a new
+     * listing. The mark is now derived from the shop again and kept at
+     * least where it was; rows the import never reached that sit below the
+     * new mark (and above the old one) go on the retry list instead.
      */
     private function restore_high_water_if_incomplete(): void {
         $before = get_option( RecordToko_Auto_Import::HIGH_WATER_BEFORE, false );
-        if ( false !== $before && (int) get_option( self::OPT_BATCHES_DONE, 0 ) < (int) get_option( self::OPT_BATCHES_EXPECTED, 0 ) ) {
-            update_option( RecordToko_Auto_Import::HIGH_WATER, (int) $before, false );
+        if ( false === $before || (int) get_option( self::OPT_BATCHES_DONE, 0 ) >= (int) get_option( self::OPT_BATCHES_EXPECTED, 0 ) ) {
+            return;
+        }
+        $before = (int) $before;
+        delete_option( RecordToko_Auto_Import::HIGH_WATER );
+        $derived = RecordToko_Auto_Import::high_water(); // from the RTK-… SKUs the import created
+        RecordToko_Auto_Import::raise_high_water( $before );
+        $mark = max( $before, $derived );
+        if ( $mark <= $before ) {
+            return; // nothing created above the old mark: the rows it never reached are above the mark
+        }
+        $below = array();
+        foreach ( (array) get_option( self::OPT_PENDING, array() ) as $row ) {
+            $id = (int) ( $row['listing_id'] ?? 0 );
+            if ( $id > $before && $id <= $mark ) {
+                $below[] = $id;
+            }
+        }
+        foreach ( array_chunk( $below, 1000 ) as $ids ) {
+            RecordToko_Auto_Import::add_retries( array_diff( $ids, RecordToko_Auto_Import::known_listing_ids( $ids ) ) );
         }
     }
 
@@ -599,6 +690,7 @@ class RecordToko_Admin {
         delete_option( self::OPT_BATCHES_EXPECTED );
         delete_option( self::OPT_BATCHES_DONE );
         delete_option( self::OPT_STARTED );
+        delete_option( self::OPT_CREATED );
         delete_option( RecordToko_Auto_Import::HIGH_WATER_BEFORE );
     }
 
@@ -647,6 +739,9 @@ class RecordToko_Admin {
             $result = recordtoko_container()['runner']->run( $slice, false );
             $failed = array_map( static function ( $sku ) { return (int) substr( (string) $sku, 4 ); }, array_keys( $result['errors'] ) );
             RecordToko_Auto_Import::remove_retries( array_diff( $ids, $failed ) );
+            if ( (int) ( $result['create'] ?? 0 ) > 0 ) {
+                update_option( self::OPT_CREATED, (int) get_option( self::OPT_CREATED, 0 ) + (int) $result['create'], false );
+            }
         }
 
         $batches_done = ( (int) get_option( self::OPT_BATCHES_DONE, 0 ) ) + 1;
@@ -654,7 +749,20 @@ class RecordToko_Admin {
 
         $batches_expected = (int) get_option( self::OPT_BATCHES_EXPECTED, 0 );
         if ( $batches_expected > 0 && $batches_done >= $batches_expected ) {
+            $created = (int) get_option( self::OPT_CREATED, 0 );
             $this->clear_import_state();
+            if ( $created > 0 ) {
+                // The export may be older than the latest Discogs sales: a full reconcile reads
+                // Discogs live and takes a record that sold since out of the shop (0.7.6).
+                $queued = RecordToko_Sync_Scheduler::reconcile_after_import( $created );
+                recordtoko_container()['logger']->log( '-', 'import', sprintf(
+                    'import finished: %d records created — %s',
+                    $created,
+                    $queued
+                        ? 'a full reconcile is queued to check them against Discogs now, in case the export is older than the latest sales'
+                        : 'sync from Discogs is off, so nothing checks them against Discogs: if the export is older than the latest sales, records sold since stay for sale'
+                ) );
+            }
         }
     }
 

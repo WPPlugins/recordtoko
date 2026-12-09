@@ -49,16 +49,27 @@ class InventoryCsvParser {
     );
 
     public function parse( string $csvText ): array {
+        // A UTF-8 byte order mark (Excel "CSV UTF-8", some download tools) would stick to the
+        // first header cell and make listing_id look missing.
+        if ( 0 === strncmp( $csvText, "\xEF\xBB\xBF", 3 ) ) {
+            $csvText = substr( $csvText, 3 );
+        }
         $handle = fopen( 'php://memory', 'r+' );
         fwrite( $handle, $csvText );
         rewind( $handle );
-        $header = fgetcsv( $handle, 0, ',', '"', '\\' );
+        // Discogs writes RFC 4180 CSV: a quote inside a field is doubled, a backslash is an
+        // ordinary character. With PHP's default '\\' escape a field ending in a backslash
+        // would swallow the next row, so no escape character at all.
+        $header = fgetcsv( $handle, 0, ',', '"', '' );
+        if ( false !== $header ) {
+            $header = array_map( 'trim', array_map( 'strval', $header ) );
+        }
         if ( false === $header || ! in_array( 'release_id', $header, true ) || ! in_array( 'listing_id', $header, true ) ) {
             throw new CsvFormatException( 'CSV is missing required columns listing_id/release_id.' );
         }
         $isNewFormat = $this->isNewFormat( $header );
         $rows        = array();
-        while ( ( $cols = fgetcsv( $handle, 0, ',', '"', '\\' ) ) !== false ) {
+        while ( ( $cols = fgetcsv( $handle, 0, ',', '"', '' ) ) !== false ) {
             if ( array( null ) === $cols ) { continue; }
             $cols = array_slice( $cols, 0, count( $header ) );
             $r = array_combine( $header, array_pad( $cols, count( $header ), '' ) );
@@ -80,11 +91,16 @@ class InventoryCsvParser {
                 'sleeve_condition' => $r['sleeve_condition'] ?? '',
                 'status'           => $r['status'] ?? '',
                 'comments'         => $r['comments'] ?? '',
-                'location'         => $r['location'] ?? '',
+                // The seller's storage location; null when the export has no such column (0.7.6),
+                // so a re-import keeps the one known. An empty column still means "none".
+                'location'         => $r['location'] ?? null,
                 'weight'           => $this->parseNullableFloat( $r['weight'] ?? '' ),
                 'format_quantity'  => $this->parseNullableInt( $r['format_quantity'] ?? '' ),
                 // Copies offered under this listing; exports before 2022 have no column → 1.
                 'quantity'         => max( 0, (int) ( $this->parseNullableInt( $r['quantity'] ?? '' ) ?? 1 ) ),
+                // When the listing was posted (0.7.6), as the export gives it; ProductMapper keeps
+                // it only as a full ISO 8601 time with its zone.
+                'posted'           => trim( (string) ( $r['listed'] ?? '' ) ),
             );
         }
         fclose( $handle );
@@ -103,7 +119,8 @@ class InventoryCsvParser {
     /**
      * Rewrites a 2024+ row into the classic column names and values, so the
      * row builder in parse() needs no knowledge of the new layout. Columns the
-     * classic layout never had (selling_fee, created_at, title, ...) are dropped.
+     * classic layout never had (selling_fee, updated_at, title, ...) are dropped;
+     * created_at becomes the classic 'listed'.
      *
      * currency_id is a numeric identifier whose mapping Discogs does not
      * document, so currency stays unknown ('') unless the file also carries a
@@ -119,10 +136,11 @@ class InventoryCsvParser {
             'sleeve_condition' => $this->conditionName( $r['sleeve_condition'] ?? '' ),
             'status'           => $this->statusName( $r['status'] ?? '' ),
             'comments'         => $r['public_notes'] ?? '',
-            'location'         => $r['location'] ?? '',
+            'location'         => $r['location'] ?? null,
             'weight'           => $r['weight_grams'] ?? '',
             'format_quantity'  => $r['format_quantity'] ?? '',
             'quantity'         => $r['quantity'] ?? '',
+            'listed'           => $r['created_at'] ?? '',
         );
     }
 

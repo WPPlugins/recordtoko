@@ -5,8 +5,11 @@ require_once __DIR__ . '/class-wp-transport.php';
 require_once __DIR__ . '/class-wp-cache.php';
 require_once __DIR__ . '/class-wc-product-store.php';
 require_once __DIR__ . '/class-wp-change-logger.php';
+require_once __DIR__ . '/class-log-text.php';
 require_once __DIR__ . '/class-sync-state-store.php';
+require_once __DIR__ . '/class-reconcile-cursor-store.php';
 require_once __DIR__ . '/class-sync-scheduler.php';
+require_once __DIR__ . '/class-site-guard.php';
 require_once __DIR__ . '/class-order-listener.php';
 require_once __DIR__ . '/class-auto-import.php';
 require_once __DIR__ . '/class-upgrade.php';
@@ -25,6 +28,9 @@ require_once __DIR__ . '/class-fair-scan-module.php';
 RecordToko_Admin::init();
 RecordToko_Video_Tab::init();
 RecordToko_Sync_Scheduler::init();
+RecordToko_Site_Guard::init(); // a copy of the shop (staging, local) writes nothing to Discogs (0.7.6)
+RecordToko_WP_Change_Logger::init(); // daily pruning of the change log (0.7.6)
+RecordToko_WC_Product_Store::init(); // a product the seller published is no import draft any more (0.7.6)
 RecordToko_Order_Listener::init();
 RecordToko_Auto_Import::init();
 RecordToko_Vat::init();
@@ -47,6 +53,7 @@ register_deactivation_hook( RECORDTOKO_PLUGIN_FILE, 'recordtoko_deactivate' );
  */
 function recordtoko_deactivate() {
     RecordToko_Sync_Scheduler::unschedule();
+    wp_clear_scheduled_hook( RecordToko_Fair_Scan_Module::PRUNE_HOOK ); // planned again on the next request after activation
     if ( RecordToko_Fair_Scan_Module::enabled() || '1' === (string) get_option( RecordToko_Fair_Scan_Module::USED, '0' ) ) {
         RecordToko_Fair_Scan_Module::forget_routes();
     }
@@ -202,7 +209,7 @@ function recordtoko_container(): array {
             'exempt_below' => null,
         )
     );
-    $user_agent = 'RecordToko/' . RECORDTOKO_VERSION . ' +https://wordpress.org/plugins/recordtoko/';
+    $user_agent = RecordToko_Sync_Scheduler::user_agent();
 
     $transport = new RecordToko_WP_Transport();
     $cache     = new RecordToko_WP_Cache();
@@ -214,12 +221,17 @@ function recordtoko_container(): array {
     $runner    = new \RecordToko\ImportRunner( $enricher, $mapper, $store, $logger, $client );
 
     $sync             = RecordToko_Sync_Scheduler::sync_settings();
-    $practice         = '1' === $sync['practice'];      // Discogs writes
+    $practice         = RecordToko_Site_Guard::practice( $sync ); // Discogs writes: the setting, and always on a copy of the shop
     $practice_pull    = '1' === $sync['practice_pull']; // shop stock writes
     $offline_sold_out = '1' === ( $sync['offline_sold_out'] ?? '0' ); // Draft/Expired on Discogs = sold out in the shop
     $sync_state       = new RecordToko_Sync_State_Store();
-    // Constructor order: ( DiscogsClient, ProductStore, ChangeLogger, bool $practice, bool $offlineMeansSoldOut = false ).
-    $reconciler       = new \RecordToko\ReconcileRunner( $client, $store, $logger, $practice_pull, $offline_sold_out );
+    // A token of another Discogs account than the shop's records are linked to:
+    // no call touches either account until the seller decides (0.7.6).
+    RecordToko_Sync_Scheduler::guard_client( $client, $sync_state );
+    // The shop price follows a changed Discogs price by the price rule, when the seller opted in (0.7.6).
+    $price_follow     = '1' === ( $sync['price_follow'] ?? '0' ) ? new \RecordToko\PriceEngine( $price_rule ) : null;
+    // Constructor order: ( DiscogsClient, ProductStore, ChangeLogger, bool $practice, bool $offlineMeansSoldOut = false, ?PriceEngine $priceFollow = null ).
+    $reconciler       = new \RecordToko\ReconcileRunner( $client, $store, $logger, $practice_pull, $offline_sold_out, $price_follow );
 
     $container = array(
         'transport'  => $transport,

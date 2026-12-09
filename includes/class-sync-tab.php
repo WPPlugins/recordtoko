@@ -33,10 +33,13 @@ class RecordToko_Sync_Tab {
         'price-push',
         'delete-listing',
         'quantity-push',
+        'shop-stock-change',
         'reconcile-init',
         'listing-detached',
         'listing-relinked',
         'listing-gone',
+        'reconcile-publish',
+        'listing-review-over',
         'import-hold',
         'sync-attention',
         'snapshot',
@@ -46,6 +49,9 @@ class RecordToko_Sync_Tab {
         'migration-review',
         'notes-update',
         'notes-attention',
+        'site-address',
+        'price-update',
+        'fair-scan-sale',
     );
 
     /** Maximum number of products shown in the "Unreflected shop sales" table. */
@@ -74,6 +80,9 @@ class RecordToko_Sync_Tab {
         if ( isset( $_POST['recordtoko_run_reconcile_nonce'] ) ) {
             $notices = array_merge( $notices, self::handle_run_now( RecordToko_Sync_Scheduler::RECONCILE_HOOK, 'recordtoko_run_reconcile', 'recordtoko_run_reconcile_nonce', __( 'Full reconcile queued — refresh in a moment to see the log.', 'recordtoko' ) ) );
         }
+        if ( isset( $_POST['recordtoko_link_back_nonce'] ) ) {
+            $notices = array_merge( $notices, self::handle_link_back() );
+        }
 
         // phpcs:enable WordPress.Security.NonceVerification.Missing
         return $notices;
@@ -95,12 +104,14 @@ class RecordToko_Sync_Tab {
             $interval = 5;
         }
 
+        $before   = RecordToko_Sync_Scheduler::sync_settings();
         $settings = array(
             'practice'      => isset( $_POST['recordtoko_practice'] ) ? '1' : '0',
             'practice_pull' => isset( $_POST['recordtoko_practice_pull'] ) ? '1' : '0',
             'enabled_pull'  => isset( $_POST['recordtoko_enabled_pull'] ) ? '1' : '0',
             'enabled_push'  => isset( $_POST['recordtoko_enabled_push'] ) ? '1' : '0',
             'price_push'    => isset( $_POST['recordtoko_price_push'] ) ? '1' : '0',
+            'price_follow'  => isset( $_POST['recordtoko_price_follow'] ) ? '1' : '0',
             'delete_mode'   => isset( $_POST['recordtoko_delete_mode'] ) ? '1' : '0',
             'offline_sold_out' => isset( $_POST['recordtoko_offline_sold_out'] ) ? '1' : '0',
             'auto_import'   => isset( $_POST['recordtoko_auto_import'] ) ? '1' : '0',
@@ -109,6 +120,7 @@ class RecordToko_Sync_Tab {
         update_option( 'recordtoko_sync_settings', $settings, false );
 
         RecordToko_Sync_Scheduler::ensure_scheduled();
+        RecordToko_Sync_Scheduler::settings_saved( $before, $settings );
 
         return array(
             array(
@@ -116,6 +128,65 @@ class RecordToko_Sync_Tab {
                 'message' => __( 'Sync settings saved.', 'recordtoko' ),
             ),
         );
+    }
+
+    /**
+     * "Link back" (0.7.6): the seller links a sold listing that is back for
+     * sale on Discogs to the record it belongs to, where the reconcile could
+     * not tell (see ReconcileRunner::linkBack(), which checks the rest and
+     * asks Discogs). The listener is muted: linking pushes nothing.
+     *
+     * @return array<int,array{type:string,message:string}>
+     */
+    private static function handle_link_back(): array {
+        check_admin_referer( 'recordtoko_link_back', 'recordtoko_link_back_nonce' );
+        if ( ! current_user_can( self::CAP ) ) {
+            wp_die( esc_html__( 'You do not have permission to do this.', 'recordtoko' ) );
+        }
+        $product_id = isset( $_POST['recordtoko_product'] ) ? absint( wp_unslash( $_POST['recordtoko_product'] ) ) : 0;
+        $listing_id = isset( $_POST['recordtoko_listing'] ) ? absint( wp_unslash( $_POST['recordtoko_listing'] ) ) : 0;
+        if ( $product_id <= 0 || $listing_id <= 0 ) {
+            return array( array( 'type' => 'error', 'message' => __( 'Nothing linked: the record or the listing is missing from the request.', 'recordtoko' ) ) );
+        }
+        RecordToko_Order_Listener::$suppress = true;
+        try {
+            $result = recordtoko_container()['reconciler']->linkBack( $product_id, $listing_id );
+        } catch ( \Throwable $e ) {
+            /* translators: %s: error message */
+            return array( array( 'type' => 'error', 'message' => sprintf( __( 'Nothing linked: %s', 'recordtoko' ), $e->getMessage() ) ) );
+        } finally {
+            RecordToko_Order_Listener::$suppress = false;
+        }
+        switch ( (string) ( $result['outcome'] ?? '' ) ) {
+            case 'linked':
+                /* translators: 1: Discogs listing number, 2: copies for sale on Discogs, 3: shop stock */
+                $message = sprintf( __( 'Listing %1$d is linked to the record again — Discogs %2$d, shop stock %3$d.', 'recordtoko' ), $listing_id, (int) $result['qty'], (int) $result['stock'] );
+                $open    = (int) ( $result['pending'] ?? 0 );
+                if ( $open > 0 ) {
+                    /* translators: %d: number of copies */
+                    $message .= ' ' . sprintf( _n( '%d copy is still for sale on Discogs that the shop no longer holds: see Unreflected shop sales.', '%d copies are still for sale on Discogs that the shop no longer holds: see Unreflected shop sales.', $open, 'recordtoko' ), $open );
+                }
+                return array( array( 'type' => 'success', 'message' => $message ) );
+            case 'linked-now':
+                $message = __( 'Nothing linked: the record or the listing is linked already.', 'recordtoko' );
+                break;
+            case 'unmanaged':
+                $message = __( 'Nothing linked: the record does not manage its stock in WooCommerce. Turn on stock management for it first.', 'recordtoko' );
+                break;
+            case 'not-for-sale':
+                /* translators: %s: the listing's status on Discogs, e.g. Sold or Draft */
+                $message = sprintf( __( 'Nothing linked: the listing is not for sale on Discogs now (%s).', 'recordtoko' ), (string) ( $result['status'] ?? '' ) );
+                break;
+            case 'gone':
+                $message = __( 'Nothing linked: the listing no longer exists on Discogs.', 'recordtoko' );
+                break;
+            case 'unreadable':
+                /* translators: %s: error message from Discogs */
+                return array( array( 'type' => 'error', 'message' => sprintf( __( 'Nothing linked: Discogs could not be reached (%s). Try again later.', 'recordtoko' ), (string) ( $result['message'] ?? '' ) ) ) );
+            default:
+                $message = __( 'Nothing linked: this listing is no longer waiting to be linked back to this record. Reload the page.', 'recordtoko' );
+        }
+        return array( array( 'type' => 'warning', 'message' => $message ) );
     }
 
     /**
@@ -164,6 +235,7 @@ class RecordToko_Sync_Tab {
         self::render_status_block();
         self::render_settings_form( $settings );
         self::render_run_now_forms();
+        self::render_relink_block();
         self::render_unreflected_block();
         self::render_conflicts_block();
         self::render_activity_block();
@@ -175,11 +247,13 @@ class RecordToko_Sync_Tab {
      * One line per direction. Shop-stock practice mode is the dangerous
      * one (records sold on Discogs stay for sale here), so it gets the
      * prominent yellow treatment; Discogs practice mode is harmless and
-     * shown in grey. Both off: a single green line.
+     * shown in grey. Both off: a single green line. On a copy of the shop
+     * Discogs writes are in practice mode whatever the setting says
+     * (RecordToko_Site_Guard, whose notice says why).
      */
     private static function render_practice_banner( array $settings ): void {
         $practice_pull = '1' === ( $settings['practice_pull'] ?? '1' );
-        $practice      = '1' === ( $settings['practice'] ?? '1' );
+        $practice      = RecordToko_Site_Guard::practice( $settings );
 
         if ( '' === (string) get_option( 'recordtoko_token', '' ) ) {
             ?>
@@ -298,16 +372,26 @@ class RecordToko_Sync_Tab {
         if ( $gone > 0 ) {
             $rows[] = array( __( 'Listings deleted on Discogs (last reconcile)', 'recordtoko' ), (string) $gone );
         }
-        // Automatic import of new listings: only while the setting is on.
-        if ( '1' === ( RecordToko_Sync_Scheduler::sync_settings()['auto_import'] ?? '0' ) ) {
-            $rows[] = array( __( 'New Discogs listings (last run that found any)', 'recordtoko' ), self::auto_import_status( $state ) );
+        // Automatic import of new listings: only while the setting is on. It runs
+        // with the order check and the reconcile, and both stop first while
+        // Discogs → shop is off (gap2.3-5).
+        $sync = RecordToko_Sync_Scheduler::sync_settings();
+        if ( '1' === ( $sync['auto_import'] ?? '0' ) ) {
+            $rows[] = array(
+                __( 'New Discogs listings (last run that found any)', 'recordtoko' ),
+                '1' === ( $sync['enabled_pull'] ?? '1' )
+                    ? self::auto_import_status( $state )
+                    : __( "not running: 'Follow Discogs sales in the shop' is off", 'recordtoko' ),
+            );
         }
         ?>
         <h2><?php esc_html_e( 'Status', 'recordtoko' ); ?></h2>
         <?php RecordToko_Notices::render_review_notice(); ?>
+        <?php RecordToko_Notices::render_shared_links_notice(); ?>
+        <?php RecordToko_Notices::render_limits_notice(); ?>
         <?php if ( '1' === $state->get( 'reconcile_brake' ) ) : ?>
             <?php // The site-wide notice is suppressed on this screen, so the brake is repeated here. ?>
-            <div class="notice notice-warning inline"><p><strong><?php esc_html_e( 'The last reconciliation hit the safety brake: unusually many records were missing from your Discogs inventory, so those records were left untouched. Check the log below; the next clean run clears this.', 'recordtoko' ); ?></strong></p></div>
+            <div class="notice notice-warning inline"><p><strong><?php esc_html_e( 'The last reconciliation hit the safety brake: unusually many records were missing from your Discogs inventory and Discogs did not confirm they were deleted, so they were left untouched. The daily run checks again; once Discogs confirms the deletions, those records are processed a portion at a time. See the log below.', 'recordtoko' ); ?></strong></p></div>
         <?php endif; ?>
         <table class="widefat striped" style="max-width: 640px;">
             <tbody>
@@ -409,6 +493,11 @@ class RecordToko_Sync_Tab {
                             <?php esc_html_e( 'Also push shop price changes to Discogs', 'recordtoko' ); ?>
                         </label>
                         <p class="description"><?php esc_html_e( 'Off by default. Normally your price rules lead: Discogs is the source and the shop price is derived from it. Only enable this if you deliberately edit prices in the shop and want Discogs to follow.', 'recordtoko' ); ?></p>
+                        <label for="recordtoko_price_follow">
+                            <input type="checkbox" id="recordtoko_price_follow" name="recordtoko_price_follow" value="1" <?php checked( '1', $settings['price_follow'] ?? '0' ); ?> />
+                            <?php esc_html_e( 'Let the shop price follow a changed Discogs price', 'recordtoko' ); ?>
+                        </label>
+                        <p class="description"><?php esc_html_e( 'Off by default: then a shop price follows Discogs only when you import the record again. When on, the daily reconciliation applies your price rule to a Discogs price that changed since the last run. Prices you set by hand and records listed from the shop are left alone. Nothing is sent to Discogs.', 'recordtoko' ); ?></p>
                     </td>
                 </tr>
                 <tr>
@@ -438,7 +527,7 @@ class RecordToko_Sync_Tab {
                             <input type="checkbox" id="recordtoko_auto_import" name="recordtoko_auto_import" value="1" <?php checked( '1', $settings['auto_import'] ?? '0' ); ?> />
                             <?php esc_html_e( 'Add new Discogs listings to the shop automatically', 'recordtoko' ); ?>
                         </label>
-                        <p class="description"><?php esc_html_e( 'Records you put up for sale on Discogs after your last import are added to the shop at the next order check (see the check interval below), just like an import does it: price rules, photo, track list and the number of copies. Each check looks at your newest Discogs listings and adds up to 10, so with the 5-minute interval a big batch is in within the hour; the daily reconciliation catches anything the quick check missed. Records you delete from the shop are never added again. Needs one import on the Import tab first.', 'recordtoko' ); ?></p>
+                        <p class="description"><?php esc_html_e( 'Records you put up for sale on Discogs after your last import are added to the shop at the next order check (see the check interval below), just like an import does it: price rules, photo, track list and the number of copies. Each check looks at your newest Discogs listings and adds up to 10, so with the 5-minute interval a big batch is in within the hour; the daily reconciliation catches anything the quick check missed. Records you delete from the shop are never added again. Needs one import on the Import tab first.', 'recordtoko' ); ?> <?php esc_html_e( "Works only while 'Follow Discogs sales in the shop' is on.", 'recordtoko' ); ?></p>
                     </td>
                 </tr>
                 <tr>
@@ -482,11 +571,125 @@ class RecordToko_Sync_Tab {
     }
 
     /**
+     * Sold listings that are back for sale on Discogs (a cancelled order?)
+     * but that the reconcile did not link back on its own (0.7.6): one row
+     * per record once linked to the listing, with a "Link back" button.
+     * Nothing is shown when there are none.
+     */
+    private static function render_relink_block(): void {
+        $store = recordtoko_container()['store'];
+        if ( ! $store instanceof \RecordToko\RelinkFlagStore ) {
+            return;
+        }
+        $flags = $store->relinkFlags();
+        if ( empty( $flags ) ) {
+            return;
+        }
+        ?>
+        <h2><?php esc_html_e( 'Sold records back for sale on Discogs', 'recordtoko' ); ?></h2>
+        <p class="description" style="max-width: 1000px;">
+            <?php esc_html_e( 'Discogs put these sold listings up for sale again (a cancelled order?), but RecordToko could not tell on its own which record they belong to. Until they are linked, a sale on one side does not reach the other. Check the record and the listing; if they belong together, link them back. The shop stock is kept: copies on Discogs that the shop no longer holds show up under Unreflected shop sales.', 'recordtoko' ); ?>
+        </p>
+        <div style="overflow-x:auto;">
+            <table class="widefat striped" style="max-width: 1000px;">
+                <thead>
+                    <tr>
+                        <th><?php esc_html_e( 'Discogs listing', 'recordtoko' ); ?></th>
+                        <th><?php esc_html_e( 'Record', 'recordtoko' ); ?></th>
+                        <th><?php esc_html_e( 'Shop stock', 'recordtoko' ); ?></th>
+                        <th><?php esc_html_e( 'Not linked because', 'recordtoko' ); ?></th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ( $flags as $listing_id => $flag ) : ?>
+                        <?php foreach ( $flag['products'] as $product_id ) : ?>
+                            <?php
+                            $product = wc_get_product( (int) $product_id );
+                            if ( ! $product ) {
+                                continue;
+                            }
+                            $linked_to = (int) get_post_meta( (int) $product_id, '_recordtoko_listing_id', true );
+                            $stock     = $product->get_stock_quantity();
+                            $edit_url  = (string) get_edit_post_link( (int) $product_id );
+                            ?>
+                            <tr>
+                                <td><a href="<?php echo esc_url( 'https://www.discogs.com/sell/item/' . (int) $listing_id ); ?>" target="_blank" rel="noopener noreferrer">#<?php echo (int) $listing_id; ?></a></td>
+                                <td>
+                                    <?php if ( '' !== $edit_url ) : ?>
+                                        <a href="<?php echo esc_url( $edit_url ); ?>"><?php echo esc_html( $product->get_name() ); ?></a>
+                                    <?php else : ?>
+                                        <?php echo esc_html( $product->get_name() ); ?>
+                                    <?php endif; ?>
+                                </td>
+                                <td><?php echo null === $stock ? '&mdash;' : (int) $stock; ?></td>
+                                <td><?php echo esc_html( (string) $flag['why'] ); ?></td>
+                                <td>
+                                    <?php if ( $linked_to > 0 ) : ?>
+                                        <?php
+                                        /* translators: %d: Discogs listing number */
+                                        echo esc_html( sprintf( __( 'Linked to listing %d', 'recordtoko' ), $linked_to ) );
+                                        ?>
+                                    <?php else : ?>
+                                        <form method="post" style="margin:0;">
+                                            <?php wp_nonce_field( 'recordtoko_link_back', 'recordtoko_link_back_nonce' ); ?>
+                                            <input type="hidden" name="recordtoko_product" value="<?php echo (int) $product_id; ?>" />
+                                            <input type="hidden" name="recordtoko_listing" value="<?php echo (int) $listing_id; ?>" />
+                                            <?php submit_button( __( 'Link back', 'recordtoko' ), 'secondary small', 'submit', false ); ?>
+                                        </form>
+                                    <?php endif; ?>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+        <?php
+    }
+
+    /**
      * Products whose shop sales are not reflected on Discogs yet
      * (_recordtoko_pending > 0), with the advice per row. "Sold is sold":
      * the seller lowers the Discogs quantity by hand when the plugin could
      * not (or was not allowed to) do it.
      */
+    /**
+     * What the seller should do on Discogs for a record with open shop
+     * sales. $offline is the listing's Discogs status while it is not for
+     * sale, as the last reconcile read it ('' = for sale or not known,
+     * 0.7.6): such a listing sells nothing, so a single copy needs nothing
+     * more, and several copies only need the lower quantity before the
+     * listing goes back on sale. The open sale stays booked either way, so
+     * the copy stays sold if the listing does come back.
+     */
+    public static function unreflected_advice( int $last_qty, int $pending, string $offline ): string {
+        $left = max( 0, $last_qty - $pending );
+        if ( '' !== $offline ) {
+            if ( $last_qty <= 1 || 0 === $left ) {
+                return sprintf(
+                    /* translators: %s: the listing status on Discogs, such as Draft or Expired */
+                    __( 'already offline on Discogs (%s) — nothing to do; do not put it back on sale', 'recordtoko' ),
+                    $offline
+                );
+            }
+            return sprintf(
+                /* translators: 1: the listing status on Discogs, such as Draft or Expired, 2: the Discogs quantity the seller should set */
+                __( 'offline on Discogs (%1$s) — lower the quantity to %2$d before putting it back on sale', 'recordtoko' ),
+                $offline,
+                $left
+            );
+        }
+        if ( $last_qty <= 1 ) {
+            return __( 'take the listing offline on Discogs', 'recordtoko' );
+        }
+        return sprintf(
+            /* translators: %d: the Discogs quantity the seller should set */
+            __( 'lower the Discogs quantity to %d', 'recordtoko' ),
+            $left
+        );
+    }
+
     private static function render_unreflected_block(): void {
         $state          = recordtoko_container()['sync_state'];
         $shop_sold_open = (int) $state->get( 'shop_sold_open' );
@@ -557,15 +760,7 @@ class RecordToko_Sync_Tab {
                         $pending    = (int) get_post_meta( $product_id, '_recordtoko_pending', true );
                         $stock      = $product->get_stock_quantity();
                         $edit_url   = (string) get_edit_post_link( $product_id );
-                        if ( $last_qty <= 1 ) {
-                            $advice = __( 'take the listing offline on Discogs', 'recordtoko' );
-                        } else {
-                            $advice = sprintf(
-                                /* translators: %d: the Discogs quantity the seller should set */
-                                __( 'lower the Discogs quantity to %d', 'recordtoko' ),
-                                max( 0, $last_qty - $pending )
-                            );
-                        }
+                        $advice     = self::unreflected_advice( $last_qty, $pending, (string) get_post_meta( $product_id, RecordToko_WC_Product_Store::OFFLINE_META, true ) );
                         ?>
                         <tr>
                             <td>
@@ -621,7 +816,7 @@ class RecordToko_Sync_Tab {
                     <li>
                         <?php echo esc_html( (string) $row['time'] ); ?> —
                         <strong><?php echo esc_html( (string) $row['sku'] ); ?></strong>:
-                        <?php echo esc_html( (string) $row['detail'] ); ?>
+                        <?php echo esc_html( RecordToko_Log_Text::translate( (string) $row['detail'] ) ); ?>
                     </li>
                 <?php endforeach; ?>
             </ul>
@@ -629,7 +824,11 @@ class RecordToko_Sync_Tab {
         <?php
     }
 
-    /** Last 25 sync-related log rows (including practice-mode variants). */
+    /**
+     * Last 25 sync-related log rows (including practice-mode variants). The
+     * log is stored in English; lines that ask the shop owner to act are
+     * shown translated (RecordToko_Log_Text).
+     */
     private static function render_activity_block(): void {
         global $wpdb;
         $table = $wpdb->prefix . 'recordtoko_log';
@@ -672,7 +871,7 @@ class RecordToko_Sync_Tab {
                     <td><?php echo esc_html( (string) $row['time'] ); ?></td>
                     <td><?php echo esc_html( (string) $row['sku'] ); ?></td>
                     <td><?php echo esc_html( (string) $row['action'] ); ?></td>
-                    <td><?php echo esc_html( (string) $row['detail'] ); ?></td>
+                    <td><?php echo esc_html( RecordToko_Log_Text::translate( (string) $row['detail'] ) ); ?></td>
                 </tr>
                 <?php endforeach; ?>
             </tbody>

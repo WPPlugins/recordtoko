@@ -65,7 +65,16 @@ class RecordToko_Bulk_Lister {
         if ( '0' === (string) $product->get_meta( '_recordtoko_sync_to_discogs' ) ) {
             return; // per-record "do not offer on Discogs"
         }
-        $c     = recordtoko_container();
+        $c = recordtoko_container();
+        if ( ! $product->is_type( 'simple' ) ) {
+            // A sale of a variation never reaches the parent a link would sit on (0.7.6).
+            $c['logger']->log(
+                '' !== (string) $product->get_sku() ? (string) $product->get_sku() : 'product-' . $product->get_id(),
+                'sync-skip',
+                sprintf( 'Bulk list skipped "%s": only a simple product can be listed on Discogs (one simple product per listing)', $product->get_name() )
+            );
+            return;
+        }
         $price = (string) $product->get_meta( '_recordtoko_target_price' );
         $row   = array(
             'release_id'       => (int) $product->get_meta( '_recordtoko_release_id' ),

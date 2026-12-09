@@ -51,12 +51,29 @@ final class RTFS_Routes {
 	 * Module switched off after having been on: only /Q/<code> (printed
 	 * stickers must keep working). RecordToko_Fair_Scan_Module::save()
 	 * empties the stored rules on every switch, so they are rebuilt with
-	 * exactly this rule on the next request.
+	 * exactly this rule on the next request. The rules are also flushed
+	 * once per RecordToko version (maybe_flush_qr()), as the full module
+	 * does: after RecordToko was deactivated and activated again, a request
+	 * in between rebuilt them without /Q/.
 	 */
 	public static function init_qr_only(): void {
 		add_action( 'init', array( __CLASS__, 'add_qr_rule' ) );
+		add_action( 'init', array( __CLASS__, 'maybe_flush_qr' ), 99 );
 		add_filter( 'query_vars', array( __CLASS__, 'query_vars' ) );
 		add_action( 'parse_request', array( __CLASS__, 'handle_qr' ), 1 );
+	}
+
+	/**
+	 * QR-only mode: flush once per RecordToko version. Deactivating RecordToko
+	 * (and every switch of the module) deletes the marker, so the next request
+	 * after it is active again stores the rules with /Q/.
+	 */
+	public static function maybe_flush_qr(): void {
+		$marker = ( defined( 'RECORDTOKO_VERSION' ) ? RECORDTOKO_VERSION : '' ) . '|qr';
+		if ( get_option( self::REWRITE_OPTION ) !== $marker ) {
+			flush_rewrite_rules( false );
+			update_option( self::REWRITE_OPTION, $marker, true );
+		}
 	}
 
 	public static function add_qr_rule(): void {

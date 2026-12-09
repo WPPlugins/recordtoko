@@ -38,7 +38,7 @@ class ReleaseEnricher {
         }
         $data = array(
             'title'       => $r['title'] ?? '',
-            'artist'      => preg_replace( '/\s*\(\d+\)$/', '', $r['artists'][0]['name'] ?? '' ),
+            'artist'      => self::artistCredit( (array) ( $r['artists'] ?? array() ) ),
             'year'        => $r['year'] ?? null,
             'label'       => $r['labels'][0]['name'] ?? '',
             'catno'       => $r['labels'][0]['catno'] ?? '',
@@ -55,6 +55,33 @@ class ReleaseEnricher {
         );
         $this->cache->set( $key, $data, self::TTL );
         return $data;
+    }
+
+    /**
+     * Every credited artist, joined the way Discogs shows them (0.7.6): "A & B",
+     * "A / B", "A Feat. B", "A, B & C". The "(2)" Discogs adds to tell namesakes
+     * apart is dropped from each name. Two artists without a join value get a
+     * comma, so none is lost.
+     *
+     * @param array $artists raw `artists` entries from the Discogs release JSON.
+     */
+    private static function artistCredit( array $artists ): string {
+        $names = array();
+        foreach ( $artists as $a ) {
+            $name = is_array( $a ) ? trim( (string) preg_replace( '/\s*\(\d+\)$/', '', (string) ( $a['name'] ?? '' ) ) ) : '';
+            if ( '' !== $name ) {
+                $names[] = array( $name, is_array( $a ) ? trim( (string) ( $a['join'] ?? '' ) ) : '' );
+            }
+        }
+        $out  = '';
+        $last = count( $names ) - 1;
+        foreach ( $names as $i => $pair ) {
+            $out .= $pair[0];
+            if ( $i < $last ) {
+                $out .= ( '' === $pair[1] || ',' === $pair[1] ) ? ', ' : ' ' . $pair[1] . ' ';
+            }
+        }
+        return $out;
     }
 
     /**

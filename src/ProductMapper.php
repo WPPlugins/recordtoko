@@ -47,9 +47,29 @@ class ProductMapper {
             'videos'           => $release['videos'] ?? array(),
             'attribution_html' => sprintf( 'Data provided by <a href="%s">Discogs</a>', htmlspecialchars( $release['discogs_url'], ENT_QUOTES ) ),
             'status'           => 'For Sale' === $listing['status'] ? 'publish' : 'draft',
+            // The listing's own status on Discogs (0.7.6): the import may keep a product
+            // published while its listing is a Draft; only For Sale ends a review.
+            'discogs_status'   => (string) $listing['status'],
             'weight'           => $listing['weight'] ?? null,
             'format_quantity'  => $listing['format_quantity'] ?? null,
             'quantity'         => max( 0, (int) ( $listing['quantity'] ?? 1 ) ),
+            // The seller's private storage location ("Box 12") and when the listing was
+            // posted (0.7.6), for the scan app; null = the data does not say.
+            'location'         => isset( $listing['location'] ) && is_scalar( $listing['location'] ) ? trim( (string) $listing['location'] ) : null,
+            'posted'           => self::posted( $listing['posted'] ?? null ),
         );
+    }
+
+    /**
+     * The moment the listing was posted, as Discogs gives it (ISO 8601, e.g.
+     * "2019-05-17T07:36:34-07:00"). Only a full date and time with its zone is
+     * kept: without the zone the moment is unknown.
+     */
+    private static function posted( $value ): ?string {
+        if ( ! is_string( $value ) ) {
+            return null;
+        }
+        $value = trim( $value );
+        return preg_match( '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})$/', $value ) ? $value : null;
     }
 }

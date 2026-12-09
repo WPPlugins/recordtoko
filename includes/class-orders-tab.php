@@ -24,6 +24,15 @@ class RecordToko_Orders_Tab {
     /** Dashboard cache: 5 minutes (ToS ceiling is 6 hours — we stay far under it). */
     const CACHE_TTL = 5 * MINUTE_IN_SECONDS;
 
+    /** Held by the cache instead of orders when Discogs could not be reached (0.7.6). */
+    const UNREACHABLE = 'unreachable';
+
+    /** How long a failed fetch is remembered; "Refresh Discogs orders" forgets it at once. */
+    const FAIL_TTL = 2 * MINUTE_IN_SECONDS;
+
+    /** Seconds a page load waits for Discogs at most. */
+    const FETCH_TIMEOUT = 8;
+
     /** How many recent orders we ask each side for. */
     const DISCOGS_FETCH = 25;
     const SHOP_FETCH    = 25;
@@ -94,25 +103,85 @@ class RecordToko_Orders_Tab {
 
     /**
      * The latest Discogs orders, from the 5-minute transient when present.
+     * A failure is remembered for FAIL_TTL, so reloading the tab while
+     * Discogs is busy or down does not ask (and wait) again (0.7.6).
      *
      * @param bool $error Set to true when Discogs could not be reached.
-     * @return array<int,array> raw order arrays, newest first
+     * @return array<int,array> order arrays (only the fields the tab shows), newest first
      */
     private static function discogs_orders( bool &$error ): array {
         $cached = get_transient( self::CACHE_KEY );
         if ( is_array( $cached ) ) {
             return $cached;
         }
+        if ( self::UNREACHABLE === $cached ) {
+            $error = true;
+            return array();
+        }
 
         try {
-            $orders = recordtoko_container()['client']->getRecentOrders( self::DISCOGS_FETCH );
+            $orders = self::shown_fields( self::page_client()->getRecentOrders( self::DISCOGS_FETCH ) );
         } catch ( \Throwable $e ) {
+            set_transient( self::CACHE_KEY, self::UNREACHABLE, self::FAIL_TTL );
             $error = true;
             return array();
         }
 
         set_transient( self::CACHE_KEY, $orders, self::CACHE_TTL );
         return $orders;
+    }
+
+    /**
+     * Only what this tab shows (0.7.6): order number, date, total, status,
+     * the buyer's Discogs name and the item titles. Discogs also sends the
+     * shipping address and messages; without an object cache the transient
+     * is a database row, so those never go into it.
+     *
+     * @param array<int,mixed> $orders Raw orders from the API.
+     * @return array<int,array>
+     */
+    private static function shown_fields( array $orders ): array {
+        $kept = array();
+        foreach ( $orders as $order ) {
+            if ( ! is_array( $order ) ) {
+                continue;
+            }
+            $items = array();
+            foreach ( (array) ( $order['items'] ?? array() ) as $item ) {
+                $items[] = array( 'release' => array( 'description' => is_array( $item ) ? (string) ( $item['release']['description'] ?? '' ) : '' ) );
+            }
+            $row = array_intersect_key( $order, array( 'id' => 1, 'created' => 1, 'status' => 1 ) );
+            $row['items'] = $items;
+            if ( isset( $order['total'] ) && is_array( $order['total'] ) ) {
+                $row['total'] = array_intersect_key( $order['total'], array( 'value' => 1, 'currency' => 1 ) );
+            }
+            if ( isset( $order['buyer']['username'] ) ) {
+                $row['buyer'] = array( 'username' => $order['buyer']['username'] );
+            }
+            $kept[] = $row;
+        }
+        return $kept;
+    }
+
+    /**
+     * A Discogs client for this page load only (0.7.6): one attempt with a
+     * short timeout. The shared client pauses up to 61 seconds for the rate
+     * limit and retries a busy server, which held the whole page; here a
+     * rate limit or a server error ends the attempt at once.
+     */
+    private static function page_client(): \RecordToko\DiscogsClient {
+        $client = new \RecordToko\DiscogsClient(
+            new RecordToko_WP_Transport( self::FETCH_TIMEOUT ),
+            (string) get_option( 'recordtoko_token', '' ),
+            'RecordToko/' . RECORDTOKO_VERSION . ' +https://wordpress.org/plugins/recordtoko/',
+            static function (): void {
+                throw new \RuntimeException( 'Discogs asked to wait; the Orders tab does not wait.' );
+            }
+        );
+        if ( class_exists( 'RecordToko_Sync_Scheduler' ) && class_exists( 'RecordToko_Sync_State_Store' ) ) {
+            RecordToko_Sync_Scheduler::guard_client( $client, new RecordToko_Sync_State_Store() ); // a token of another account waits for the seller here too
+        }
+        return $client;
     }
 
     /* ------------------------------------------------------------------ */
@@ -147,7 +216,7 @@ class RecordToko_Orders_Tab {
         } elseif ( $discogs_error ) {
             printf(
                 '<div class="notice notice-warning"><p>%s</p></div>',
-                esc_html__( 'Could not reach Discogs — showing shop orders only.', 'recordtoko' )
+                esc_html__( 'Discogs did not answer right away — showing shop orders only. Use "Refresh Discogs orders" to try again.', 'recordtoko' )
             );
         }
 
@@ -425,6 +494,9 @@ class RecordToko_Orders_Tab {
         }
         ?>
         <p class="description"><?php esc_html_e( 'Shop numbers count processing and completed orders.', 'recordtoko' ); ?></p>
+        <?php if ( $show_discogs ) : ?>
+        <p class="description"><?php esc_html_e( 'Discogs numbers leave out cancelled and merged orders.', 'recordtoko' ); ?></p>
+        <?php endif; ?>
         <?php
     }
 
@@ -462,7 +534,8 @@ class RecordToko_Orders_Tab {
 
     /**
      * Discogs order count and revenue within the window, from the cached
-     * recent orders only.
+     * recent orders only. Cancelled orders are no sale, and a merged order
+     * lives on in the order it was merged into (0.7.6): both are left out.
      *
      * @param array<int,array> $discogs Raw Discogs orders.
      * @return array{count:int,total:float,currency:string}
@@ -475,6 +548,10 @@ class RecordToko_Orders_Tab {
 
         foreach ( $discogs as $order ) {
             if ( ! is_array( $order ) ) {
+                continue;
+            }
+            $status = (string) ( $order['status'] ?? '' );
+            if ( 0 === strpos( $status, 'Cancelled' ) || 'Merged' === $status ) {
                 continue;
             }
             $ts = strtotime( (string) ( $order['created'] ?? '' ) );

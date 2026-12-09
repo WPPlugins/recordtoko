@@ -29,7 +29,12 @@ class RecordToko_Listings_Tab {
     /** Cap on the drafts-ready-to-publish overview. */
     const DRAFTS_CAP = 100;
 
-    public static function init(): void {}
+    /** Background action that publishes one queued Draft (0.7.6). */
+    const PUBLISH_HOOK = 'recordtoko_publish_draft';
+
+    public static function init(): void {
+        add_action( self::PUBLISH_HOOK, array( __CLASS__, 'handle_publish' ) );
+    }
 
     /* ------------------------------------------------------------------ */
     /* POST handling                                                      */
@@ -187,6 +192,16 @@ class RecordToko_Listings_Tab {
                 $skipped++; // already on Discogs — never create a duplicate.
                 continue;
             }
+            if ( ! $product->is_type( 'simple' ) ) {
+                // A sale of a variation never reaches the parent a link would sit on (0.7.6).
+                $invalid++;
+                $notices[] = array(
+                    'type'    => 'error',
+                    /* translators: %s: product name */
+                    'message' => sprintf( __( '%s: only a simple product can be listed on Discogs. RecordToko follows the stock of one simple product per listing.', 'recordtoko' ), $product->get_name() ),
+                );
+                continue;
+            }
 
             $price_raw = (string) get_post_meta( $product_id, '_recordtoko_target_price', true );
             $price     = '' !== $price_raw ? (float) $price_raw : (float) $product->get_regular_price();
@@ -292,6 +307,8 @@ class RecordToko_Listings_Tab {
                 'fields'         => 'ids',
                 // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- admin-only bulk action; filtering on the plugin's own meta is the point.
                 'meta_query'     => $meta_query,
+                // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query -- admin-only bulk action; see unlisted_type_query().
+                'tax_query'      => self::unlisted_type_query(),
             )
         );
 
@@ -314,7 +331,15 @@ class RecordToko_Listings_Tab {
         );
     }
 
-    /** "Publish selected drafts": Draft → For Sale via the writer. */
+    /**
+     * "Publish selected drafts": Draft → For Sale, one background action per
+     * draft (0.7.6, gap2.5-8), as the bulk Draft creation does. Each draft
+     * costs three Discogs requests (read, publish, read again); inside the
+     * page request a large selection ran into the rate limit's 61-second
+     * pause and the web server's timeout, and was cut off half way. Checked
+     * here against what the shop knows only; the action checks again and
+     * asks Discogs (handle_publish()).
+     */
     private static function handle_publish_drafts(): array {
         check_admin_referer( 'recordtoko_listings_publish', 'recordtoko_listings_publish_nonce' );
         if ( ! current_user_can( self::CAP ) ) {
@@ -325,26 +350,22 @@ class RecordToko_Listings_Tab {
         if ( empty( $selected ) ) {
             return array( array( 'type' => 'error', 'message' => __( 'Select at least one draft first.', 'recordtoko' ) ) );
         }
+        if ( ! function_exists( 'as_enqueue_async_action' ) ) {
+            return array( array( 'type' => 'error', 'message' => __( 'Action Scheduler is unavailable (it ships with WooCommerce) — the drafts cannot be queued for publishing.', 'recordtoko' ) ) );
+        }
 
-        $writer    = recordtoko_container()['writer'];
-        $published = 0;
-        $practice  = 0;
-        $skipped   = 0;
-        $failed    = 0;
-        $notices   = array();
+        $queued  = 0;
+        $already = 0;
+        $skipped = 0;
+        $failed  = 0;
+        $notices = array();
 
         foreach ( $selected as $product_id ) {
-            $product    = wc_get_product( $product_id );
-            $listing_id = (int) get_post_meta( $product_id, '_recordtoko_listing_id', true );
-            $status     = (string) get_post_meta( $product_id, '_recordtoko_listing_status', true );
-            if ( ! $product || $listing_id <= 0 || 'draft' !== $status ) {
-                $skipped++;
-                continue;
-            }
-            // Sold since the Draft was made (a shop order, a sale at home): nothing left to
-            // put on sale. Publishing would offer a record the shop knows is gone.
-            $open = max( 0, (int) get_post_meta( $product_id, '_recordtoko_pending', true ) );
-            if ( (int) $product->get_stock_quantity() - $open < 1 ) {
+            $product = wc_get_product( $product_id );
+            $blocker = self::publish_blocker( (int) $product_id, $product );
+            if ( 'sold' === $blocker ) {
+                // Sold since the Draft was made (a shop order, a sale at home): nothing left to
+                // put on sale. Publishing would offer a record the shop knows is gone.
                 $skipped++;
                 $notices[] = array(
                     'type'    => 'warning',
@@ -353,45 +374,104 @@ class RecordToko_Listings_Tab {
                 );
                 continue;
             }
-
-            try {
-                $outcome = $writer->resumeListing( $listing_id, $product_id );
-            } catch ( \RecordToko\RateLimitedException $e ) {
-                $failed++;
-                $notices[] = array( 'type' => 'error', 'prominent' => true, 'message' => $e->getMessage() );
-                break; // hard rate-limit: abort the whole batch, do not keep hammering.
-            }
-
-            if ( 'ok' === $outcome ) {
-                update_post_meta( $product_id, '_recordtoko_listing_status', 'for_sale' );
-                $published++;
-            } elseif ( 'practice' === $outcome ) {
-                $practice++;
-            } elseif ( 'skip' === $outcome ) {
+            if ( '' !== $blocker ) {
                 $skipped++;
+                continue;
+            }
+            $args = array( (int) $product_id );
+            if ( as_has_scheduled_action( self::PUBLISH_HOOK, $args, RecordToko_Sync_Scheduler::GROUP ) ) {
+                $already++;
+                continue;
+            }
+            if ( as_enqueue_async_action( self::PUBLISH_HOOK, $args, RecordToko_Sync_Scheduler::GROUP ) ) {
+                $queued++;
             } else {
                 $failed++;
-                $notices[] = array(
-                    'type'    => 'error',
-                    /* translators: %s: product name */
-                    'message' => sprintf( __( '%s: publishing the Discogs listing failed — see the log on the Sync tab for details.', 'recordtoko' ), $product->get_name() ),
-                );
             }
         }
 
-        if ( $practice > 0 ) {
-            $notices[] = array(
-                'type'    => 'success',
-                /* translators: %d: number of listings that would have been published */
-                'message' => sprintf( _n( 'Practice mode: would publish %d listing — nothing was actually changed on Discogs.', 'Practice mode: would publish %d listings — nothing was actually changed on Discogs.', $practice, 'recordtoko' ), $practice ),
-            );
-        }
         $notices[] = array(
             'type'    => $failed > 0 ? 'error' : 'success',
-            /* translators: 1: published count, 2: practice count, 3: skipped count, 4: failed count */
-            'message' => sprintf( __( 'Publish finished: %1$d now For Sale, %2$d practice, %3$d skipped, %4$d failed.', 'recordtoko' ), $published, $practice, $skipped, $failed ),
+            'message' => sprintf(
+                /* translators: 1: drafts queued now, 2: drafts already queued, 3: drafts skipped, 4: drafts that could not be queued */
+                _n(
+                    '%1$d draft queued for publishing, %2$d already queued, %3$d skipped, %4$d could not be queued. Queued drafts go For Sale in the background at Discogs\' speed limits; reload this page to see them leave this list. The log on the Sync tab shows each one.',
+                    '%1$d drafts queued for publishing, %2$d already queued, %3$d skipped, %4$d could not be queued. Queued drafts go For Sale in the background at Discogs\' speed limits; reload this page to see them leave this list. The log on the Sync tab shows each one.',
+                    $queued,
+                    'recordtoko'
+                ),
+                $queued,
+                $already,
+                $skipped,
+                $failed
+            ),
         );
         return $notices;
+    }
+
+    /**
+     * Why a selected record is not published: 'not-draft' (gone, unlinked, or
+     * no longer a Draft here), 'sold' (no copy left in the shop), '' = go.
+     *
+     * @param WC_Product|false|null $product
+     */
+    private static function publish_blocker( int $product_id, $product ): string {
+        $listing_id = (int) get_post_meta( $product_id, '_recordtoko_listing_id', true );
+        $status     = (string) get_post_meta( $product_id, '_recordtoko_listing_status', true );
+        if ( ! $product || $listing_id <= 0 || 'draft' !== $status ) {
+            return 'not-draft';
+        }
+        $open = max( 0, (int) get_post_meta( $product_id, '_recordtoko_pending', true ) );
+        return (int) $product->get_stock_quantity() - $open < 1 ? 'sold' : '';
+    }
+
+    /**
+     * Background action (0.7.6, gap2.5-8): publishes one queued Draft. Checked
+     * again first, as things may have changed since the click: still a Draft
+     * here, still a copy left in the shop. A hard Discogs rate limit tries it
+     * again in 15 minutes; every other outcome is in the change log
+     * (DiscogsWriter::resumeListing()).
+     *
+     * @param int $product_id
+     */
+    public static function handle_publish( $product_id ): void {
+        $product_id = (int) $product_id;
+        $product    = wc_get_product( $product_id );
+        $blocker    = self::publish_blocker( $product_id, $product );
+        if ( 'not-draft' === $blocker ) {
+            return;
+        }
+        $listing_id = (int) get_post_meta( $product_id, '_recordtoko_listing_id', true );
+        $c          = recordtoko_container();
+        if ( 'sold' === $blocker ) {
+            $c['logger']->log( 'RTK-' . $listing_id, 'sync-skip', sprintf( 'Draft %d not published: "%s" sold since it was queued (no copy left in the shop)', $listing_id, $product->get_name() ) );
+            return;
+        }
+        try {
+            $outcome = $c['writer']->resumeListing( $listing_id, $product_id );
+        } catch ( \RecordToko\RateLimitedException $e ) {
+            if ( function_exists( 'as_schedule_single_action' ) ) {
+                as_schedule_single_action( time() + 15 * MINUTE_IN_SECONDS, self::PUBLISH_HOOK, array( $product_id ), RecordToko_Sync_Scheduler::GROUP );
+            }
+            $c['logger']->log( 'RTK-' . $listing_id, 'sync-skip', 'Draft not published yet: Discogs asked for a long pause — tried again in 15 minutes' );
+            return;
+        }
+        // 'for-sale': the seller already published the Draft on Discogs itself (0.7.6).
+        if ( 'ok' === $outcome || 'for-sale' === $outcome ) {
+            update_post_meta( $product_id, '_recordtoko_listing_status', 'for_sale' );
+        }
+    }
+
+    /** Drafts still waiting in the background queue to be published. */
+    public static function publish_pending(): int {
+        if ( ! function_exists( 'as_get_scheduled_actions' ) ) {
+            return 0;
+        }
+        $ids = as_get_scheduled_actions(
+            array( 'hook' => self::PUBLISH_HOOK, 'status' => ActionScheduler_Store::STATUS_PENDING, 'per_page' => 500 ),
+            'ids'
+        );
+        return count( (array) $ids );
     }
 
     /** "Find release" search: query Discogs and stash the results for render(). */
@@ -586,9 +666,9 @@ class RecordToko_Listings_Tab {
         self::render_drafts_section();
     }
 
-    /** Prominent yellow banner while practice mode is on; subtle green line when live. */
+    /** Prominent yellow banner while practice mode is on (always on a copy of the shop); subtle green line when live. */
     private static function render_practice_banner( array $settings ): void {
-        if ( '1' === $settings['practice'] ) {
+        if ( RecordToko_Site_Guard::practice( $settings ) ) {
             ?>
             <div class="notice notice-warning" style="border-left-width: 6px; border-left-color: #dba617; background: #fcf9e8; padding: 12px 16px;">
                 <p style="font-size: 14px; margin: 0;">
@@ -621,6 +701,8 @@ class RecordToko_Listings_Tab {
                 esc_html__( 'Add one on the Settings tab.', 'recordtoko' )
             );
         }
+        // The shop price goes to Discogs as it is (0.7.6): say so when WooCommerce adds tax on top.
+        RecordToko_Notices::render_tax_entry_notice();
     }
 
     /* -------------------- Find-release panel --------------------------- */
@@ -785,6 +867,26 @@ class RecordToko_Listings_Tab {
         );
     }
 
+    /**
+     * Only simple products can be listed (0.7.6): RecordToko follows the
+     * stock of one simple product per listing, and a sale of a variation
+     * never reaches the parent a link would sit on. The other core types are
+     * left out; a product without a type term is simple to WooCommerce and
+     * stays in.
+     *
+     * @return array<int|string,mixed>
+     */
+    private static function unlisted_type_query(): array {
+        return array(
+            array(
+                'taxonomy' => 'product_type',
+                'field'    => 'slug',
+                'terms'    => array( 'variable', 'grouped', 'external' ),
+                'operator' => 'NOT IN',
+            ),
+        );
+    }
+
     private static function render_unlisted_section(): void {
         // phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only pagination parameter, no state change.
         $page = isset( $_GET['listpage'] ) ? max( 1, (int) $_GET['listpage'] ) : 1;
@@ -801,6 +903,8 @@ class RecordToko_Listings_Tab {
                 'fields'         => 'ids',
                 // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- an admin-only overview screen; the whole point is filtering on the plugin's own meta.
                 'meta_query'     => self::unlisted_meta_query(),
+                // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query -- an admin-only overview screen; see unlisted_type_query().
+                'tax_query'      => self::unlisted_type_query(),
             )
         );
         ?>
@@ -893,7 +997,7 @@ class RecordToko_Listings_Tab {
             <?php submit_button( __( 'Queue drafts for ALL listable records', 'recordtoko' ), 'secondary', 'recordtoko_do_bulk', false ); ?>
             <p class="description">
                 <?php esc_html_e( 'Creates Drafts for every listable record that has a Discogs release linked — records without a release or with \'do not offer on Discogs\' are skipped and logged. Nothing is published automatically.', 'recordtoko' ); ?>
-                <?php if ( '1' === $settings['practice'] ) : ?>
+                <?php if ( RecordToko_Site_Guard::practice( $settings ) ) : ?>
                     <?php esc_html_e( 'Practice mode is ON: the queue only produces log entries — nothing is created on Discogs.', 'recordtoko' ); ?>
                 <?php endif; ?>
             </p>
@@ -1037,6 +1141,22 @@ class RecordToko_Listings_Tab {
         <hr />
         <h2><?php esc_html_e( 'Drafts ready to publish', 'recordtoko' ); ?></h2>
         <?php
+        $publishing = self::publish_pending();
+        if ( $publishing > 0 ) {
+            ?>
+            <div class="notice notice-info inline">
+                <p>
+                    <?php
+                    printf(
+                        /* translators: %d: number of drafts still waiting in the background queue to be published */
+                        esc_html( _n( 'Publishing in progress: %d draft still queued. Reload this page to update the list.', 'Publishing in progress: %d drafts still queued. Reload this page to update the list.', $publishing, 'recordtoko' ) ),
+                        (int) $publishing
+                    );
+                    ?>
+                </p>
+            </div>
+            <?php
+        }
         if ( empty( $query->posts ) ) {
             ?>
             <p><?php esc_html_e( 'No drafts waiting.', 'recordtoko' ); ?></p>

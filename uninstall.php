@@ -1,9 +1,18 @@
 <?php
 /**
- * Uninstall cleanup for RecordToko: removes all plugin data, including the
- * stored Discogs access token, the price rule, import bookkeeping, the
- * release cache (transients) and the change-log table. Imported WooCommerce
- * products are intentionally left in place — they belong to the shop owner.
+ * Uninstall cleanup for RecordToko: removes the plugin's settings and state,
+ * including the stored Discogs access token, the price rule, import
+ * bookkeeping, the release cache (transients) and the change-log table.
+ *
+ * Imported WooCommerce products are intentionally left in place — they
+ * belong to the shop owner — and so is what RecordToko stored with them:
+ * the Discogs details (release, conditions, catalogue number, purchase
+ * price, Discogs link) together with the sync counters that belong to that
+ * link (open shop sales, last read quantity), and the markers on shop order
+ * lines that say a sale was counted. They are one unit: after a reinstall
+ * the plugin carries on from them instead of counting old sales again or
+ * putting sold copies back on sale. Only the review flags of the 0.6.0
+ * update repair go, because the log lines they point to are dropped.
  */
 if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 	exit;
@@ -17,12 +26,14 @@ function recordtoko_uninstall_site() {
 
 	$options = array(
 		'recordtoko_token',
+		'recordtoko_site_address',
 		'recordtoko_price_rule',
 		'recordtoko_pending_import',
 		'recordtoko_import_total',
 		'recordtoko_import_started',
 		'recordtoko_import_batches_expected',
 		'recordtoko_import_batches_done',
+		'recordtoko_import_created',
 		'recordtoko_db_version',
 		'recordtoko_sync_settings',
 		'recordtoko_sync_state',
@@ -35,20 +46,29 @@ function recordtoko_uninstall_site() {
 		'recordtoko_auto_import_skip',
 		'recordtoko_first_read_repair',
 		'recordtoko_first_read_repair_lock',
-		'recordtoko_repair_review',
 		'recordtoko_legacy_lines_marked',
+		'recordtoko_legacy_lines_running',
 		'recordtoko_auto_import_retry',
 		'recordtoko_auto_import_failures',
 		'recordtoko_removed_open',
+		'recordtoko_removed_for_sale',
+		'recordtoko_relink_flags',
 		'recordtoko_import_high_water_before',
 		'recordtoko_auto_import_lock',
 		'recordtoko_fair_scan',
 		'recordtoko_fair_scan_used',
 		'recordtoko_token_autoload_off',
+		'recordtoko_reconcile_run',
+		'recordtoko_reconcile_lock',
+		'recordtoko_orders_lock',
 	);
 	foreach ( $options as $option ) {
 		delete_option( $option );
 	}
+
+	// The 0.6.0 repair's review flags point at change-log lines, and the log is dropped below.
+	delete_post_meta_by_key( '_recordtoko_repair_review' );
+	delete_post_meta_by_key( '_recordtoko_repair_seen' );
 
 	// Fair/Shop Scan data, unless the separate "RecordToko Fair Scan" plugin is still
 	// installed: it shares these settings, its scan log and the sticker marks.
@@ -61,7 +81,16 @@ function recordtoko_uninstall_site() {
 	}
 	// The price on the stickers (0.7.1) is the module's own; the separate plugin never reads it.
 	delete_option( 'rtfs_sticker_price' );
+	// So are the shop addresses stickers were printed under, when the shop
+	// switched between Fair and Shop mode, and the latest scans that changed
+	// a product's stock (all 0.7.6).
+	delete_option( 'rtfs_home_history' );
+	delete_option( 'rtfs_record_order_log' );
+	delete_post_meta_by_key( '_rtfs_scans' );
 	delete_post_meta_by_key( '_rtfs_sticker_price' );
+
+	// The parts of a daily reconciliation in progress (one option per inventory page).
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", 'recordtoko\\_reconcile\\_part\\_%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- uninstall context, core options table.
 
 	// Other caches and counters (value and timeout rows): Discogs orders, price
 	// suggestions, release search, the Fair/Shop Scan brake.
@@ -77,6 +106,8 @@ function recordtoko_uninstall_site() {
 	if ( function_exists( 'as_unschedule_all_actions' ) ) {
 		as_unschedule_all_actions( '', array(), 'recordtoko' );
 	}
+	// The daily clean-up of the Fair/Shop Scan log (WP-cron, 0.7.6).
+	wp_clear_scheduled_hook( 'rtfs_prune_scan_log' );
 
 	$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}recordtoko_log" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- own plugin table, uninstall context.
 }

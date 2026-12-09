@@ -11,8 +11,13 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *   _recordtoko_extra_sold      shop-side removals of a record listed from the
  *                               shop that came from copies its unread listing
  *                               never held (0.7.1; removed with the link)
+ *   _recordtoko_absorbed        what the last reconcile read took off pending
+ *                               for a drop in the Discogs quantity, until the
+ *                               next read (0.7.6; removed with the link)
  *   _recordtoko_last_shop_stock stock as last written by this plugin, so the
- *                               order listener can tell a manual edit apart
+ *                               order listener can tell a manual edit apart;
+ *                               the reconcile reads it too, as the stock last
+ *                               seen (0.7.6: a change no hook saw)
  *   _recordtoko_listing_history JSON list of archived links {listing_id,
  *                               detached_at, open, from_shop, touched}; open =
  *                               shop-side removals still open on the listing
@@ -21,19 +26,43 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *                               after archiving (set by the order listener on
  *                               the last entry; all since 0.7.5, see
  *                               ListingRelinkStore)
- *   _recordtoko_listing_status  'draft'/'for_sale', written by the List tab only:
- *                               marks a record the seller listed from the shop
- *                               (read here, never written)
+ *   _recordtoko_listing_status  'draft'/'for_sale', set by the List tab: marks a
+ *                               record the seller listed from the shop. Here
+ *                               only ever moved from 'draft' to 'for_sale',
+ *                               when the listing is read For Sale (0.7.6: an
+ *                               import row, or the reconcile via endReview())
  *   _recordtoko_discogs_price   the listing's price on Discogs, "17.50" (0.7.1)
  *   _recordtoko_discogs_currency its Discogs currency, "EUR"; '' when unknown
  *                               (both: see \RecordToko\DiscogsPrice and
  *                               discogs_price(); removed with the link)
+ *   _recordtoko_price_follow_from JSON {price, currency}: the Discogs price the
+ *                               shop price came from, while a change of it
+ *                               that practice mode saw waits for the shop
+ *                               price to follow (0.7.6, see ShopPriceStore;
+ *                               removed once followed, and with the link)
  *   _recordtoko_notes           the listing notes (as typed) RecordToko last
  *                               adopted into the description's Notes line;
  *                               absent = never adopted (0.7.1, see NotesStore;
  *                               removed with the link)
+ *   _recordtoko_location        the listing's private storage location on
+ *                               Discogs ("Box 12"); set at every import, kept
+ *                               current by the reconcile (0.7.6)
+ *   _recordtoko_posted          when the listing was posted, ISO 8601 with its
+ *                               zone as Discogs gives it; set at import when
+ *                               known (0.7.6)
+ *   _recordtoko_import_draft    '1' while the product is a draft because an
+ *                               import found its listing not For Sale; the
+ *                               reconcile publishes it again once the listing
+ *                               is For Sale and the product holds stock (0.7.6,
+ *                               see ImportDraftStore); removed when the
+ *                               product leaves draft (forget_import_draft())
+ *   _recordtoko_discogs_offline the listing's Discogs status while it is not for
+ *                               sale ("Draft", "Expired"), as the reconcile
+ *                               last read it; absent = for sale or not read
+ *                               (0.7.6, for the Sync tab only, see
+ *                               ListingStatusStore; removed with the link)
  */
-class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordToko\RecordDetailsStore, \RecordToko\RecordDetailsCheck, \RecordToko\DiscogsPriceStore, \RecordToko\NotesStore, \RecordToko\ListingRelinkStore {
+class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordToko\RecordDetailsStore, \RecordToko\RecordDetailsCheck, \RecordToko\DiscogsPriceStore, \RecordToko\NotesStore, \RecordToko\ListingRelinkStore, \RecordToko\ListingReviewStore, \RecordToko\ImportDraftStore, \RecordToko\ListingStatusStore, \RecordToko\StockDecrementStore, \RecordToko\TrashedProductStore, \RecordToko\ListingPlaceStore, \RecordToko\RelinkFlagStore, \RecordToko\ShopPriceStore {
     /** The listing's price on Discogs and its currency (0.7.1). */
     const DISCOGS_PRICE_META    = '_recordtoko_discogs_price';
     const DISCOGS_CURRENCY_META = '_recordtoko_discogs_currency';
@@ -85,8 +114,147 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         update_post_meta( $id, self::DISCOGS_CURRENCY_META, $currency );
     }
 
+    /**
+     * See ListingReviewStore (0.7.6): plain post meta, no product save. Only a
+     * record that is still under review is marked, never an imported one.
+     */
+    public function endReview( int $id ): void {
+        if ( 'draft' === (string) get_post_meta( $id, '_recordtoko_listing_status', true ) ) {
+            update_post_meta( $id, '_recordtoko_listing_status', 'for_sale' );
+        }
+    }
+
+    /**
+     * Where the record is stored and when its listing was posted (0.7.6, see
+     * ListingPlaceStore): plain post meta, written only when it changes (the
+     * posted moment only when there is none), so a daily run writes almost
+     * nothing. The same keys as the import and the scan app use.
+     */
+    public function followListingPlace( int $id, ?string $location, ?string $posted ): bool {
+        $wrote = false;
+        if ( null !== $location ) {
+            $location = sanitize_text_field( $location );
+            if ( (string) get_post_meta( $id, '_recordtoko_location', true ) !== $location ) {
+                update_post_meta( $id, '_recordtoko_location', wp_slash( $location ) );
+                $wrote = true;
+            }
+        }
+        if ( null !== $posted && '' === (string) get_post_meta( $id, '_recordtoko_posted', true ) ) {
+            update_post_meta( $id, '_recordtoko_posted', wp_slash( sanitize_text_field( $posted ) ) );
+            $wrote = true;
+        }
+        return $wrote;
+    }
+
+    /**
+     * See ShopPriceStore (0.7.6): the regular price while the price rule
+     * leads it, by the same rule as fill() — a price locked by hand and the
+     * price of a record listed from the shop are the seller's own.
+     */
+    public function ruleLedPrice( int $id ): ?string {
+        $p = wc_get_product( $id );
+        if ( ! $p || '1' === (string) $p->get_meta( '_recordtoko_price_lock' ) ) {
+            return null;
+        }
+        if ( in_array( (string) $p->get_meta( '_recordtoko_listing_status' ), array( 'draft', 'for_sale' ), true ) ) {
+            return null;
+        }
+        $price = (string) $p->get_regular_price();
+        return '' === $price ? null : $price;
+    }
+
+    /**
+     * See ShopPriceStore. Saved with the order listener muted: a hand edit
+     * would lock the price and could push it to Discogs; this one does
+     * neither.
+     */
+    public function setShopPrice( int $id, string $price ): void {
+        $p = wc_get_product( $id );
+        if ( ! $p ) {
+            return;
+        }
+        $muted                               = RecordToko_Order_Listener::$suppress;
+        RecordToko_Order_Listener::$suppress = true;
+        try {
+            $p->set_regular_price( $price );
+            $p->save();
+        } finally {
+            RecordToko_Order_Listener::$suppress = $muted;
+        }
+    }
+
+    /** The Discogs price a shop price follow waits from, JSON {price, currency} (0.7.6, see ShopPriceStore). */
+    const PRICE_FOLLOW_FROM_META = '_recordtoko_price_follow_from';
+
+    /** See ShopPriceStore (0.7.6). Anything else than a price with its currency reads as nothing. */
+    public function priceFollowFrom( int $id ): ?array {
+        $from = json_decode( (string) get_post_meta( $id, self::PRICE_FOLLOW_FROM_META, true ), true );
+        if ( ! is_array( $from ) || ! is_string( $from['price'] ?? null ) || '' === $from['price'] || ! is_string( $from['currency'] ?? null ) ) {
+            return null;
+        }
+        return array( 'price' => $from['price'], 'currency' => $from['currency'] );
+    }
+
+    /** See ShopPriceStore (0.7.6): plain post meta, no product save. */
+    public function keepPriceFollowFrom( int $id, ?array $from ): void {
+        if ( null === $from ) {
+            delete_post_meta( $id, self::PRICE_FOLLOW_FROM_META );
+            return;
+        }
+        update_post_meta( $id, self::PRICE_FOLLOW_FROM_META, wp_slash( wp_json_encode( array(
+            'price'    => (string) $from['price'],
+            'currency' => (string) $from['currency'],
+        ) ) ) );
+    }
+
     /** The notes RecordToko last adopted into the description (0.7.1). */
     const NOTES_META = '_recordtoko_notes';
+
+    /** '1': an import saved the product as a draft because its listing was not For Sale (0.7.6). */
+    const IMPORT_DRAFT_META = '_recordtoko_import_draft';
+
+    /** The listing's private storage location on Discogs, e.g. "Box 12" (0.7.6; for the scan app). */
+    const LOCATION_META = '_recordtoko_location';
+
+    /** When the listing was posted, ISO 8601 as Discogs gives it, e.g. "2026-12-08T05:12:09-08:00" (0.7.6). */
+    const POSTED_META = '_recordtoko_posted';
+
+    /** See ImportDraftStore (0.7.6): marked by an import and still a draft (not published by the seller since). */
+    public static function init(): void {
+        add_action( 'transition_post_status', array( __CLASS__, 'forget_import_draft' ), 10, 3 );
+    }
+
+    /**
+     * A product that leaves draft is no import draft any more (0.7.6): once
+     * the seller published it, a later draft is the seller's own and the
+     * reconcile never publishes it. Only a real move out of draft, so a save
+     * that keeps it a draft (or a re-import marking it) is left alone.
+     *
+     * @param string $new_status the post status now
+     * @param string $old_status the post status before
+     * @param object $post       the post
+     */
+    public static function forget_import_draft( $new_status, $old_status, $post ): void {
+        if ( 'draft' !== $old_status || 'draft' === $new_status || ! is_object( $post ) || 'product' !== ( $post->post_type ?? '' ) ) {
+            return;
+        }
+        delete_post_meta( (int) $post->ID, self::IMPORT_DRAFT_META );
+    }
+
+    public function isImportDraft( int $id ): bool {
+        return '1' === (string) get_post_meta( $id, self::IMPORT_DRAFT_META, true ) && 'draft' === get_post_status( $id );
+    }
+
+    /** See ImportDraftStore: saved with the order listener muted, so nothing reaches Discogs. */
+    public function publishImportDraft( int $id ): void {
+        $p = wc_get_product( $id );
+        if ( ! $p ) {
+            return;
+        }
+        $p->set_status( 'publish' );
+        $p->delete_meta_data( self::IMPORT_DRAFT_META );
+        $this->save_quietly( $p );
+    }
 
     public function adoptedNotes( int $id ): ?string {
         return metadata_exists( 'post', $id, self::NOTES_META ) ? (string) get_post_meta( $id, self::NOTES_META, true ) : null;
@@ -184,6 +352,7 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         'sales_since' => '_recordtoko_sales_since',
         'took_since'  => '_recordtoko_took_since',
         'extra_sold'  => '_recordtoko_extra_sold',
+        'absorbed'    => '_recordtoko_absorbed',
     );
 
     public function findBySku( string $sku ): ?array {
@@ -192,6 +361,31 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
             $id = $this->find_by_listing_meta( $sku );
         }
         if ( ! $id ) { return null; }
+        return $this->describe( (int) $id );
+    }
+
+    /**
+     * The one product in the trash linked to this listing (0.7.6, see
+     * TrashedProductStore); null when there is none or more than one.
+     */
+    public function findTrashed( int $listingId ): ?array {
+        if ( $listingId <= 0 ) { return null; }
+        $query = new WP_Query(
+            array(
+                'post_type'      => 'product',
+                'post_status'    => 'trash',
+                'posts_per_page' => 2,
+                'fields'         => 'ids',
+                'no_found_rows'  => true,
+                'meta_key'       => '_recordtoko_listing_id', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- exact match on the plugin's own link key; only reached when no product in the shop has the listing.
+                'meta_value'     => (string) $listingId, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- single value, at most two results.
+            )
+        );
+        return 1 === count( (array) $query->posts ) ? $this->describe( (int) $query->posts[0] ) : null;
+    }
+
+    /** A product as findBySku() describes it. */
+    private function describe( int $id ): array {
         $p = wc_get_product( $id );
         return array(
             'id'            => $id,
@@ -203,17 +397,29 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
             'sales_since'   => $this->counter( $id, 'sales_since' ),
             'took_since'    => $this->counter( $id, 'took_since' ),
             'extra_sold'    => $this->counter( $id, 'extra_sold' ),
+            'absorbed'      => $this->counter( $id, 'absorbed' ),
+            // The stock as the order listener last saw it; null = not known yet (0.7.6).
+            'shop_stock_seen' => $this->stock_seen( $id ),
             'managed'       => $p ? (bool) $p->get_manage_stock() : true,
             'published'     => 'publish' === get_post_status( $id ),
             'in_stock'      => $p ? 'outofstock' !== $p->get_stock_status() : true, // on backorder can be bought too
             // 'draft' is written by the List tab / bulk lister on creation and flipped to
-            // 'for_sale' on publish; the import never sets it (see fill()).
+            // 'for_sale' on publish, or when the listing is read For Sale (see fill(), endReview()).
             'in_review'     => 'draft' === (string) get_post_meta( $id, '_recordtoko_listing_status', true ),
             // Listed from the shop (List on Discogs tab / bulk lister), not imported.
             'from_shop'     => in_array( (string) get_post_meta( $id, '_recordtoko_listing_status', true ), array( 'draft', 'for_sale' ), true ),
             // The listing this product belongs to now; a relisted record keeps its old RTK SKU.
             'listing_id'    => max( 0, (int) get_post_meta( $id, '_recordtoko_listing_id', true ) ),
+            // When the record was added to the shop (0.7.6); 0 = not known.
+            'created'       => $this->created_at( $id ),
         );
+    }
+
+    /** The product's creation in the shop as a Unix time (post_date_gmt), 0 when not known. */
+    private function created_at( int $id ): int {
+        $gmt = (string) get_post_field( 'post_date_gmt', $id, 'raw' );
+        $at  = '' !== $gmt && '0000-00-00 00:00:00' !== $gmt ? strtotime( $gmt . ' UTC' ) : false;
+        return false === $at ? 0 : (int) $at;
     }
 
     /**
@@ -244,6 +450,12 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         return max( 0, (int) get_post_meta( $id, self::COUNTER_META[ $field ], true ) );
     }
 
+    /** The order listener's stock baseline (_recordtoko_last_shop_stock), null when there is none. */
+    private function stock_seen( int $id ): ?int {
+        $seen = get_post_meta( $id, '_recordtoko_last_shop_stock', true );
+        return '' === (string) $seen ? null : (int) round( (float) $seen );
+    }
+
     public function setStock( int $id, int $qty ): void {
         $p = wc_get_product( $id );
         if ( ! $p ) { return; }
@@ -251,6 +463,42 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         $p->set_stock_status( $qty > 0 ? 'instock' : 'outofstock' );
         $p->update_meta_data( '_recordtoko_last_shop_stock', $qty );
         $this->save_quietly( $p );
+    }
+
+    /**
+     * See StockDecrementStore (0.7.6): WooCommerce's own relative write
+     * (wc_update_product_stock 'decrease', one SQL step), with the order
+     * listener muted so the Discogs sale never echoes back as a shop sale.
+     * WooCommerce saves the product after it, which sets the stock status.
+     * Below 0 means a shop sale took the last copy between the caller's read
+     * and this write: that copy is not taken twice, the write is undone.
+     */
+    public function takeOneCopy( int $id ): ?int {
+        $p = wc_get_product( $id );
+        if ( ! $p ) {
+            return null;
+        }
+        if ( ! $p->managing_stock() ) {
+            $this->setStock( $id, 0 ); // an unmanaged stock has no copies to count: off sale
+            return 0;
+        }
+        $undone = false;
+        RecordToko_Order_Listener::$suppress = true;
+        try {
+            $after = wc_update_product_stock( $p, 1, 'decrease' );
+            if ( is_numeric( $after ) && (float) $after < 0 ) {
+                $after  = wc_update_product_stock( $p, 1, 'increase' );
+                $undone = true;
+            }
+        } finally {
+            RecordToko_Order_Listener::$suppress = false;
+        }
+        if ( ! is_numeric( $after ) ) {
+            return null;
+        }
+        $after = (int) round( (float) $after );
+        update_post_meta( $id, '_recordtoko_last_shop_stock', $after );
+        return $undone ? null : $after;
     }
 
     /**
@@ -280,6 +528,10 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
             if ( array_key_exists( $field, $fields ) ) {
                 update_post_meta( $id, $meta_key, max( 0, (int) $fields[ $field ] ) );
             }
+        }
+        // The stock as seen (0.7.6): a stock, not a counter, so it may be below zero (backorders).
+        if ( array_key_exists( 'shop_stock_seen', $fields ) && null !== $fields['shop_stock_seen'] ) {
+            update_post_meta( $id, '_recordtoko_last_shop_stock', (int) $fields['shop_stock_seen'] );
         }
         // Detach last, so the counter removal below wins over any counters passed alongside.
         if ( ! empty( $fields['detach'] ) ) {
@@ -320,12 +572,15 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
             '_recordtoko_sales_since',
             '_recordtoko_took_since',
             '_recordtoko_extra_sold',
+            '_recordtoko_absorbed',
             '_recordtoko_last_shop_stock',
             // The price of a listing that is over is not the record's price any more.
             self::DISCOGS_PRICE_META,
             self::DISCOGS_CURRENCY_META,
+            self::PRICE_FOLLOW_FROM_META,
             // A later link starts its notes afresh (first round: the description is left alone).
             self::NOTES_META,
+            self::OFFLINE_META,
         ) as $meta_key ) {
             delete_post_meta( $id, $meta_key );
         }
@@ -378,7 +633,7 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         return $links;
     }
 
-    public function relink( int $productId, int $listingId, bool $fromShop, int $pending, int $lastQty ): void {
+    public function relink( int $productId, int $listingId, bool $fromShop, int $pending, int $lastQty, bool $pushOpen = false ): void {
         $history = json_decode( (string) get_post_meta( $productId, '_recordtoko_listing_history', true ), true );
         $history = is_array( $history ) ? array_values( $history ) : array();
         for ( $i = count( $history ) - 1; $i >= 0; $i-- ) {
@@ -396,29 +651,84 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         if ( $fromShop ) {
             update_post_meta( $productId, '_recordtoko_listing_status', 'for_sale' );
         }
-        $this->updateSyncState( $productId, array( 'pending' => $pending, 'last_qty' => $lastQty, 'sales_since' => 0, 'extra_sold' => 0 ) );
+        $this->updateSyncState( $productId, array( 'pending' => $pending, 'last_qty' => $lastQty, 'sales_since' => 0, 'extra_sold' => 0, 'absorbed' => 0 ) );
         // A fresh stock baseline for the order listener, as setStock() writes for a linked record.
         $p = wc_get_product( $productId );
         if ( $p ) {
             update_post_meta( $productId, '_recordtoko_last_shop_stock', (int) $p->get_stock_quantity() );
         }
+        if ( $pushOpen && $pending > 0 ) {
+            // Shop sales still open: the listing is For Sale while those copies left the shop.
+            // The same removal push a shop sale gets (0.7.6), if shop sales are followed.
+            // Only the automatic relink asks for it: Link back writes nothing to Discogs.
+            RecordToko_Order_Listener::queue_open_removal( $productId );
+        }
     }
 
-    /** Upper bound for linkedProducts(); a shop with more linked records than this is out of scope for the daily pass. */
-    const LINKED_CAP = 5000;
+    /** Products per query in linkedProducts() (0.7.6: in portions, no upper bound). */
+    const LINKED_PORTION = 1000;
+
+    /** Sold listings back for sale left for the seller to link back (0.7.6, see RelinkFlagStore). */
+    const RELINK_FLAGS = 'recordtoko_relink_flags';
+
+    public function relinkFlags(): array {
+        $flags = array();
+        foreach ( (array) get_option( self::RELINK_FLAGS, array() ) as $listing_id => $flag ) {
+            $listing_id = (int) $listing_id;
+            if ( $listing_id <= 0 || ! is_array( $flag ) ) {
+                continue;
+            }
+            $products = array_values( array_filter( array_map( 'intval', array_filter( (array) ( $flag['products'] ?? array() ), 'is_numeric' ) ) ) );
+            $flags[ $listing_id ] = array( 'products' => $products, 'why' => (string) ( $flag['why'] ?? '' ) );
+        }
+        return $flags;
+    }
+
+    /** Not autoloaded: read once a day by the reconcile and on the Sync tab. */
+    public function storeRelinkFlags( array $flags ): void {
+        if ( array() === $flags ) {
+            delete_option( self::RELINK_FLAGS );
+            return;
+        }
+        update_option( self::RELINK_FLAGS, $flags, false );
+    }
+
+    /** The listing's Discogs status while it is not for sale (0.7.6, see ListingStatusStore). */
+    const OFFLINE_META = '_recordtoko_discogs_offline';
+
+    /**
+     * See ListingStatusStore. Written only when it changed: the reconcile
+     * calls this for every linked listing, every night.
+     */
+    public function setListingOffline( int $productId, string $status ): void {
+        $status = sanitize_text_field( $status );
+        if ( (string) get_post_meta( $productId, self::OFFLINE_META, true ) === $status ) {
+            return;
+        }
+        if ( '' === $status ) {
+            delete_post_meta( $productId, self::OFFLINE_META );
+        } else {
+            update_post_meta( $productId, self::OFFLINE_META, $status );
+        }
+    }
 
     /**
      * Every product linked to a Discogs listing (_recordtoko_listing_id set
-     * and not empty), for the reconcile's missing-listing pass. Trashed and
-     * auto-draft products are left out (post_status 'any'), like everywhere
-     * else in this adapter.
+     * and not empty), for the reconcile's missing-listing pass and the 0.6.0
+     * repair. Trashed and auto-draft products are left out (post_status
+     * 'any'), like everywhere else in this adapter.
      *
-     * Two queries in total, whatever the shop size: WP_Query fetches only
-     * the ids (it does not prime the meta cache in 'ids' mode), then
-     * update_meta_cache() loads the postmeta of all those ids in one go, so
-     * the get_post_meta() reads per product below are served from memory.
-     * wc_get_product() per row was rejected on purpose: 5000 product
-     * objects for four meta values is far heavier than one meta query.
+     * Read in portions of LINKED_PORTION products, in id order, until a
+     * portion comes back short (0.7.6; before, the 5,000 lowest ids only, so
+     * a listing deleted on Discogs for a newer record was never seen). Per
+     * portion WP_Query fetches only the ids (it does not prime the meta cache
+     * in 'ids' mode), then update_meta_cache() loads their postmeta in one
+     * query, so the get_post_meta() reads below are served from memory. Meta
+     * this list loaded itself leaves the cache again before the next portion,
+     * so a big shop does not hold the postmeta of every record at once; meta
+     * that was cached before stays. wc_get_product() per row
+     * was rejected on purpose: thousands of product objects for four meta
+     * values is far heavier than one meta query.
      *
      * sku is the product's own WooCommerce SKU; a linked product without one
      * (possible for a record listed from the shop) gets the RTK-{listing_id}
@@ -427,56 +737,77 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
      * @return array<int,array{id:int,sku:string,listing_id:int,stock:int}>
      */
     public function linkedProducts(): array {
-        $query = new WP_Query(
-            array(
-                'post_type'      => 'product',
-                'post_status'    => 'any', // every status except trash and auto-draft
-                'posts_per_page' => self::LINKED_CAP,
-                'orderby'        => 'ID',
-                'order'          => 'ASC',
-                'fields'         => 'ids',
-                'no_found_rows'  => true,
-                // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- once a day, on the plugin's own link key; selecting linked products is the point of this query.
-                'meta_query'     => array(
-                    'relation' => 'AND',
-                    array(
-                        'key'     => '_recordtoko_listing_id',
-                        'compare' => 'EXISTS',
+        $out  = array();
+        $seen = array();
+        for ( $page = 1; ; $page++ ) {
+            $query = new WP_Query(
+                array(
+                    'post_type'      => 'product',
+                    'post_status'    => 'any', // every status except trash and auto-draft
+                    'posts_per_page' => self::LINKED_PORTION,
+                    'paged'          => $page,
+                    'orderby'        => 'ID',
+                    'order'          => 'ASC',
+                    'fields'         => 'ids',
+                    'no_found_rows'  => true,
+                    // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- once a day, on the plugin's own link key; selecting linked products is the point of this query.
+                    'meta_query'     => array(
+                        'relation' => 'AND',
+                        array(
+                            'key'     => '_recordtoko_listing_id',
+                            'compare' => 'EXISTS',
+                        ),
+                        array(
+                            'key'     => '_recordtoko_listing_id',
+                            'value'   => '',
+                            'compare' => '!=',
+                        ),
                     ),
-                    array(
-                        'key'     => '_recordtoko_listing_id',
-                        'value'   => '',
-                        'compare' => '!=',
-                    ),
-                ),
-            )
-        );
-        $ids = array_map( 'intval', (array) $query->posts );
-        if ( empty( $ids ) ) {
-            return array();
-        }
-        update_meta_cache( 'post', $ids );
-
-        $out = array();
-        foreach ( $ids as $id ) {
-            $listing_id = (int) get_post_meta( $id, '_recordtoko_listing_id', true );
-            if ( $listing_id <= 0 ) {
-                continue; // non-numeric leftovers are not a link
-            }
-            $sku = (string) get_post_meta( $id, '_sku', true );
-            if ( '' === $sku ) {
-                $sku = 'RTK-' . $listing_id;
-            }
-            $out[] = array(
-                'id'         => $id,
-                'sku'        => $sku,
-                'listing_id' => $listing_id,
-                'stock'      => max( 0, (int) get_post_meta( $id, '_stock', true ) ),
-                'managed'    => 'no' !== (string) get_post_meta( $id, '_manage_stock', true ),
-                'in_stock'   => 'outofstock' !== (string) get_post_meta( $id, '_stock_status', true ),
+                )
             );
+            $portion = array_map( 'intval', (array) $query->posts );
+            $ids     = array_values( array_diff( $portion, array_keys( $seen ) ) ); // a product deleted meanwhile shifts the pages
+            if ( ! empty( $ids ) ) {
+                // Meta another step of this request already holds (the reconcile reads its
+                // products again after this list) stays; only what this list loads leaves.
+                $loaded = array_values( array_filter( $ids, static function ( $id ) { return false === wp_cache_get( $id, 'post_meta' ); } ) );
+                update_meta_cache( 'post', $ids );
+                foreach ( $ids as $id ) {
+                    $seen[ $id ] = true;
+                    $row         = $this->linked_row( $id );
+                    if ( null !== $row ) {
+                        $out[] = $row;
+                    }
+                }
+                foreach ( $loaded as $id ) {
+                    wp_cache_delete( $id, 'post_meta' );
+                }
+            }
+            if ( count( $portion ) < self::LINKED_PORTION ) {
+                break;
+            }
         }
         return $out;
+    }
+
+    /** One linkedProducts() row from the product's (cached) meta; null when the link is not a listing id. */
+    private function linked_row( int $id ): ?array {
+        $listing_id = (int) get_post_meta( $id, '_recordtoko_listing_id', true );
+        if ( $listing_id <= 0 ) {
+            return null; // non-numeric leftovers are not a link
+        }
+        $sku = (string) get_post_meta( $id, '_sku', true );
+        if ( '' === $sku ) {
+            $sku = 'RTK-' . $listing_id;
+        }
+        return array(
+            'id'         => $id,
+            'sku'        => $sku,
+            'listing_id' => $listing_id,
+            'stock'      => max( 0, (int) get_post_meta( $id, '_stock', true ) ),
+            'managed'    => 'no' !== (string) get_post_meta( $id, '_manage_stock', true ),
+            'in_stock'   => 'outofstock' !== (string) get_post_meta( $id, '_stock_status', true ),
+        );
     }
 
     /** @var array<int,array<int,array{item:int,reduced:int,created:int}>>|null product id → unbooked order lines; read once per request. */
@@ -684,15 +1015,27 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         if ( ! empty( $def['image_url'] ) && ! has_post_thumbnail( $id ) ) { $this->sideload( $id, $def['image_url'] ); }
     }
 
+    /**
+     * A product title from Discogs data, as plain text (0.7.6). Artist, title
+     * and format come from a Discogs release, which anyone can edit, and
+     * themes print the title unescaped: no tag may reach it. An import that
+     * runs in a signed-in admin's request is not filtered by WordPress
+     * either. A "<" that opens no tag ("Love <3") is text and stays, as &lt;;
+     * "&" and quotes stay as they are.
+     */
+    private static function plain_name( string $name ): string {
+        return wp_strip_all_tags( (string) preg_replace( '~<(?![a-z/!?])~i', '&lt;', $name ), true );
+    }
+
     private function fill( WC_Product_Simple $p, array $def, bool $is_new ): void {
         // Name and descriptions are set once at create time; later edits in the shop are the seller's (per-field ownership).
         if ( $is_new ) {
-            $p->set_name( $def['name'] );
+            $p->set_name( self::plain_name( (string) $def['name'] ) );
             $p->set_description( $def['description'] . '<p class="recordtoko-attribution">' . $def['attribution_html'] . '</p>' );
             $p->set_short_description( $def['short_description'] );
         }
         // A record listed from the shop (List tab; _recordtoko_listing_status
-        // 'draft' → 'for_sale', a key the import never sets) is the seller's
+        // 'draft' → 'for_sale', a key the import never adds) is the seller's
         // own product, reached here through the listing-id fallback in
         // findBySku(): its SKU, price and categories are theirs, and while
         // the listing is still an unpublished Draft the import leaves status
@@ -700,7 +1043,15 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         // emptying it in the shop would be wrong.
         $listing_status   = ! $is_new ? (string) $p->get_meta( '_recordtoko_listing_status' ) : '';
         $listed_from_shop = '' !== $listing_status;
-        $in_review        = 'draft' === $listing_status && 'publish' !== $def['status'];
+        // Only a row that is For Sale on Discogs ends the review, not a status the
+        // import kept at 'publish' while the listing is still a Draft (0.7.6).
+        $review_over      = 'draft' === $listing_status && 'publish' === $def['status']
+            && 'For Sale' === (string) ( $def['discogs_status'] ?? 'For Sale' );
+        $in_review        = 'draft' === $listing_status && ! $review_over;
+        if ( $review_over ) {
+            // The Draft was published on Discogs itself (0.7.6): its review is over here too.
+            $p->update_meta_data( '_recordtoko_listing_status', 'for_sale' );
+        }
         // SKU: set on creation, refreshed later only while it is one of ours
         // (RTK-…, e.g. a record relisted under a new listing id) or empty.
         $current_sku = (string) $p->get_sku();
@@ -714,6 +1065,13 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         if ( null !== $def['price'] && ! $locked ) { $p->set_regular_price( (string) $def['price'] ); }
         if ( ! $in_review ) {
             $p->set_status( $def['status'] );
+            // Drafted because the listing is not For Sale (0.7.6): the reconcile may
+            // publish it again once it is (see publishImportDraft()).
+            if ( 'draft' === $def['status'] ) {
+                $p->update_meta_data( self::IMPORT_DRAFT_META, '1' );
+            } else {
+                $p->delete_meta_data( self::IMPORT_DRAFT_META );
+            }
             $p->set_manage_stock( true );
             // Stock: the ImportRunner decides the target under the copies model
             // ($def['stock']); the old one-copy rule stays as a fallback for callers
@@ -743,14 +1101,13 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         if ( ! empty( $def['release_id'] ) ) {
             $p->update_meta_data( '_recordtoko_release_id', (int) $def['release_id'] );
         }
-        if ( ! empty( $def['condition'] ) ) {
-            $p->update_meta_data( '_recordtoko_media_condition', (string) $def['condition'] );
-        }
-        if ( ! empty( $def['sleeve_condition'] ) ) {
-            $p->update_meta_data( '_recordtoko_sleeve_condition', (string) $def['sleeve_condition'] );
-        }
-        if ( ! empty( $def['catno'] ) ) {
-            $p->update_meta_data( '_recordtoko_catno', (string) $def['catno'] );
+        // Plain text, as the product screen saves them (the catalogue number is
+        // release data anyone can edit on Discogs).
+        foreach ( array( 'condition', 'sleeve_condition', 'catno' ) as $field ) {
+            $value = ! empty( $def[ $field ] ) ? sanitize_text_field( (string) $def[ $field ] ) : '';
+            if ( '' !== $value ) {
+                $p->update_meta_data( self::DETAIL_META[ $field ], $value );
+            }
         }
         // The listing's own price on Discogs, refreshed with every import like discogs_url below.
         if ( null !== ( $def['discogs_price'] ?? null ) ) {
@@ -761,6 +1118,15 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
             if ( '' !== $currency || '' === (string) $p->get_meta( self::DISCOGS_CURRENCY_META ) ) {
                 $p->update_meta_data( self::DISCOGS_CURRENCY_META, $currency );
             }
+        }
+        // Where the record is stored (the seller's private Discogs location) and when the
+        // listing was posted (0.7.6), for the scan app. null: the data does not say, so
+        // what is known stays; an empty location is empty on Discogs too.
+        if ( null !== ( $def['location'] ?? null ) ) {
+            $p->update_meta_data( self::LOCATION_META, sanitize_text_field( (string) $def['location'] ) );
+        }
+        if ( null !== ( $def['posted'] ?? null ) ) {
+            $p->update_meta_data( self::POSTED_META, sanitize_text_field( (string) $def['posted'] ) );
         }
         // Release data, not user-editable — refreshed on every sync like discogs_url above.
         $p->update_meta_data( '_recordtoko_videos', wp_json_encode( $def['videos'] ?? array() ) );

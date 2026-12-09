@@ -11,12 +11,28 @@ class DiscogsClient {
     /** @var callable */
     private $sleeper;
     private bool $mustPause = false;
+    private string $accountPause = '';
+    /** How many listings Discogs has when the last inventory read stopped at the page cap; 0 = read in full. */
+    private int $inventoryCapped = 0;
+    /** Pages collectPages() reads at most (100 per page): a guard against a runaway loop. */
+    private const MAX_PAGES = 100;
 
     public function __construct( HttpTransport $t, string $token, string $userAgent, ?callable $sleeper = null ) {
         $this->transport = $t;
         $this->token     = $token;
         $this->userAgent = $userAgent;
         $this->sleeper   = $sleeper ?: 'sleep';
+    }
+
+    /**
+     * From now on, every call that touches a seller's account (orders,
+     * listings, inventory, export, price suggestions, every write) throws a
+     * RuntimeException with $reason without being sent; the identity and the
+     * public database (releases, search) still answer. For a token of another
+     * Discogs account that the seller has not confirmed yet (0.7.6).
+     */
+    public function pauseAccountCalls( string $reason ): void {
+        $this->accountPause = $reason;
     }
 
     public function getRelease( int $id ): array {
@@ -31,13 +47,32 @@ class DiscogsClient {
         $this->call( 'POST', self::BASE . '/inventory/export' );
     }
 
+    /**
+     * Downloads the newest inventory export (0.7.6: by creation time, else by
+     * id, whatever order Discogs lists them in). While the newest one is still
+     * being prepared, an older finished one is never used instead: it would
+     * create records that sold on Discogs since.
+     */
     public function downloadLatestInventoryExport(): string {
-        $list = json_decode( $this->get( self::BASE . '/inventory/export' ), true );
-        $items = $list['items'] ?? array();
-        if ( empty( $items ) || 'success' !== $items[0]['status'] ) {
+        $list   = json_decode( $this->get( self::BASE . '/inventory/export' ), true );
+        $newest = null;
+        foreach ( (array) ( $list['items'] ?? array() ) as $item ) {
+            if ( ! is_array( $item ) ) {
+                continue;
+            }
+            if ( null === $newest || self::exportKey( $item ) > self::exportKey( $newest ) ) {
+                $newest = $item;
+            }
+        }
+        if ( null === $newest || 'success' !== ( $newest['status'] ?? '' ) || '' === (string) ( $newest['download_url'] ?? '' ) ) {
             throw new \RuntimeException( 'No finished inventory export available yet.' );
         }
-        return $this->get( $items[0]['download_url'] );
+        return $this->get( (string) $newest['download_url'] );
+    }
+
+    /** Sort key of an export list item: creation time (ISO 8601 sorts as text), then id. */
+    private static function exportKey( array $item ): string {
+        return sprintf( '%s|%020d', (string) ( $item['created_ts'] ?? '' ), max( 0, (int) ( $item['id'] ?? 0 ) ) );
     }
 
     /**
@@ -66,9 +101,14 @@ class DiscogsClient {
         return array_values( array_filter( (array) ( $data['orders'] ?? array() ), 'is_array' ) );
     }
 
-    /** Creates a marketplace listing; returns the new listing id. */
+    /**
+     * Creates a marketplace listing; returns the new listing id. Never sent
+     * twice: after a 5xx or a timeout Discogs may have made the listing
+     * anyway, so that ends in an UnconfirmedWriteException (a 429 is retried:
+     * Discogs did not process that request).
+     */
     public function createListing( array $fields ): int {
-        $body = $this->call( 'POST', self::BASE . '/marketplace/listings', (string) json_encode( $fields ) );
+        $body = $this->call( 'POST', self::BASE . '/marketplace/listings', (string) json_encode( $fields ), false );
         $data = json_decode( $body, true );
         $id   = (int) ( $data['listing_id'] ?? 0 );
         if ( $id <= 0 ) {
@@ -117,6 +157,33 @@ class DiscogsClient {
         return $this->getJson( self::BASE . '/oauth/identity', 'identity' );
     }
 
+    /**
+     * Checks this client's token with one identity request (Settings tab, on
+     * save): no retries and no waiting, so a slow Discogs never holds up the
+     * page. AuthException (code = HTTP status) when Discogs refuses the
+     * token; any other failure is a RuntimeException that says what happened.
+     *
+     * @return array the identity, with 'username'
+     */
+    public function checkToken(): array {
+        $url = self::BASE . '/oauth/identity';
+        $res = $this->transport->request( 'GET', $url, $this->headers( null ), null );
+        if ( 401 === $res['status'] || 403 === $res['status'] ) {
+            throw new AuthException( sprintf( 'Discogs API error HTTP %d on %s', $res['status'], $url ), $res['status'] );
+        }
+        if ( 599 === $res['status'] ) {
+            throw new \RuntimeException( 'No answer from Discogs: ' . $res['body'] ); // the transport's own error message
+        }
+        if ( $res['status'] >= 400 ) {
+            throw new \RuntimeException( sprintf( 'Discogs API error HTTP %d on %s', $res['status'], $url ) );
+        }
+        $data = json_decode( $res['body'], true );
+        if ( ! is_array( $data ) ) {
+            throw new \RuntimeException( 'Discogs returned an unreadable response for identity' );
+        }
+        return $data;
+    }
+
     public function getListing( int $listingId ): array {
         return $this->getJson( self::BASE . '/marketplace/listings/' . $listingId, 'listing ' . $listingId );
     }
@@ -135,10 +202,47 @@ class DiscogsClient {
      * @return array<int,array> raw listing objects from the API
      */
     public function getUserInventory( string $username ): array {
-        return $this->collectPages(
+        $capped = 0;
+        $items  = $this->collectPages(
             self::BASE . '/users/' . rawurlencode( $username ) . '/inventory',
             array( 'status' => 'All', 'per_page' => '100' ),
+            'listings',
+            $capped
+        );
+        $this->inventoryCapped = $capped;
+        return $items;
+    }
+
+    /**
+     * After getUserInventory(): how many listings Discogs has (every status,
+     * sold ones included) when the read stopped at MAX_PAGES pages, so the
+     * inventory it returned is not complete (0.7.6); 0 when it was read in full.
+     */
+    public function inventoryCapped(): int {
+        return $this->inventoryCapped;
+    }
+
+    /**
+     * One page of the user's complete inventory (every status, 100 a page,
+     * the order getUserInventory() reads them in). The daily reconciliation
+     * reads it page by page (0.7.6), so a big shop never holds every listing
+     * in memory at once.
+     *
+     * @return array{listings:array<int,array>,pages:int,items:int} raw listing objects, the page count and the number of listings
+     */
+    public function getUserInventoryPage( string $username, int $page ): array {
+        $data = $this->getJson(
+            self::BASE . '/users/' . rawurlencode( $username ) . '/inventory?' . http_build_query( array(
+                'status'   => 'All',
+                'per_page' => '100',
+                'page'     => (string) max( 1, $page ),
+            ) ),
             'listings'
+        );
+        return array(
+            'listings' => array_values( (array) ( $data['listings'] ?? array() ) ),
+            'pages'    => max( 1, (int) ( $data['pagination']['pages'] ?? 1 ) ),
+            'items'    => max( 0, (int) ( $data['pagination']['items'] ?? 0 ) ),
         );
     }
 
@@ -165,10 +269,16 @@ class DiscogsClient {
         );
     }
 
-    /** Pages through a paginated endpoint; hard cap guards against a runaway loop. */
-    private function collectPages( string $baseUrl, array $query, string $itemsKey ): array {
-        $items = array();
-        for ( $page = 1; $page <= 100; $page++ ) {
+    /**
+     * Pages through a paginated endpoint; hard cap (MAX_PAGES) guards against a runaway loop.
+     *
+     * @param int $capped set to how many items the endpoint says it has when the cap left
+     *                    pages unread (from its item count, else its page count); 0 otherwise
+     */
+    private function collectPages( string $baseUrl, array $query, string $itemsKey, int &$capped = 0 ): array {
+        $items  = array();
+        $capped = 0;
+        for ( $page = 1; $page <= self::MAX_PAGES; $page++ ) {
             $query['page'] = (string) $page;
             $data          = $this->getJson( $baseUrl . '?' . http_build_query( $query ), $itemsKey );
             foreach ( (array) ( $data[ $itemsKey ] ?? array() ) as $item ) {
@@ -177,6 +287,10 @@ class DiscogsClient {
             $pages = (int) ( $data['pagination']['pages'] ?? 1 );
             if ( $page >= $pages ) {
                 break;
+            }
+            if ( self::MAX_PAGES === $page ) {
+                $reported = (int) ( $data['pagination']['items'] ?? 0 );
+                $capped   = $reported > 0 ? $reported : $pages * max( 1, (int) ( $query['per_page'] ?? 50 ) );
             }
         }
         return $items;
@@ -192,20 +306,44 @@ class DiscogsClient {
         return $data;
     }
 
-    private function call( string $method, string $url, ?string $body = null ): string {
+    /** A read that touches no seller's account: the identity, releases, the database search. */
+    private function isPublic( string $method, string $url ): bool {
+        if ( 'GET' !== $method ) {
+            return false;
+        }
+        foreach ( array( '/oauth/identity', '/releases/', '/database/search?' ) as $path ) {
+            if ( 0 === strpos( $url, self::BASE . $path ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function headers( ?string $body ): array {
+        $headers = array(
+            'Authorization' => 'Discogs token=' . $this->token,
+            'User-Agent'    => $this->userAgent,
+        );
+        if ( null !== $body ) {
+            $headers['Content-Type'] = 'application/json';
+        }
+        return $headers;
+    }
+
+    /**
+     * @param bool $repeatable false for a request that must not be sent twice:
+     *        a 5xx or a timeout (599) then throws UnconfirmedWriteException
+     */
+    private function call( string $method, string $url, ?string $body = null, bool $repeatable = true ): string {
+        if ( '' !== $this->accountPause && ! $this->isPublic( $method, $url ) ) {
+            throw new \RuntimeException( $this->accountPause );
+        }
         for ( $attempt = 0; $attempt <= 3; $attempt++ ) {
             if ( $this->mustPause ) {
                 call_user_func( $this->sleeper, 61 );
                 $this->mustPause = false;
             }
-            $headers = array(
-                'Authorization' => 'Discogs token=' . $this->token,
-                'User-Agent'    => $this->userAgent,
-            );
-            if ( null !== $body ) {
-                $headers['Content-Type'] = 'application/json';
-            }
-            $res = $this->transport->request( $method, $url, $headers, $body );
+            $res = $this->transport->request( $method, $url, $this->headers( $body ), $body );
             $remaining = (int) ( $res['headers']['X-Discogs-Ratelimit-Remaining'] ?? 55 );
             if ( $remaining <= 2 ) { $this->mustPause = true; }
             if ( 429 === $res['status'] ) {
@@ -216,6 +354,9 @@ class DiscogsClient {
                 call_user_func( $this->sleeper, $retryAfter + 1 );
                 continue;
             }
+            if ( $res['status'] >= 500 && ! $repeatable ) {
+                throw new UnconfirmedWriteException( sprintf( 'Discogs gave no clear answer (HTTP %d) on %s', $res['status'], $url ) );
+            }
             if ( $res['status'] >= 500 && $attempt < 3 ) {
                 call_user_func( $this->sleeper, 2 * ( $attempt + 1 ) );
                 continue;
@@ -223,11 +364,16 @@ class DiscogsClient {
             if ( 404 === $res['status'] ) {
                 throw new NotFoundException( sprintf( 'Discogs API error HTTP 404 on %s', $url ) );
             }
+            if ( 401 === $res['status'] || 403 === $res['status'] ) {
+                throw new AuthException( sprintf( 'Discogs API error HTTP %d on %s', $res['status'], $url ), $res['status'] );
+            }
             if ( $res['status'] >= 400 ) {
                 throw new \RuntimeException( sprintf( 'Discogs API error HTTP %d on %s', $res['status'], $url ) );
             }
             return $res['body'];
         }
-        throw new \RuntimeException( 'Discogs API kept failing after retries: ' . $url );
+        // Only a 429 on the last attempt gets here (a last 5xx throws above): Discogs
+        // keeps asking to slow down, so every batch loop must stop, not move on.
+        throw new RateLimitedException( 'Discogs kept answering HTTP 429 (too many requests) on ' . $url . ' — stopped, try again in a few minutes.' );
     }
 }

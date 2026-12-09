@@ -68,6 +68,7 @@ class ImportRunner {
                     unset( $def['image_url'] ); // fotoprioriteit: eigen foto wint altijd
                 }
                 $def = $this->decideStock( $sku, $def, $existing );
+                $def = $this->decideStatus( $sku, $def, $existing, (string) ( $row['status'] ?? '' ) );
                 if ( $carry > 0 ) {
                     $def['stock']   = max( 0, (int) $def['stock'] - $carry );
                     $def['pending'] = $carry;
@@ -143,11 +144,20 @@ class ImportRunner {
         }
         $current    = (int) ( $existing['stock'] ?? 0 );
         $lastQty    = max( 0, (int) ( $existing['last_qty'] ?? 0 ) );
-        $pending    = max( 0, (int) ( $existing['pending'] ?? 0 ) );
-        $salesSince = max( 0, (int) ( $existing['sales_since'] ?? 0 ) );
-        if ( $lastQty > 0 ) {
-            $adjustment = max( 0, ( $lastQty - $n ) - $salesSince );
-            $pending    = max( 0, $pending - $adjustment );
+        $pending    = $this->openRemovals( $n, $existing );
+        if ( 'publish' === $def['status'] && 0 === $lastQty && 0 === $pending && $current > $n
+            && ! empty( $existing['from_shop'] ) && false !== ( $existing['managed'] ?? true ) ) {
+            // A listing made from the shop holds one copy; the shop may hold more. Until the
+            // seller raises the quantity on Discogs the shop is right: the reconcile keeps the
+            // stock and leaves the listing unread (ReconcileRunner::shopAhead()), and so does
+            // the import (0.7.6).
+            $def['stock'] = $current;
+            unset( $def['last_qty'] );
+            $this->log->log( $sku, 'import-hold', sprintf(
+                'shop stock kept at %d — listed from the shop with %d copies, Discogs holds %d; raise the quantity on Discogs, the daily reconcile reads it then',
+                $current, $current, $n
+            ) );
+            return $def;
         }
         $target = max( 0, $target - $pending );
         if ( $target > $current ) {
@@ -160,6 +170,47 @@ class ImportRunner {
         }
         $def['stock'] = $target;
         unset( $def['last_qty'] );
+        return $def;
+    }
+
+    /**
+     * Shop-side removals still open on Discogs for an existing product, after
+     * the drop in N that Discogs sales do not explain (see decideStock()).
+     */
+    private function openRemovals( int $n, array $existing ): int {
+        $lastQty    = max( 0, (int) ( $existing['last_qty'] ?? 0 ) );
+        $pending    = max( 0, (int) ( $existing['pending'] ?? 0 ) );
+        $salesSince = max( 0, (int) ( $existing['sales_since'] ?? 0 ) );
+        if ( $lastQty > 0 ) {
+            $pending = max( 0, $pending - max( 0, ( $lastQty - $n ) - $salesSince ) );
+        }
+        return $pending;
+    }
+
+    /**
+     * A listing that is not For Sale makes the product a draft — except a
+     * Draft while shop-side removals are still open on it (0.7.6): that is
+     * RecordToko's own push pausing the listing after a shop sale, not the
+     * seller taking it offline. The published product stays published, sold
+     * out (decideStock() already gave it no stock), so its page stays and a
+     * cancelled order can bring the copy back into view.
+     *
+     * A record still under review (a Draft made on the List tab that the
+     * seller has not published yet) is left alone: the store keeps its status
+     * and stock, and only a For Sale row ends its review.
+     */
+    private function decideStatus( string $sku, array $def, ?array $existing, string $rowStatus ): array {
+        if ( ! $existing || ! empty( $existing['in_review'] ) || 'draft' !== $def['status'] || 'Draft' !== $rowStatus || ! ( $existing['published'] ?? true ) ) {
+            return $def;
+        }
+        $open = $this->openRemovals( (int) $def['quantity'], $existing );
+        if ( $open > 0 ) {
+            $def['status'] = 'publish';
+            $this->log->log( $sku, 'import-hold', sprintf(
+                'product kept published, sold out — the listing is a Draft on Discogs while %d shop-side removal%s still open there',
+                $open, 1 === $open ? ' is' : 's are'
+            ) );
+        }
         return $def;
     }
 }

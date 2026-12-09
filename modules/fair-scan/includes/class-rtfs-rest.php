@@ -15,6 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 use RecordToko\FairScan\Code;
 use RecordToko\FairScan\QrUrl;
 use RecordToko\FairScan\StickerPdf;
+use RecordToko\FairScan\StickerSince;
 
 final class RTFS_Rest {
 	const NS          = 'rtfs/v1';
@@ -51,10 +52,26 @@ final class RTFS_Rest {
 	/**
 	 * Shop managers work on every product. A helper who only has
 	 * recordtoko_scan works on published products only, like search and the
-	 * sticker list: no drafts, private or pending products.
+	 * sticker list: no drafts, private or pending products. A variation
+	 * keeps the status 'publish' when its variable product is a draft or
+	 * private, so that product must be published too (0.7.6).
 	 */
 	public static function may_use( ?WC_Product $product ): bool {
-		return null !== $product && ( current_user_can( 'manage_woocommerce' ) || 'publish' === $product->get_status() );
+		if ( null === $product ) {
+			return false;
+		}
+		if ( current_user_can( 'manage_woocommerce' ) ) {
+			return true;
+		}
+		if ( 'publish' !== $product->get_status() ) {
+			return false;
+		}
+		$parent_id = (int) $product->get_parent_id();
+		if ( $parent_id > 0 ) {
+			$parent = wc_get_product( $parent_id );
+			return $parent instanceof WC_Product && 'publish' === $parent->get_status();
+		}
+		return true;
 	}
 
 	/**
@@ -148,6 +165,17 @@ final class RTFS_Rest {
 						'type'    => 'boolean',
 						'default' => false,
 					),
+					// 0.7.6: only the "changed price" count, asked on its own (rtfs_list()).
+					'count_only'      => array(
+						'type'    => 'boolean',
+						'default' => false,
+					),
+					// "Print everything since 14:00" (0.7.6): ISO 8601, checked in products().
+					'since'           => array(
+						'type'      => 'string',
+						'default'   => '',
+						'maxLength' => 40,
+					),
 					'page'            => array(
 						'type'    => 'integer',
 						'minimum' => 1,
@@ -174,11 +202,16 @@ final class RTFS_Rest {
 						'type'    => 'string',
 						'pattern' => '^[0-9A-Za-z]{1,10}$',
 					),
-					'id'      => array(
+					'id'       => array(
 						'type'    => 'integer',
 						'minimum' => 1,
 					),
-					'scan_id' => $scan_id,
+					'scan_id'  => $scan_id,
+					// 0.7.6: seconds since the phone scanned it (its own clock on both ends).
+					'scan_age' => array(
+						'type'    => 'integer',
+						'minimum' => 0,
+					),
 				),
 			)
 		);
@@ -207,10 +240,15 @@ final class RTFS_Rest {
 				'callback'            => array( __CLASS__, 'stickers_pdf' ),
 				'permission_callback' => $perm,
 				'args'                => array(
-					'ids' => array(
+					'ids'     => array(
 						'type'     => 'string',
 						'required' => true,
 						'pattern'  => '^[0-9]+(,[0-9]+)*$',
+					),
+					// 0.7.6: the list as given, order and repeats kept (see pdf_rows()).
+					'repeats' => array(
+						'type'    => 'boolean',
+						'default' => false,
 					),
 				),
 			)
@@ -231,6 +269,18 @@ final class RTFS_Rest {
 				),
 			)
 		);
+		$sticker_ids = array(
+			'ids' => array(
+				'type'     => 'array',
+				'required' => true,
+				'items'    => array(
+					'type'    => 'integer',
+					'minimum' => 1,
+				),
+				'maxItems' => self::MAX_STICKER,
+			),
+		);
+		// After printing, and "Has a sticker" (0.7.6): the sticker is there.
 		register_rest_route(
 			self::NS,
 			'/stickers/printed',
@@ -238,17 +288,18 @@ final class RTFS_Rest {
 				'methods'             => 'POST',
 				'callback'            => array( __CLASS__, 'stickers_printed' ),
 				'permission_callback' => $perm,
-				'args'                => array(
-					'ids' => array(
-						'type'     => 'array',
-						'required' => true,
-						'items'    => array(
-							'type'    => 'integer',
-							'minimum' => 1,
-						),
-						'maxItems' => self::MAX_STICKER,
-					),
-				),
+				'args'                => $sticker_ids,
+			)
+		);
+		// "No sticker after all" (0.7.6): marked as printed, but it never came out.
+		register_rest_route(
+			self::NS,
+			'/stickers/unprinted',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'stickers_unprinted' ),
+				'permission_callback' => $perm,
+				'args'                => $sticker_ids,
 			)
 		);
 	}
@@ -273,6 +324,11 @@ final class RTFS_Rest {
 	}
 
 	public static function products( WP_REST_Request $req ) {
+		$since = trim( (string) $req['since'] );
+		if ( '' !== $since && null === StickerSince::parse( $since ) ) {
+			// Refused rather than ignored: the whole list instead would print far too much.
+			return new WP_Error( 'rtfs_bad_since', __( 'Give a date and time.', 'recordtoko' ), array( 'status' => 400 ) );
+		}
 		return rest_ensure_response(
 			rtfs_list(
 				array(
@@ -281,6 +337,8 @@ final class RTFS_Rest {
 					'q'               => (string) $req['q'],
 					'price_changed'   => (bool) $req['price_changed'],
 					'count_changed'   => (bool) $req['count_changed'],
+					'count_only'      => (bool) $req['count_only'],
+					'since'           => $since,
 					'page'            => (int) $req['page'],
 					'per_page'        => (int) $req['per_page'],
 				)
@@ -308,7 +366,25 @@ final class RTFS_Rest {
 				)
 			);
 		}
-		return self::respond( rtfs_sell( $id, (string) $req['scan_id'] ) );
+		// When it was scanned, on the shop's clock: a scan that waited on a phone
+		// without a connection is booked in the mode of that moment (0.7.6).
+		// An age beyond a month is not believed: then now, as before. A helper
+		// (no manage_woocommerce) is believed for a few days only, enough for a
+		// weekend fair without reception, so the age cannot move a sale far back
+		// into another mode or into a month already filed.
+		$age     = isset( $req['scan_age'] ) ? (int) $req['scan_age'] : -1;
+		$max_age = 30 * DAY_IN_SECONDS;
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+			/**
+			 * How old a helper's scan may be to be booked at the moment it was
+			 * scanned (0.7.6); an older one is booked as now. At most 30 days.
+			 *
+			 * @param int $seconds Default 3 days.
+			 */
+			$max_age = min( $max_age, max( 0, (int) apply_filters( 'rtfs_helper_scan_age_max', 3 * DAY_IN_SECONDS ) ) );
+		}
+		$scanned_at = $age >= 0 && $age <= $max_age ? time() - $age : null;
+		return self::respond( rtfs_sell( $id, (string) $req['scan_id'], $scanned_at ) );
 	}
 
 	public static function undo( WP_REST_Request $req ) {
@@ -331,12 +407,13 @@ final class RTFS_Rest {
 
 	/** Streams the PDF itself: the REST server would JSON-encode it otherwise. */
 	public static function stickers_pdf( WP_REST_Request $req ) {
-		$ids = array_slice( array_unique( array_map( 'intval', explode( ',', (string) $req['ids'] ) ) ), 0, self::MAX_STICKER );
-		$out = self::sticker_rows( $ids );
-		if ( array() === $out ) {
-			return new WP_Error( 'not_found', __( 'None of these products exist.', 'recordtoko' ), array( 'status' => 404 ) );
+		$out = self::pdf_rows( $req );
+		if ( $out instanceof WP_Error ) {
+			return $out;
 		}
 		$pdf = StickerPdf::render( $out );
+		// These stickers carry the shop's current address: the app keeps it, also after a move (0.7.6).
+		RTFS_App::remember_home();
 		nocache_headers();
 		header( 'Content-Type: application/pdf' );
 		header( 'Content-Disposition: inline; filename="qr-stickers.pdf"' );
@@ -344,6 +421,62 @@ final class RTFS_Rest {
 		header( 'X-Robots-Tag: noindex' );
 		echo $pdf; // phpcs:ignore WordPress.Security.EscapeOutput -- binary PDF.
 		exit;
+	}
+
+	/**
+	 * The stickers of a stickers.pdf request, one PDF page each, in order.
+	 * Without repeats (as before 0.7.6): each id once, the first MAX_STICKER,
+	 * ids that are gone or that the user may not use left out. With repeats
+	 * (0.7.6, the app's numbered print job): the list as given, order and
+	 * repeats kept, so page k is the job's sticker k. A page left out would
+	 * shift every number after it, so then nothing is left out: more than
+	 * MAX_STICKER is a 400, and ids that cannot be printed are a 409 that
+	 * names them, for the app to take out of the job.
+	 *
+	 * @return array|WP_Error
+	 */
+	public static function pdf_rows( WP_REST_Request $req ) {
+		$ids = array_map( 'intval', explode( ',', (string) $req['ids'] ) );
+		if ( empty( $req['repeats'] ) ) {
+			$out = self::sticker_rows( array_slice( array_values( array_unique( $ids ) ), 0, self::MAX_STICKER ) );
+			if ( array() === $out ) {
+				return new WP_Error( 'not_found', __( 'None of these products exist.', 'recordtoko' ), array( 'status' => 404 ) );
+			}
+			return $out;
+		}
+		if ( count( $ids ) > self::MAX_STICKER ) {
+			return new WP_Error(
+				'rtfs_too_many',
+				/* translators: %d: maximum number of stickers per PDF */
+				sprintf( __( 'At most %d stickers at a time.', 'recordtoko' ), self::MAX_STICKER ),
+				array( 'status' => 400 )
+			);
+		}
+		$rows    = array();
+		$missing = array();
+		foreach ( array_values( array_unique( $ids ) ) as $id ) {
+			$row = self::sticker_rows( array( $id ) ); // once per record, however many copies
+			if ( array() === $row ) {
+				$missing[] = $id;
+			} else {
+				$rows[ $id ] = $row[0];
+			}
+		}
+		if ( array() !== $missing ) {
+			return new WP_Error(
+				'rtfs_gone',
+				__( 'Some of these records are no longer in the shop.', 'recordtoko' ),
+				array(
+					'status' => 409,
+					'ids'    => $missing,
+				)
+			);
+		}
+		$out = array();
+		foreach ( $ids as $id ) {
+			$out[] = $rows[ $id ];
+		}
+		return $out;
 	}
 
 	/**
@@ -391,6 +524,24 @@ final class RTFS_Rest {
 				'printed' => $now,
 			)
 		);
+	}
+
+	/**
+	 * "No sticker after all": takes the print date and the printed price away,
+	 * as if the sticker was never marked as printed, so the record is back
+	 * under "Only without a sticker". The same products as printing.
+	 */
+	public static function stickers_unprinted( WP_REST_Request $req ) {
+		$done = array();
+		foreach ( array_unique( array_map( 'intval', (array) $req['ids'] ) ) as $id ) {
+			if ( self::may_use( RTFS_Products::get( $id ) ) ) {
+				// Plain post meta, as when it was marked: no product save.
+				delete_post_meta( $id, RTFS_Products::STICKER_META );
+				delete_post_meta( $id, RTFS_Products::STICKER_PRICE_META );
+				$done[] = $id;
+			}
+		}
+		return rest_ensure_response( array( 'ids' => $done ) );
 	}
 
 	/** Fresh REST nonce for an app that sat offline for hours (GET, logged-in only). */

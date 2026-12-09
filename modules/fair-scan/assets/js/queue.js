@@ -8,8 +8,11 @@
  *
  * Item: { id: 'sell:<scanId>' | 'undo:<scanId>', type, scanId, productId?, code?,
  *         saleId, seq, createdAt, status: 'pending'|'done'|'failed',
- *         result?, response?, summary? }
- * An undo carries the scanId of the sell it reverses.
+ *         result?, response?, summary?, attention? }
+ * An undo carries the scanId of the sell it reverses. attention (0.7.6): a
+ * sale the shop answered with "not sold" (already offline, made to order,
+ * not found) while the record was handed over; it stays in sight until the
+ * seller has seen it (acknowledge()).
  */
 
 import { codeToId } from './scan-parse.js';
@@ -36,6 +39,20 @@ export function memoryStore() {
 }
 
 const bySeq = (a, b) => a.seq - b.seq;
+
+/**
+ * What the shop gets for an item. A sale also says how many seconds ago it
+ * was scanned (0.7.6), measured on this phone's clock at both ends, so a
+ * wrong phone clock does not matter: a scan that waited for a connection is
+ * booked in the mode (Fair or Shop) the shop was in at that moment.
+ */
+export function requestBody(item, now = Date.now()) {
+  const body = { id: item.productId, scan_id: item.scanId };
+  if (item.type !== 'sell') return body;
+  if (item.code) body.code = item.code;
+  if (Number.isFinite(item.createdAt)) body.scan_age = Math.max(0, Math.floor((now - item.createdAt) / 1000));
+  return body;
+}
 
 export function createQueue(store, { now = () => Date.now() } = {}) {
   let running = null;
@@ -87,11 +104,13 @@ export function createQueue(store, { now = () => Date.now() } = {}) {
     }
     running = (async () => {
       let res;
+      const notSold = [];
       do {
         again = false;
         res = await run(send, refreshNonce);
+        notSold.push(...res.notSold);
       } while (again && !res.stopped);
-      return res;
+      return { ...res, notSold };
     })().finally(() => { running = null; });
     return running;
   }
@@ -109,7 +128,9 @@ export function createQueue(store, { now = () => Date.now() } = {}) {
     const blocked = new Set();
     const suspects = [];
     let last500 = false;
-    const stop = (needsLogin = false) => ({ processed, stopped: true, needsLogin });
+    // Sales the shop did not book: the record was handed over all the same (0.7.6).
+    const notSold = [];
+    const stop = (needsLogin = false) => ({ processed, stopped: true, needsLogin, notSold });
     const sendable = async () => (await pending()).filter((i) => !held.has(i.id));
     // Loop until nothing is pending: scans queued while we send go out too.
     for (let batch = await sendable(); batch.length; batch = await sendable()) {
@@ -150,13 +171,18 @@ export function createQueue(store, { now = () => Date.now() } = {}) {
         if (done && !(KNOWN[item.type] && KNOWN[item.type].has(body.result))) {
           return stop();
         }
-        await store.put({
+        const stored = {
           ...item,
           status: done ? 'done' : 'failed',
           result: done ? body.result : undefined,
           response: { status: res.status, body },
           summary: body.summary || item.summary,
-        });
+        };
+        if (done && item.type === 'sell' && NOT_SOLD.has(body.result)) {
+          stored.attention = true;
+          notSold.push(stored);
+        }
+        await store.put(stored);
         processed++;
       }
     }
@@ -170,7 +196,7 @@ export function createQueue(store, { now = () => Date.now() } = {}) {
         response: failed ? { status: res.status, body: res.body && typeof res.body === 'object' ? res.body : {} } : item.response,
       });
     }
-    return { processed, stopped: false, needsLogin: false };
+    return { processed, stopped: false, needsLogin: false, notSold };
   }
 
   function undoable(sell, items) {
@@ -221,15 +247,28 @@ export function createQueue(store, { now = () => Date.now() } = {}) {
     return true;
   }
 
-  /** Forget finished items older than maxAgeMs; pending ones always stay. */
+  /** The seller has seen a sale the shop did not book (attention). */
+  async function acknowledge(id) {
+    const item = (await all()).find((i) => i.id === id);
+    if (!item || !item.attention) return false;
+    await store.put({ ...item, attention: false });
+    return true;
+  }
+
+  /** Forget finished items older than maxAgeMs; pending ones, and ones not seen yet, always stay. */
   async function prune(maxAgeMs) {
     const cutoff = now() - maxAgeMs;
     for (const i of await all()) {
-      if (i.status !== 'pending' && i.createdAt < cutoff) await store.delete(i.id);
+      if (i.status !== 'pending' && !i.attention && i.createdAt < cutoff) await store.delete(i.id);
     }
   }
 
-  return { enqueue, all, pending, failed, replay, retry, undoItem, undoSale, prune };
+  return { enqueue, all, pending, failed, replay, retry, undoItem, undoSale, acknowledge, prune };
+}
+
+/** How many sales the shop did not book that the seller has not seen yet. */
+export function needsAttention(items) {
+  return items.filter((i) => i.type === 'sell' && i.attention === true).length;
 }
 
 /** Sales ("koop"), newest first; items inside in scan order. */
@@ -282,6 +321,6 @@ export function saleView(items) {
     else if (sell.status === 'failed') state = 'failed';
     else if (NOT_SOLD.has(sell.result)) state = 'not_sold';
     else state = undo && undo.status === 'failed' ? 'undo_failed' : 'sold';
-    return { sell, undo, state };
+    return { sell, undo, state, attention: state === 'not_sold' && sell.attention === true };
   });
 }

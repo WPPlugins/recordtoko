@@ -15,6 +15,8 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *    already knows: archived links of every product (trash included), links
  *    of trashed products, and every listing created from the shop (a record
  *    listed from the shop whose product is gone was deleted on purpose).
+ *    Listings whose external_id names a shop product that does not know
+ *    them are added to it as they are found (0.7.6, claimed_by_products()).
  *  - the retry list: listings a manual import failed on. The import raised
  *    the high-water mark over them, so they are named explicitly.
  *  - the run itself, right after the daily reconcile, on the listings the
@@ -41,6 +43,10 @@ class RecordToko_Auto_Import {
     const LOCK = 'recordtoko_auto_import_lock';
     /** Seconds after which a lock counts as left behind by a run that died. */
     const LOCK_TTL = 1800;
+    /** Records removed from the shop while Discogs may still offer them, for the next admin page (0.7.6). */
+    const REMOVED_NOTICE = 'recordtoko_removed_for_sale';
+    /** Names that notice lists; the rest is counted. */
+    const NOTICE_NAMES = 5;
 
     /** @var string this request's lock, '' when it holds none */
     private static $lock_token = '';
@@ -48,6 +54,8 @@ class RecordToko_Auto_Import {
     public static function init(): void {
         add_action( 'wp_trash_post', array( __CLASS__, 'on_product_removed' ) );
         add_action( 'before_delete_post', array( __CLASS__, 'on_product_removed' ) );
+        add_action( 'admin_notices', array( __CLASS__, 'render_removed_notice' ) );
+        add_action( 'untrashed_post', array( __CLASS__, 'on_product_restored' ) );
     }
 
     /** Highest listing id an import has covered; computed from the shop the first time. */
@@ -180,6 +188,7 @@ class RecordToko_Auto_Import {
             // may have left the shop with fewer sales open, the earlier ones are still sold.
             $open[ $current ] = max( (int) ( $open[ $current ] ?? 0 ), (int) get_post_meta( $post_id, '_recordtoko_pending', true ) );
             update_option( self::REMOVED_OPEN, array_slice( $open, -self::SKIP_CAP, null, true ), false );
+            self::note_still_offered( $post_id, $current );
         }
         $skip = self::skip_list();
         if ( empty( $ids ) || array() === array_diff( $ids, $skip ) ) {
@@ -187,6 +196,112 @@ class RecordToko_Auto_Import {
         }
         $skip = array_values( array_unique( array_merge( $skip, $ids ) ) );
         update_option( self::SKIP, array_slice( $skip, -self::SKIP_CAP ), false );
+    }
+
+    /**
+     * A linked record leaves the shop (bin or delete) while its Discogs
+     * listing may still offer it (0.7.6, gap2.4-2). Removing a product is no
+     * sale and Discogs is left as it is, as before; but the activity log on
+     * the Sync tab names the listing and the next admin page says it once, so
+     * a record that is gone is not sold there by surprise. Left out: a
+     * product deleted from the bin (named when it went in), a record kept off
+     * Discogs, a listing that is still a Draft, and a record the shop already
+     * sold out (its listing went offline then).
+     */
+    private static function note_still_offered( int $post_id, int $listing_id ): void {
+        if ( 'trash' === get_post_status( $post_id )
+            || '0' === (string) get_post_meta( $post_id, '_recordtoko_sync_to_discogs', true )
+            || 'draft' === (string) get_post_meta( $post_id, '_recordtoko_listing_status', true ) ) {
+            return;
+        }
+        $product = wc_get_product( $post_id );
+        if ( ! $product ) {
+            return;
+        }
+        // Shop sales not yet reflected on Discogs are copies Discogs still offers.
+        $open = max( 0, (int) get_post_meta( $post_id, '_recordtoko_pending', true ) );
+        if ( $product->managing_stock() ) {
+            $copies = max( 0, (int) $product->get_stock_quantity() ) + $open;
+        } else {
+            $copies = 'outofstock' === $product->get_stock_status() ? $open : max( 1, $open );
+        }
+        if ( $copies < 1 ) {
+            return;
+        }
+        $name = (string) $product->get_name();
+        recordtoko_container()['logger']->log( 'RTK-' . $listing_id, 'sync-attention', sprintf(
+            '"%s" (product %d) was removed from the shop while Discogs listing %d may still offer %d %s — removing a product is no sale and does not change Discogs: if the record is gone, take the listing offline on Discogs',
+            $name,
+            $post_id,
+            $listing_id,
+            $copies,
+            1 === $copies ? 'copy' : 'copies'
+        ) );
+        $notice = (array) get_option( self::REMOVED_NOTICE, array() );
+        $names  = array_values( (array) ( $notice['names'] ?? array() ) );
+        if ( count( $names ) < self::NOTICE_NAMES ) {
+            $names[] = $name;
+        }
+        update_option( self::REMOVED_NOTICE, array( 'count' => (int) ( $notice['count'] ?? 0 ) + 1, 'names' => $names ), false );
+    }
+
+    /** The notice note_still_offered() leaves for the next admin page; shown once. */
+    public static function render_removed_notice(): void {
+        if ( ! current_user_can( 'manage_woocommerce' ) ) {
+            return;
+        }
+        $notice = (array) get_option( self::REMOVED_NOTICE, array() );
+        $count  = (int) ( $notice['count'] ?? 0 );
+        if ( $count < 1 ) {
+            return;
+        }
+        delete_option( self::REMOVED_NOTICE );
+        $names = array_map( 'strval', array_values( (array) ( $notice['names'] ?? array() ) ) );
+        $list  = implode( ', ', $names );
+        if ( $count > count( $names ) ) {
+            /* translators: 1: names of removed records, 2: number of further removed records */
+            $list = sprintf( __( '%1$s and %2$d more', 'recordtoko' ), $list, $count - count( $names ) );
+        }
+        $text = sprintf(
+            /* translators: 1: number of records removed from the shop, 2: their names */
+            _n(
+                'RecordToko: %1$d record removed from the shop may still be for sale on Discogs: %2$s. Removing a product is no sale and does not change Discogs. If the record is gone, take its listing offline there. The Sync tab log names the listing.',
+                'RecordToko: %1$d records removed from the shop may still be for sale on Discogs: %2$s. Removing a product is no sale and does not change Discogs. If a record is gone, take its listing offline there. The Sync tab log names the listings.',
+                $count,
+                'recordtoko'
+            ),
+            $count,
+            $list
+        );
+        printf( '<div class="notice notice-warning"><p>%s</p></div>', esc_html( $text ) );
+    }
+
+    /**
+     * A product is restored from the trash (0.7.6): takes back what the trash
+     * wrote for its current link. The record carries the link and its open
+     * shop sales again, so the listing is no longer kept out of the import,
+     * and the open sales are not remembered for an import that would subtract
+     * them long after they were settled. Archived links stay on the skip list
+     * (skip_set() adds them anyway).
+     */
+    public static function on_product_restored( $post_id ): void {
+        $post_id = (int) $post_id;
+        if ( 'product' !== get_post_type( $post_id ) ) {
+            return;
+        }
+        $current = (int) get_post_meta( $post_id, '_recordtoko_listing_id', true );
+        if ( $current <= 0 ) {
+            return;
+        }
+        $open = (array) get_option( self::REMOVED_OPEN, array() );
+        if ( array_key_exists( $current, $open ) ) {
+            unset( $open[ $current ] );
+            update_option( self::REMOVED_OPEN, $open, false );
+        }
+        $skip = self::skip_list();
+        if ( in_array( $current, $skip, true ) ) {
+            update_option( self::SKIP, array_values( array_diff( $skip, array( $current ) ) ), false );
+        }
     }
 
     /**
@@ -213,6 +328,7 @@ class RecordToko_Auto_Import {
                 'retry'         => self::retry_list(),
                 'failed_before' => array_keys( $failures ),
                 'seller'        => $seller,
+                'claimed'       => array( __CLASS__, 'claimed_by_products' ),
             ) );
             // A retry is settled once a product knows the listing; a listing the inventory
             // happened to miss today stays on the list.
@@ -296,6 +412,7 @@ class RecordToko_Auto_Import {
                 'seller'        => $username,
                 'cap'           => \RecordToko\NewListingImporter::QUICK_CAP,
                 'quick'         => true,
+                'claimed'       => array( __CLASS__, 'claimed_by_products' ),
             ) );
             if ( 0 === (int) $sum['candidates'] ) {
                 return; // all on the full skip list: nothing to report
@@ -312,6 +429,52 @@ class RecordToko_Auto_Import {
         } finally {
             self::unlock();
         }
+    }
+
+    /**
+     * Of these new listings, the ones a shop product claims (0.7.6, gap2.2-4):
+     * a listing made from the shop carries the product id as its external_id.
+     * When that product does not know the listing (a database restored to a
+     * point before the listing was made, say), adding the listing would offer
+     * the one copy twice. A product of another release does not claim it: the
+     * seller's own numbering on Discogs can match a product id by chance. That
+     * chance match is only ruled out when the product has a release id: a
+     * product without one (merchandise, a record whose release was chosen
+     * after the backup) claims any listing whose reference equals its id.
+     * Held listings go on the stored skip list, so they are named only once;
+     * NewListingImporter names them in the log. The manual import on the
+     * Import tab does not look at that list, so the seller can still add a
+     * listing held by chance there.
+     *
+     * @param array<int,array> $listings raw inventory listings
+     * @return array<int,string> listing id → the claiming product, for the log
+     */
+    public static function claimed_by_products( array $listings ): array {
+        $held = array();
+        foreach ( $listings as $listing ) {
+            $id  = (int) ( $listing['id'] ?? 0 );
+            $ref = $listing['external_id'] ?? '';
+            if ( $id <= 0 || ! is_scalar( $ref ) || ! preg_match( '/^\d{1,19}$/', trim( (string) $ref ) ) ) {
+                continue;
+            }
+            $product_id = (int) trim( (string) $ref );
+            if ( $product_id <= 0 || 'product' !== get_post_type( $product_id ) ) {
+                continue;
+            }
+            $release = (int) get_post_meta( $product_id, '_recordtoko_release_id', true );
+            if ( $release > 0 && $release !== (int) ( $listing['release']['id'] ?? 0 ) ) {
+                continue;
+            }
+            $product     = wc_get_product( $product_id );
+            $held[ $id ] = $product
+                ? sprintf( '"%s" (product %d)', (string) $product->get_name(), $product_id )
+                : sprintf( 'product %d', $product_id );
+        }
+        if ( array() !== $held ) {
+            $skip = array_values( array_unique( array_merge( self::skip_list(), array_keys( $held ) ) ) );
+            update_option( self::SKIP, array_slice( $skip, -self::SKIP_CAP ), false );
+        }
+        return $held;
     }
 
     /**

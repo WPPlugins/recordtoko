@@ -24,6 +24,8 @@ class RecordToko_Fair_Scan_Module {
     const STANDALONE = 'recordtoko-fairscan/recordtoko-fairscan.php';
     /** '1' once the module has been switched on: from then on /Q/ always works. */
     const USED = 'recordtoko_fair_scan_used';
+    /** WP-cron event (daily, 0.7.6): scans older than 30 days leave the scan log. */
+    const PRUNE_HOOK = 'rtfs_prune_scan_log';
 
     /** Set when the module was switched on but the separate plugin is active. */
     private static $blocked = false;
@@ -36,6 +38,8 @@ class RecordToko_Fair_Scan_Module {
         // so the separate plugin's constants exist when it is active.
         add_action( 'plugins_loaded', array( __CLASS__, 'load' ), 15 );
         add_action( 'admin_notices', array( __CLASS__, 'notice_standalone' ) );
+        add_action( 'init', array( __CLASS__, 'schedule_prune' ) );
+        add_action( self::PRUNE_HOOK, array( __CLASS__, 'prune_scan_log' ) );
     }
 
     public static function enabled(): bool {
@@ -75,6 +79,35 @@ class RecordToko_Fair_Scan_Module {
         require_once self::dir() . '/includes/class-rtfs-products.php';
         require_once self::dir() . '/includes/class-rtfs-routes.php';
         RTFS_Routes::init_qr_only();
+    }
+
+    /**
+     * Plans the daily clean-up of the scan log once the module has been on.
+     * It keeps running while the module is off again: the log names the
+     * staff account behind each sale, and the privacy text says 30 days.
+     * While the separate plugin runs, the log is that plugin's own.
+     */
+    public static function schedule_prune(): void {
+        if ( self::$standalone ) {
+            return;
+        }
+        if ( ! self::enabled() && '1' !== (string) get_option( self::USED, '0' ) ) {
+            return;
+        }
+        if ( false === wp_next_scheduled( self::PRUNE_HOOK ) ) {
+            wp_schedule_event( time() + HOUR_IN_SECONDS, 'daily', self::PRUNE_HOOK );
+        }
+    }
+
+    /** The daily job: also runs with the module off (QR-only), so it loads the sales code itself. */
+    public static function prune_scan_log(): void {
+        if ( self::$standalone ) {
+            return;
+        }
+        if ( ! class_exists( 'RTFS_Sales', false ) ) {
+            require_once self::dir() . '/includes/class-rtfs-sales.php';
+        }
+        RTFS_Sales::prune_log();
     }
 
     /**

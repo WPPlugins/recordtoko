@@ -100,9 +100,20 @@ class RecordToko_Vat_Tab {
             wp_die( esc_html__( 'You do not have permission to do this.', 'recordtoko' ) );
         }
 
+        // The carryover is the result of one month and only counts for the month after it.
+        $month = isset( $_POST['recordtoko_vat_carryover_month'] ) ? sanitize_text_field( wp_unslash( $_POST['recordtoko_vat_carryover_month'] ) ) : '';
+        if ( ! preg_match( '/^\d{4}-(0[1-9]|1[0-2])$/', $month ) ) {
+            return array( array( 'type' => 'error', 'message' => __( 'Invalid report month: the carryover was not saved.', 'recordtoko' ) ) );
+        }
         $value = isset( $_POST['recordtoko_vat_carryover_value'] ) ? (float) $_POST['recordtoko_vat_carryover_value'] : 0.0;
         $value = max( 0.0, $value );
-        update_option( 'recordtoko_margin_carryover', $value );
+        update_option(
+            'recordtoko_margin_carryover',
+            array(
+                'from'   => $month,
+                'amount' => $value,
+            )
+        );
 
         return array(
             array(
@@ -164,26 +175,63 @@ class RecordToko_Vat_Tab {
         // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- streaming a CSV download to php://output.
         $out = fopen( 'php://output', 'w' );
         fputcsv( $out, array( 'order', 'date', 'sku', 'item', 'sale', 'cost', 'margin' ), ',', '"', '' );
-        foreach ( $report['rows'] as $row ) {
-            fputcsv(
-                $out,
-                array(
-                    self::csv_guard( (string) $row['order'] ),
-                    self::csv_guard( (string) $row['date'] ),
-                    self::csv_guard( (string) $row['sku'] ),
-                    self::csv_guard( (string) $row['item'] ),
-                    number_format( $row['sale'], 2, '.', '' ),
-                    null === $row['cost'] ? '' : number_format( $row['cost'], 2, '.', '' ),
-                    null === $row['cost'] ? '' : number_format( $row['sale'] - $row['cost'], 2, '.', '' ),
-                ),
-                ',',
-                '"',
-                ''
-            );
+        foreach ( self::csv_rows( $report ) as $row ) {
+            fputcsv( $out, $row, ',', '"', '' );
         }
         // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
         fclose( $out );
         exit;
+    }
+
+    /**
+     * The CSV rows of a report (after the header): one per margin row, then a
+     * marker row for each order the page names as left out or changed later,
+     * with the order number and the reason in the item column (amounts empty),
+     * so the file on its own does not look complete when it is not.
+     *
+     * @param array $report As collect_report() returns it.
+     * @return array<int,array<int,string>>
+     */
+    private static function csv_rows( array $report ): array {
+        $out = array();
+        foreach ( $report['rows'] as $row ) {
+            $out[] = array(
+                self::csv_guard( (string) $row['order'] ),
+                self::csv_guard( (string) $row['date'] ),
+                self::csv_guard( (string) $row['sku'] ),
+                self::csv_guard( (string) $row['item'] ),
+                number_format( $row['sale'], 2, '.', '' ),
+                null === $row['cost'] ? '' : number_format( $row['cost'], 2, '.', '' ),
+                null === $row['cost'] ? '' : number_format( $row['sale'] - $row['cost'], 2, '.', '' ),
+            );
+        }
+
+        $markers = array();
+        if ( ! empty( $report['truncated'] ) ) {
+            $markers[] = array(
+                '',
+                sprintf(
+                    /* translators: %d: maximum number of orders the report can process */
+                    __( 'Incomplete: more than %d orders in this period, the report was truncated.', 'recordtoko' ),
+                    (int) self::REPORT_CAP
+                ),
+            );
+        }
+        $groups = array(
+            'unknown'   => __( 'Not checked: product deleted permanently. If it was a margin sale, add it yourself.', 'recordtoko' ),
+            'foreign'   => __( 'Not included: order in another currency. Add it yourself, in your shop currency.', 'recordtoko' ),
+            'later'     => __( 'Refunded after this period: the refund is already taken off here.', 'recordtoko' ),
+            'cancelled' => __( 'Not included: cancelled after this period.', 'recordtoko' ),
+        );
+        foreach ( $groups as $key => $reason ) {
+            foreach ( array_unique( (array) ( $report[ $key ] ?? array() ) ) as $order ) {
+                $markers[] = array( (string) $order, $reason );
+            }
+        }
+        foreach ( $markers as $marker ) {
+            $out[] = array( self::csv_guard( $marker[0] ), '', '', self::csv_guard( $marker[1] ), '', '', '' );
+        }
+        return $out;
     }
 
     /** The sanitized month ('YYYY-MM') posted with the CSV-export form, or ''. */
@@ -213,34 +261,43 @@ class RecordToko_Vat_Tab {
 
     /**
      * Collects the margin rows for one calendar month ('YYYY-MM') from paid
-     * orders (processing/completed, queried on date_created within the
-     * month — the pragmatic stand-in for date_paid, which can be empty).
-     * Hard-capped at REPORT_CAP orders.
+     * orders (processing/completed) paid in the month; an order without a
+     * payment date counts in the month it was created. Hard-capped at
+     * REPORT_CAP orders. Refunds are taken off the order's own month, also
+     * when they were made later; 'later' names the orders with margin sales
+     * refunded after the month (also fully refunded ones, which have no row).
+     * 'cancelled': the paid orders with margin sales cancelled after the month
+     * (no refund, so no longer in the report at all).
      *
-     * @return array{rows:array<int,array{order:string,date:string,sku:string,item:string,sale:float,cost:float|null}>,orders:int,truncated:bool}
+     * 'live': lines from orders saved before the order line recorded its
+     * margin status and purchase price (they follow the product as it is now).
+     * 'unknown': per line that could not be checked (its product was deleted),
+     * the order number. 'shipping': shipping charged on the orders with margin
+     * sales, after refunds; not part of any row.
+     *
+     * @return array{rows:array<int,array{order:string,date:string,sku:string,item:string,sale:float,cost:float|null}>,orders:int,truncated:bool,live:int,unknown:array<int,string>,shipping:float,later:array<int,string>,foreign:array<int,string>,cancelled:array<int,string>}
      */
     private static function collect_report( string $month ): array {
         $start = $month . '-01';
         $end   = gmdate( 'Y-m-t', (int) strtotime( $month . '-15 12:00:00' ) );
 
-        // 'type' => 'shop_order': refunds carry status completed too, and are not orders.
-        $orders = wc_get_orders(
-            array(
-                'type'         => 'shop_order',
-                'status'       => array( 'processing', 'completed' ),
-                'date_created' => $start . '...' . $end,
-                'limit'        => self::REPORT_CAP + 1,
-            )
-        );
-        $orders = is_array( $orders ) ? $orders : array();
+        $selection = self::paid_orders( $start, $end, self::REPORT_CAP );
+        $orders    = $selection['orders'];
+        $truncated = $selection['truncated'];
 
-        $truncated = count( $orders ) > self::REPORT_CAP;
-        if ( $truncated ) {
-            $orders = array_slice( $orders, 0, self::REPORT_CAP );
-        }
-
-        $rows = array();
+        $rows     = array();
+        $live     = 0;
+        $unknown  = array();
+        $shipping = 0.0;
+        $later    = array();
+        $foreign  = array();
         foreach ( $orders as $order ) {
+            // Amounts in another currency cannot be added to the shop's own, nor set
+            // against purchase prices in it: left out and named on the page.
+            if ( self::foreign_currency( $order ) ) {
+                $foreign[] = (string) $order->get_order_number();
+                continue;
+            }
             $paid    = $order->get_date_paid();
             $created = $order->get_date_created();
             $date    = $paid ? $paid->date( 'Y-m-d' ) : ( $created ? $created->date( 'Y-m-d' ) : '' );
@@ -249,8 +306,9 @@ class RecordToko_Vat_Tab {
             // records, shipping or fees) is spread over the record lines still sold, in
             // proportion to what is left of each. Shipping and fee refunds are tied to
             // their own lines and never touch the records.
-            $line_level = 0.0;
-            $remaining  = array();
+            $line_level     = 0.0;
+            $remaining      = array();
+            $order_shipping = 0.0;
             foreach ( array( 'line_item', 'shipping', 'fee' ) as $type ) {
                 foreach ( $order->get_items( $type ) as $line ) {
                     $refund = (float) $order->get_total_refunded_for_item( (int) $line->get_id(), $type );
@@ -260,20 +318,26 @@ class RecordToko_Vat_Tab {
                     $line_level += $refund;
                     if ( 'line_item' === $type ) {
                         $remaining[ (int) $line->get_id() ] = max( 0.0, (float) $line->get_total() + (float) $line->get_total_tax() - $refund );
+                    } elseif ( 'shipping' === $type ) {
+                        $order_shipping += max( 0.0, (float) $line->get_total() + (float) $line->get_total_tax() - $refund );
                     }
                 }
             }
             $gross       = array_sum( $remaining );
             $order_level = max( 0.0, (float) $order->get_total_refunded() - $line_level );
 
+            $order_rows   = 0;
+            $margin_lines = 0;
             foreach ( $order->get_items( 'line_item' ) as $item ) {
-                $product = is_callable( array( $item, 'get_product' ) ) ? $item->get_product() : null;
-                if ( ! $product ) {
+                $line = self::margin_line( $item );
+                if ( null === $line ) {
                     continue;
                 }
-                if ( ! RecordToko_Vat::is_margin_product( $product ) ) {
+                if ( $line['unknown'] ) {
+                    $unknown[] = (string) $order->get_order_number();
                     continue;
                 }
+                $margin_lines++;
 
                 // Refunds on this line lower both what was sold and what it cost:
                 // a copy that came back is no margin sale.
@@ -291,9 +355,13 @@ class RecordToko_Vat_Tab {
                 if ( 0 === $qty && $sale <= 0.0 ) {
                     continue; // fully refunded
                 }
+                if ( $line['live'] ) {
+                    $live++;
+                }
+                $order_rows++;
                 // Copies that came back are in stock again: they carry no cost here. What the
                 // shop kept of a returned copy (a fee) is shown without a cost basis.
-                $cost = RecordToko_Vat::get_cost( $product );
+                $cost = $line['cost'];
                 if ( null !== $cost ) {
                     $cost = round( $cost * $qty, 2 );
                 }
@@ -301,11 +369,46 @@ class RecordToko_Vat_Tab {
                 $rows[] = array(
                     'order' => (string) $order->get_order_number(),
                     'date'  => $date,
-                    'sku'   => (string) $product->get_sku(),
+                    'sku'   => $line['sku'],
                     'item'  => (string) $item->get_name(),
                     'sale'  => round( $sale, 2 ),
                     'cost'  => $cost,
                 );
+            }
+            // Shipping charged on an order with margin sales is shown apart; it is not in the margin.
+            if ( $order_rows > 0 ) {
+                $shipping += $order_shipping;
+            }
+            if ( $margin_lines > 0 && self::refunded_after( $order, $end ) ) {
+                $later[] = (string) $order->get_order_number();
+            }
+        }
+
+        // A fully refunded order is not in the report at all; if the refund came after
+        // the period, the period no longer matches a report made before it: name it.
+        $refunded = self::paid_orders( $start, $end, self::REPORT_CAP, array( 'refunded' ) );
+        foreach ( $refunded['orders'] as $order ) {
+            if ( self::foreign_currency( $order ) || ! self::refunded_after( $order, $end ) ) {
+                continue;
+            }
+            if ( self::has_margin_line( $order ) ) {
+                $later[] = (string) $order->get_order_number();
+            }
+        }
+
+        // A paid order cancelled after the period (the money returned outside
+        // WooCommerce, no refund) is not in the report any more either: name it.
+        // An order never paid (a payment given up, cancelled by WooCommerce) was
+        // never in the report, and is not named.
+        $cancelled = array();
+        $gone      = self::paid_orders( $start, $end, self::REPORT_CAP, array( 'cancelled' ) );
+        foreach ( $gone['orders'] as $order ) {
+            $modified = $order->get_date_modified();
+            if ( ! $order->get_date_paid() || ! $modified || $modified->date( 'Y-m-d' ) <= $end || self::foreign_currency( $order ) ) {
+                continue;
+            }
+            if ( self::has_margin_line( $order ) ) {
+                $cancelled[] = (string) $order->get_order_number();
             }
         }
 
@@ -313,6 +416,160 @@ class RecordToko_Vat_Tab {
             'rows'      => $rows,
             'orders'    => count( $orders ),
             'truncated' => $truncated,
+            'live'      => $live,
+            'unknown'   => $unknown,
+            'shipping'  => round( $shipping, 2 ),
+            'later'     => $later,
+            'foreign'   => $foreign,
+            'cancelled' => $cancelled,
+        );
+    }
+
+    /** Whether the order has a line that is a margin sale (one that could be checked). */
+    private static function has_margin_line( $order ): bool {
+        foreach ( $order->get_items( 'line_item' ) as $item ) {
+            $line = self::margin_line( $item );
+            if ( null !== $line && ! $line['unknown'] ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether the order is in another currency than the shop's own. */
+    private static function foreign_currency( $order ): bool {
+        if ( ! function_exists( 'get_woocommerce_currency' ) || ! is_callable( array( $order, 'get_currency' ) ) ) {
+            return false;
+        }
+        $currency = strtoupper( (string) $order->get_currency() );
+        return '' !== $currency && strtoupper( (string) get_woocommerce_currency() ) !== $currency;
+    }
+
+    /**
+     * Paid orders of a period (dates 'Y-m-d', inclusive), by the date they were
+     * paid; an order without a payment date counts by the date it was created.
+     * At most $cap orders.
+     *
+     * @param array<int,string> $statuses
+     * @return array{orders:array<int,WC_Order>,truncated:bool}
+     */
+    private static function paid_orders( string $start, string $end, int $cap, array $statuses = array( 'processing', 'completed' ) ): array {
+        $range = $start . '...' . $end;
+        $found = array();
+
+        // 'type' => 'shop_order': refunds carry status completed too, and are not orders.
+        $paid = wc_get_orders(
+            array(
+                'type'      => 'shop_order',
+                'status'    => $statuses,
+                'date_paid' => $range,
+                'limit'     => $cap + 1,
+            )
+        );
+        foreach ( is_array( $paid ) ? $paid : array() as $order ) {
+            $found[ (int) $order->get_id() ] = $order;
+        }
+
+        // Orders created in the period that were not found above: only those without
+        // a payment date belong here (the others were paid in another period).
+        $created = wc_get_orders(
+            array(
+                'type'         => 'shop_order',
+                'status'       => $statuses,
+                'date_created' => $range,
+                'limit'        => -1,
+                'return'       => 'ids',
+            )
+        );
+        foreach ( is_array( $created ) ? $created : array() as $id ) {
+            if ( count( $found ) > $cap ) {
+                break;
+            }
+            if ( isset( $found[ (int) $id ] ) ) {
+                continue;
+            }
+            $order = wc_get_order( $id );
+            if ( $order && ! $order->get_date_paid() ) {
+                $found[ (int) $id ] = $order;
+            }
+        }
+
+        $orders    = array_values( $found );
+        $truncated = count( $orders ) > $cap;
+        if ( $truncated ) {
+            $orders = array_slice( $orders, 0, $cap );
+        }
+        return array(
+            'orders'    => $orders,
+            'truncated' => $truncated,
+        );
+    }
+
+    /** Whether any refund on the order was made after $end ('Y-m-d'). */
+    private static function refunded_after( $order, string $end ): bool {
+        if ( ! is_callable( array( $order, 'get_refunds' ) ) ) {
+            return false;
+        }
+        foreach ( (array) $order->get_refunds() as $refund ) {
+            $date = is_callable( array( $refund, 'get_date_created' ) ) ? $refund->get_date_created() : null;
+            if ( $date && $date->date( 'Y-m-d' ) > $end ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether an order line is a margin sale, with its purchase price per
+     * copy and SKU. A line saved since this was recorded keeps what it was
+     * sold with (RecordToko_Vat::ITEM_*): later edits of the product, its
+     * margin flag or the VAT mode do not change a past month. Only a purchase
+     * price that was unknown at the sale is read from the product now. Older
+     * lines follow the product as it is now ('live'). A line without that
+     * record whose product was deleted permanently cannot be checked:
+     * 'unknown' (only in margin mode).
+     *
+     * @param mixed $item
+     * @return array{cost:float|null,sku:string,live:bool,unknown:bool}|null Null: not a margin sale.
+     */
+    private static function margin_line( $item ): ?array {
+        $product   = is_callable( array( $item, 'get_product' ) ) ? $item->get_product() : null;
+        $treatment = is_callable( array( $item, 'get_meta' ) ) ? (string) $item->get_meta( RecordToko_Vat::ITEM_VAT ) : '';
+
+        if ( '' !== $treatment ) {
+            if ( 'margin' !== $treatment ) {
+                return null;
+            }
+            $cost = (string) $item->get_meta( RecordToko_Vat::ITEM_COST );
+            $sku  = (string) $item->get_meta( RecordToko_Vat::ITEM_SKU );
+            return array(
+                'cost'    => '' !== $cost ? (float) $cost : ( $product ? RecordToko_Vat::get_cost( $product ) : null ),
+                'sku'     => '' !== $sku ? $sku : ( $product ? (string) $product->get_sku() : '' ),
+                'live'    => false,
+                'unknown' => false,
+            );
+        }
+
+        if ( ! $product ) {
+            $settings = RecordToko_Vat::settings();
+            if ( 'margin' !== $settings['mode'] ) {
+                return null;
+            }
+            return array(
+                'cost'    => null,
+                'sku'     => '',
+                'live'    => true,
+                'unknown' => true,
+            );
+        }
+        if ( ! RecordToko_Vat::is_margin_product( $product ) ) {
+            return null;
+        }
+        return array(
+            'cost'    => RecordToko_Vat::get_cost( $product ),
+            'sku'     => (string) $product->get_sku(),
+            'live'    => true,
+            'unknown' => false,
         );
     }
 
@@ -412,9 +669,9 @@ class RecordToko_Vat_Tab {
                     <td>
                         <label for="recordtoko_vat_margin_default">
                             <input type="checkbox" id="recordtoko_vat_margin_default" name="recordtoko_vat_margin_default" value="1" <?php checked( $settings['margin_default'], '1' ); ?> />
-                            <?php esc_html_e( 'New imports are margin items by default', 'recordtoko' ); ?>
+                            <?php esc_html_e( 'Products without their own setting are margin items', 'recordtoko' ); ?>
                         </label>
-                        <p class="description"><?php esc_html_e( 'Products without an explicit margin flag follow this default. Turn the flag off on individual products bought with deductible VAT (e.g. new stock).', 'recordtoko' ); ?></p>
+                        <p class="description"><?php esc_html_e( 'This covers every product in the shop, not only imported records. Turn "Margin-scheme item" off on products bought with deductible VAT, such as new stock.', 'recordtoko' ); ?></p>
                     </td>
                 </tr>
                 <tr>
@@ -440,7 +697,7 @@ class RecordToko_Vat_Tab {
     /* -------------------- Block 2: margin report ----------------------- */
 
     private static function render_margin_report( array $settings ): void {
-        // phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only report parameters (month + carryover), no state change.
+        // phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only report parameters (month, carryover, purchases), no state change.
         $month = '';
         if ( isset( $_GET['recordtoko_vat_month'] ) ) {
             $candidate = sanitize_text_field( wp_unslash( $_GET['recordtoko_vat_month'] ) );
@@ -448,27 +705,46 @@ class RecordToko_Vat_Tab {
                 $month = $candidate;
             }
         }
-        $carryover = (float) get_option( 'recordtoko_margin_carryover', 0 );
+        $typed = null;
         if ( isset( $_GET['recordtoko_vat_carryover'] ) && is_string( $_GET['recordtoko_vat_carryover'] ) && '' !== $_GET['recordtoko_vat_carryover'] ) {
-            $carryover = max( 0.0, (float) sanitize_text_field( wp_unslash( $_GET['recordtoko_vat_carryover'] ) ) );
+            $typed = max( 0.0, (float) sanitize_text_field( wp_unslash( $_GET['recordtoko_vat_carryover'] ) ) );
+        }
+        // Global method only: the seller's own total of margin-goods purchases in the period.
+        $purchases = null;
+        if ( isset( $_GET['recordtoko_vat_purchases'] ) && is_string( $_GET['recordtoko_vat_purchases'] ) && '' !== $_GET['recordtoko_vat_purchases'] ) {
+            $purchases = max( 0.0, (float) sanitize_text_field( wp_unslash( $_GET['recordtoko_vat_purchases'] ) ) );
         }
         // phpcs:enable WordPress.Security.NonceVerification.Recommended
 
         $requested     = '' !== $month;
         $default_month = gmdate( 'Y-m', (int) strtotime( 'first day of previous month', (int) current_time( 'timestamp' ) ) );
+        // An empty field takes the carryover saved for the month right before the one asked
+        // for; so the field only shows what was typed, and never carries one month's value
+        // to another.
+        $saved     = self::saved_carryover( $requested ? $month : $default_month );
+        $carryover = null !== $typed ? $typed : $saved['amount'];
         ?>
         <hr />
         <h2><?php esc_html_e( 'Margin report', 'recordtoko' ); ?></h2>
-        <p class="description"><?php esc_html_e( 'A filing aid for your VAT return — not invoice data. Figures come from paid orders (processing or completed) created in the chosen month.', 'recordtoko' ); ?></p>
+        <p class="description"><?php esc_html_e( 'A filing aid for your VAT return — not invoice data. Figures come from paid orders (processing or completed).', 'recordtoko' ); ?></p>
+        <p class="description"><?php esc_html_e( 'Each order counts in the month it was paid (an order without a payment date: the month it was created). A refund is taken off the month of the order, also when it was made later.', 'recordtoko' ); ?></p>
+        <p class="description"><?php echo esc_html( self::not_included_note() ); ?></p>
         <form method="get">
             <input type="hidden" name="page" value="<?php echo esc_attr( RecordToko_Admin::MENU_SLUG ); ?>" />
             <input type="hidden" name="tab" value="vat" />
             <label for="recordtoko_vat_month"><?php esc_html_e( 'Period', 'recordtoko' ); ?></label>
             <input type="month" id="recordtoko_vat_month" name="recordtoko_vat_month" value="<?php echo esc_attr( $requested ? $month : $default_month ); ?>" />
             <label for="recordtoko_vat_carryover"><?php esc_html_e( 'Carryover', 'recordtoko' ); ?></label>
-            <input type="number" step="0.01" min="0" id="recordtoko_vat_carryover" name="recordtoko_vat_carryover" value="<?php echo esc_attr( number_format( $carryover, 2, '.', '' ) ); ?>" />
+            <input type="number" step="0.01" min="0" id="recordtoko_vat_carryover" name="recordtoko_vat_carryover" value="<?php echo esc_attr( null !== $typed ? number_format( $typed, 2, '.', '' ) : '' ); ?>" placeholder="<?php echo esc_attr( number_format( $saved['amount'], 2, '.', '' ) ); ?>" />
             <?php submit_button( __( 'Generate report', 'recordtoko' ), 'secondary', 'submit', false ); ?>
-            <p class="description"><?php esc_html_e( 'Carryover: negative margin carried over from the previous period — global method only.', 'recordtoko' ); ?></p>
+            <p class="description"><?php esc_html_e( 'Carryover: negative margin carried over from the previous period — global method only. Leave it empty to use the carryover saved for the month before.', 'recordtoko' ); ?></p>
+            <?php if ( 'global' === $settings['method'] ) : ?>
+                <p>
+                    <label for="recordtoko_vat_purchases"><?php esc_html_e( 'Purchases this period', 'recordtoko' ); ?></label>
+                    <input type="number" step="0.01" min="0" id="recordtoko_vat_purchases" name="recordtoko_vat_purchases" value="<?php echo esc_attr( null !== $purchases ? number_format( $purchases, 2, '.', '' ) : '' ); ?>" />
+                </p>
+                <p class="description"><?php esc_html_e( 'Optional: your total purchases of margin goods in this period, also what you have not sold yet. When filled in, it replaces the purchase price of the records sold.', 'recordtoko' ); ?></p>
+            <?php endif; ?>
         </form>
         <?php
         if ( ! $requested ) {
@@ -477,7 +753,7 @@ class RecordToko_Vat_Tab {
 
         if ( 'margin' !== $settings['mode'] ) {
             echo '<div class="notice notice-warning inline"><p>' .
-                esc_html__( 'The VAT mode is not set to Margin scheme, so no products count as margin items and this report is empty.', 'recordtoko' ) .
+                esc_html__( 'The VAT mode is not set to Margin scheme: only sales recorded as margin sales when they were ordered are shown.', 'recordtoko' ) .
                 '</p></div>';
         }
 
@@ -505,6 +781,84 @@ class RecordToko_Vat_Tab {
             );
         }
 
+        if ( ! empty( $report['unknown'] ) ) {
+            $count = count( $report['unknown'] );
+            printf(
+                '<div class="notice notice-warning inline"><p>%s</p></div>',
+                esc_html(
+                    sprintf(
+                        /* translators: 1: number of order lines, 2: comma-separated order numbers */
+                        _n(
+                            '%1$d order line could not be checked because its product was deleted permanently (order %2$s). If it was a margin sale, add it yourself.',
+                            '%1$d order lines could not be checked because their products were deleted permanently (orders %2$s). If they were margin sales, add them yourself.',
+                            $count,
+                            'recordtoko'
+                        ),
+                        $count,
+                        implode( ', ', array_unique( $report['unknown'] ) )
+                    )
+                )
+            );
+        }
+
+        if ( ! empty( $report['foreign'] ) ) {
+            $count = count( $report['foreign'] );
+            printf(
+                '<div class="notice notice-warning inline"><p>%s</p></div>',
+                esc_html(
+                    sprintf(
+                        /* translators: 1: number of orders, 2: comma-separated order numbers */
+                        _n(
+                            '%1$d order in another currency is not in this report (order %2$s). Add it yourself, in your shop currency.',
+                            '%1$d orders in another currency are not in this report (orders %2$s). Add them yourself, in your shop currency.',
+                            $count,
+                            'recordtoko'
+                        ),
+                        $count,
+                        implode( ', ', $report['foreign'] )
+                    )
+                )
+            );
+        }
+
+        if ( ! empty( $report['later'] ) ) {
+            $later = array_unique( $report['later'] );
+            printf(
+                '<div class="notice notice-warning inline"><p>%s</p></div>',
+                esc_html(
+                    sprintf(
+                        /* translators: %s: comma-separated order numbers */
+                        _n(
+                            'Refunded after this period: order %s. Its refund is already taken off here, so this report differs from one made before the refund. Ask your accountant how to correct a return you already filed.',
+                            'Refunded after this period: orders %s. Their refunds are already taken off here, so this report differs from one made before the refunds. Ask your accountant how to correct a return you already filed.',
+                            count( $later ),
+                            'recordtoko'
+                        ),
+                        implode( ', ', $later )
+                    )
+                )
+            );
+        }
+
+        if ( ! empty( $report['cancelled'] ) ) {
+            $cancelled = array_unique( $report['cancelled'] );
+            printf(
+                '<div class="notice notice-warning inline"><p>%s</p></div>',
+                esc_html(
+                    sprintf(
+                        /* translators: %s: comma-separated order numbers */
+                        _n(
+                            'Cancelled after this period: order %s. It is no longer in this report.',
+                            'Cancelled after this period: orders %s. They are no longer in this report.',
+                            count( $cancelled ),
+                            'recordtoko'
+                        ),
+                        implode( ', ', $cancelled )
+                    )
+                )
+            );
+        }
+
         if ( empty( $rows ) ) {
             echo '<p>' . esc_html__( 'No margin-scheme sales were found in this period.', 'recordtoko' ) . '</p>';
         }
@@ -520,24 +874,33 @@ class RecordToko_Vat_Tab {
                     $costs = round( $costs + $row['cost'], 2 );
                 }
             }
-            $result = $calc->globalised( $sales, $costs, $carryover, $rate );
+            // By default the purchase price of the records sold is subtracted (not the
+            // statutory figure, see the note below); purchases entered for the period replace it.
+            $result = $calc->globalised( $sales, null !== $purchases ? $purchases : $costs, $carryover, $rate );
             ?>
             <div style="overflow-x:auto;">
                 <table class="widefat striped" style="max-width:520px;">
                     <tbody>
                         <tr><th scope="row"><?php esc_html_e( 'Sales', 'recordtoko' ); ?></th><td><?php echo esc_html( number_format_i18n( $sales, 2 ) ); ?></td></tr>
-                        <tr><th scope="row"><?php esc_html_e( 'Purchases (known)', 'recordtoko' ); ?></th><td><?php echo esc_html( number_format_i18n( $costs, 2 ) ); ?></td></tr>
+                        <tr><th scope="row"><?php esc_html_e( 'Purchase price of the records sold', 'recordtoko' ); ?></th><td><?php echo esc_html( number_format_i18n( $costs, 2 ) ); ?></td></tr>
+                        <?php if ( null !== $purchases ) : ?>
+                            <tr><th scope="row"><?php esc_html_e( 'Purchases this period (entered)', 'recordtoko' ); ?></th><td><?php echo esc_html( number_format_i18n( $purchases, 2 ) ); ?></td></tr>
+                        <?php endif; ?>
                         <tr><th scope="row"><?php esc_html_e( 'Missing purchase prices', 'recordtoko' ); ?></th><td><?php echo esc_html( number_format_i18n( $missing ) ); ?></td></tr>
                         <tr><th scope="row"><?php esc_html_e( 'Carryover applied', 'recordtoko' ); ?></th><td><?php echo esc_html( number_format_i18n( $carryover, 2 ) ); ?></td></tr>
                         <tr><th scope="row"><?php esc_html_e( 'Margin', 'recordtoko' ); ?></th><td><?php echo esc_html( number_format_i18n( $result['margin'], 2 ) ); ?></td></tr>
                         <tr><th scope="row"><?php esc_html_e( 'VAT due', 'recordtoko' ); ?></th><td><?php echo esc_html( number_format_i18n( $result['vat'], 2 ) ); ?></td></tr>
                         <tr><th scope="row"><?php esc_html_e( 'New carryover', 'recordtoko' ); ?></th><td><?php echo esc_html( number_format_i18n( $result['carryover'], 2 ) ); ?></td></tr>
+                        <?php self::render_shipping_row( (float) $report['shipping'] ); ?>
                     </tbody>
                 </table>
             </div>
+            <p class="description"><?php esc_html_e( 'Globalisation as the law describes it subtracts everything you bought for resale in the period, also what you have not sold yet. RecordToko only knows the purchase prices of the records sold: enter your total purchases under "Purchases this period" to use those instead.', 'recordtoko' ); ?></p>
+            <?php self::render_carryover_note( $saved, null !== $typed ); ?>
             <form method="post" class="recordtoko-inline-form">
                 <?php wp_nonce_field( 'recordtoko_save_vat_carryover', 'recordtoko_vat_carryover_nonce' ); ?>
                 <input type="hidden" name="recordtoko_vat_carryover_value" value="<?php echo esc_attr( number_format( (float) $result['carryover'], 2, '.', '' ) ); ?>" />
+                <input type="hidden" name="recordtoko_vat_carryover_month" value="<?php echo esc_attr( $month ); ?>" />
                 <?php submit_button( __( 'Save carryover for next period', 'recordtoko' ), 'secondary', 'submit', false ); ?>
             </form>
             <?php
@@ -556,10 +919,11 @@ class RecordToko_Vat_Tab {
                     <tbody>
                         <tr><th scope="row"><?php esc_html_e( 'Items', 'recordtoko' ); ?></th><td><?php echo esc_html( number_format_i18n( $result['items'] ) ); ?></td></tr>
                         <tr><th scope="row"><?php esc_html_e( 'Sales', 'recordtoko' ); ?></th><td><?php echo esc_html( number_format_i18n( $result['sales'], 2 ) ); ?></td></tr>
-                        <tr><th scope="row"><?php esc_html_e( 'Purchases (known)', 'recordtoko' ); ?></th><td><?php echo esc_html( number_format_i18n( $result['costs'], 2 ) ); ?></td></tr>
+                        <tr><th scope="row"><?php esc_html_e( 'Purchase price of the records sold', 'recordtoko' ); ?></th><td><?php echo esc_html( number_format_i18n( $result['costs'], 2 ) ); ?></td></tr>
                         <tr><th scope="row"><?php esc_html_e( 'Missing purchase prices', 'recordtoko' ); ?></th><td><?php echo esc_html( number_format_i18n( $result['missing_cost'] ) ); ?></td></tr>
                         <tr><th scope="row"><?php esc_html_e( 'Margin (profitable items)', 'recordtoko' ); ?></th><td><?php echo esc_html( number_format_i18n( $result['margin'], 2 ) ); ?></td></tr>
                         <tr><th scope="row"><?php esc_html_e( 'VAT due', 'recordtoko' ); ?></th><td><?php echo esc_html( number_format_i18n( $result['vat'], 2 ) ); ?></td></tr>
+                        <?php self::render_shipping_row( (float) $report['shipping'] ); ?>
                     </tbody>
                 </table>
             </div>
@@ -592,6 +956,27 @@ class RecordToko_Vat_Tab {
                 )
             );
         }
+        if ( $report['shipping'] > 0 ) {
+            echo '<p class="description">' . esc_html__( 'In many countries shipping you charge counts as part of the selling price. The margin above leaves it out: ask your accountant whether to add it.', 'recordtoko' ) . '</p>';
+        }
+
+        if ( $report['live'] > 0 ) {
+            printf(
+                '<p class="description">%s</p>',
+                esc_html(
+                    sprintf(
+                        /* translators: %d: number of report lines from orders placed before the purchase price was stored with the order */
+                        _n(
+                            '%d line comes from an order placed before RecordToko stored the purchase price and margin status with the order: it follows the product as it is now.',
+                            '%d lines come from orders placed before RecordToko stored the purchase price and margin status with the order: they follow the product as it is now.',
+                            (int) $report['live'],
+                            'recordtoko'
+                        ),
+                        (int) $report['live']
+                    )
+                )
+            );
+        }
         ?>
         <form method="post" class="recordtoko-inline-form">
             <?php wp_nonce_field( 'recordtoko_vat_export_csv', 'recordtoko_vat_export_nonce' ); ?>
@@ -601,30 +986,99 @@ class RecordToko_Vat_Tab {
         <?php
     }
 
+    /**
+     * The carryover saved for $month ('YYYY-MM'): only the result of the month
+     * right before it counts. A value saved by an older version has no month
+     * and is never applied by itself.
+     *
+     * @return array{amount:float,saved:float,from:string}
+     */
+    private static function saved_carryover( string $month ): array {
+        $stored = get_option( 'recordtoko_margin_carryover', 0 );
+        if ( ! is_array( $stored ) ) {
+            return array(
+                'amount' => 0.0,
+                'saved'  => max( 0.0, (float) $stored ),
+                'from'   => '',
+            );
+        }
+        $from     = isset( $stored['from'] ) ? (string) $stored['from'] : '';
+        $amount   = max( 0.0, (float) ( $stored['amount'] ?? 0 ) );
+        $previous = gmdate( 'Y-m', (int) strtotime( $month . '-01 12:00:00 -1 month' ) );
+        return array(
+            'amount' => $previous === $from ? $amount : 0.0,
+            'saved'  => $amount,
+            'from'   => $from,
+        );
+    }
+
+    /**
+     * Says where the applied carryover came from, or why a saved one was not used.
+     *
+     * @param array{amount:float,saved:float,from:string} $saved
+     */
+    private static function render_carryover_note( array $saved, bool $typed ): void {
+        if ( $typed || $saved['saved'] <= 0 ) {
+            return;
+        }
+        if ( '' === $saved['from'] ) {
+            $text = sprintf(
+                /* translators: %s: carryover amount */
+                __( 'A carryover of %s was saved by an earlier version, without its month. If it belongs to the month before this one, type it in under Carryover.', 'recordtoko' ),
+                number_format_i18n( $saved['saved'], 2 )
+            );
+        } elseif ( $saved['amount'] > 0 ) {
+            $text = sprintf(
+                /* translators: %s: month the carryover was saved from, as YYYY-MM */
+                __( 'Carryover saved from %s.', 'recordtoko' ),
+                $saved['from']
+            );
+        } else {
+            $text = sprintf(
+                /* translators: 1: carryover amount, 2: month it was saved from, as YYYY-MM */
+                __( 'A carryover of %1$s was saved from %2$s. It only counts for the month right after that: save the result of each month to carry it on.', 'recordtoko' ),
+                number_format_i18n( $saved['saved'], 2 ),
+                $saved['from']
+            );
+        }
+        echo '<p class="description">' . esc_html( $text ) . '</p>';
+    }
+
+    /** A table row with the shipping charged on orders with margin sales, when there is any. */
+    private static function render_shipping_row( float $shipping ): void {
+        if ( $shipping <= 0 ) {
+            return;
+        }
+        echo '<tr><th scope="row">' . esc_html__( 'Shipping charged on these orders (not in the margin)', 'recordtoko' ) . '</th><td>' . esc_html( number_format_i18n( $shipping, 2 ) ) . '</td></tr>';
+    }
+
+    /** What neither the margin report nor the turnover monitor can see. */
+    private static function not_included_note(): string {
+        return __( 'Not included: sales on Discogs and Fair-mode scans, because they are not WooCommerce orders. Add them yourself.', 'recordtoko' );
+    }
+
     /* -------------------- Block 3: turnover monitor -------------------- */
 
     private static function render_turnover_monitor( array $settings ): void {
         $threshold = (float) $settings['kor_threshold'];
         $year      = gmdate( 'Y', (int) current_time( 'timestamp' ) );
 
-        $orders = wc_get_orders(
-            array(
-                'type'         => 'shop_order',
-                'status'       => array( 'processing', 'completed' ),
-                'date_created' => $year . '-01-01...' . $year . '-12-31',
-                'limit'        => self::TURNOVER_CAP + 1,
-            )
-        );
-        $orders = is_array( $orders ) ? $orders : array();
+        $selection = self::paid_orders( $year . '-01-01', $year . '-12-31', self::TURNOVER_CAP );
+        $orders    = $selection['orders'];
+        $truncated = $selection['truncated'];
 
-        $truncated = count( $orders ) > self::TURNOVER_CAP;
-        if ( $truncated ) {
-            $orders = array_slice( $orders, 0, self::TURNOVER_CAP );
-        }
-
+        // What the customers paid, shipping and any VAT included, after refunds. Whether
+        // VAT counts towards the threshold differs per country: the VAT part is shown apart.
         $turnover = 0.0;
+        $vat      = 0.0;
+        $foreign  = 0;
         foreach ( $orders as $order ) {
+            if ( self::foreign_currency( $order ) ) {
+                $foreign++;
+                continue;
+            }
             $turnover += (float) $order->get_total() - (float) $order->get_total_refunded();
+            $vat      += (float) $order->get_total_tax() - (float) $order->get_total_tax_refunded();
         }
         $pct = min( 100.0, ( $turnover / $threshold ) * 100 );
         ?>
@@ -640,6 +1094,19 @@ class RecordToko_Vat_Tab {
             );
             ?>
         </p>
+        <?php if ( $vat > 0 ) : ?>
+            <p>
+                <?php
+                printf(
+                    /* translators: %s: VAT charged on this year's orders */
+                    esc_html__( 'Of which VAT charged: %s', 'recordtoko' ),
+                    esc_html( number_format_i18n( $vat, 2 ) )
+                );
+                ?>
+            </p>
+        <?php endif; ?>
+        <p class="description"><?php esc_html_e( 'Counted: webshop orders paid this year (processing or completed), including shipping and any VAT charged, after refunds. Check what your country counts towards the threshold.', 'recordtoko' ); ?></p>
+        <p class="description"><?php echo esc_html( self::not_included_note() ); ?></p>
         <div style="background:#dcdcde;border:1px solid #c3c4c7;border-radius:3px;max-width:420px;height:20px;overflow:hidden;">
             <div style="height:100%;width:<?php echo esc_attr( number_format( $pct, 1, '.', '' ) ); ?>%;background:<?php echo esc_attr( $pct >= 90 ? '#d63638' : '#2271b1' ); ?>;"></div>
         </div>
@@ -650,6 +1117,17 @@ class RecordToko_Vat_Tab {
                     /* translators: %d: maximum number of orders the turnover monitor can count */
                     esc_html__( 'Only the first %d orders of this year were counted — the real turnover is higher.', 'recordtoko' ),
                     (int) self::TURNOVER_CAP
+                );
+                ?>
+            </p>
+        <?php endif; ?>
+        <?php if ( $foreign > 0 ) : ?>
+            <p class="description">
+                <?php
+                printf(
+                    /* translators: %d: number of orders in another currency than the shop's */
+                    esc_html( _n( '%d order in another currency was not counted: the real turnover is higher.', '%d orders in another currency were not counted: the real turnover is higher.', $foreign, 'recordtoko' ) ),
+                    (int) $foreign
                 );
                 ?>
             </p>

@@ -15,11 +15,27 @@ class RecordToko_Vat {
 
     const OPTION = 'recordtoko_vat_settings';
 
+    /**
+     * Hidden order-line meta: how the line was treated when it was sold
+     * ('margin', 'exempt' or 'none'). Its presence also means the line has
+     * been looked at, so the mention is never added twice.
+     */
+    const ITEM_VAT = '_recordtoko_vat';
+
+    /** Hidden order-line meta on a margin line: the purchase price per copy when it was sold (only when known). */
+    const ITEM_COST = '_recordtoko_unit_cost';
+
+    /** Hidden order-line meta on a margin line: the SKU when it was sold, for a product deleted later. */
+    const ITEM_SKU = '_recordtoko_sku';
+
     public static function init(): void {
         add_filter( 'woocommerce_product_get_tax_status', array( __CLASS__, 'filter_tax_status' ), 10, 2 );
         add_filter( 'woocommerce_product_variation_get_tax_status', array( __CLASS__, 'filter_tax_status' ), 10, 2 );
         add_filter( 'woocommerce_get_price_html', array( __CLASS__, 'filter_price_html' ), 10, 2 );
         add_action( 'woocommerce_checkout_create_order_line_item', array( __CLASS__, 'add_order_item_mention' ), 10, 4 );
+        // Orders made anywhere else (wp-admin, REST, a till, a Shop-mode scan) save their
+        // new lines through WC_Data::save(), which fires this just before the first write.
+        add_action( 'woocommerce_before_order_item_object_save', array( __CLASS__, 'add_new_order_item_mention' ), 10, 1 );
     }
 
     /* ------------------------------------------------------------------ */
@@ -194,12 +210,41 @@ class RecordToko_Vat {
      * @param mixed  $order
      */
     public static function add_order_item_mention( $item, $cart_item_key, $values, $order ): void {
+        self::stamp_order_item( $item );
+    }
+
+    /**
+     * The same mention on an order line created outside the checkout: an
+     * order typed in wp-admin, one made by REST, a till or a Shop-mode scan.
+     * Only a line that is new (no id yet) is touched: an order line that
+     * already exists is never changed.
+     *
+     * @param mixed $item WC_Order_Item about to be saved.
+     */
+    public static function add_new_order_item_mention( $item ): void {
+        if ( ! is_object( $item ) || ! is_callable( array( $item, 'get_id' ) ) || (int) $item->get_id() > 0 ) {
+            return;
+        }
+        self::stamp_order_item( $item );
+    }
+
+    /**
+     * Adds the mention to a product line once, and records how the line was
+     * treated (ITEM_VAT). Refund lines and lines already looked at are left
+     * alone.
+     *
+     * @param mixed $item
+     */
+    private static function stamp_order_item( $item ): void {
         $settings = self::settings();
         $mode     = (string) $settings['mode'];
         if ( 'margin' !== $mode && 'exempt' !== $mode ) {
             return;
         }
-        if ( ! is_callable( array( $item, 'get_product' ) ) ) {
+        if ( ! is_callable( array( $item, 'get_product' ) ) || ! is_callable( array( $item, 'get_meta' ) ) ) {
+            return;
+        }
+        if ( '' !== (string) $item->get_meta( self::ITEM_VAT ) || '' !== (string) $item->get_meta( '_refunded_item_id' ) ) {
             return;
         }
         $product = $item->get_product();
@@ -207,18 +252,30 @@ class RecordToko_Vat {
             return;
         }
 
+        $treatment = 'none';
         if ( 'margin' === $mode ) {
             if ( self::is_margin_product( $product ) ) {
                 $item->add_meta_data( __( 'VAT', 'recordtoko' ), self::notice() );
+                $treatment = 'margin';
+                // The margin report reads these, not the product as it is later. Without a
+                // known price nothing is stored, so one added afterwards still counts.
+                $cost = self::get_cost( $product );
+                if ( null !== $cost ) {
+                    // %F ignores the locale: a decimal comma would not read back as a number.
+                    $item->add_meta_data( self::ITEM_COST, rtrim( rtrim( sprintf( '%.4F', $cost ), '0' ), '.' ), true );
+                }
+                $sku = is_callable( array( $product, 'get_sku' ) ) ? (string) $product->get_sku() : '';
+                if ( '' !== $sku ) {
+                    $item->add_meta_data( self::ITEM_SKU, $sku, true );
+                }
             }
-            return;
-        }
-
-        // Exempt mode: mention on the plugin's own (Discogs-linked) products,
-        // mirroring the tax-status enforcement scope above.
-        if ( '' !== (string) $product->get_meta( '_recordtoko_listing_id' ) ) {
+        } elseif ( '' !== (string) $product->get_meta( '_recordtoko_listing_id' ) ) {
+            // Exempt mode: mention on the plugin's own (Discogs-linked) products,
+            // mirroring the tax-status enforcement scope above.
             $item->add_meta_data( __( 'VAT', 'recordtoko' ), self::exempt_notice() );
+            $treatment = 'exempt';
         }
+        $item->add_meta_data( self::ITEM_VAT, $treatment, true );
     }
 
     /* ------------------------------------------------------------------ */

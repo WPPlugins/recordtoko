@@ -14,8 +14,11 @@ namespace RecordToko;
  * record listed from the shop whose product is gone was deleted on purpose).
  * An older unknown listing was part of an earlier import and was deleted from
  * the shop on purpose, so it is never brought back — unless a manual import
- * failed on it (the retry list). A hard Discogs rate limit stops the run;
- * the rest follows next time, and so do two failures in a row (a Discogs
+ * failed on it (the retry list). A listing a shop product claims through
+ * its external_id while not linked to it is not added either (0.7.6): the
+ * one copy would be offered twice; it is named in the log instead. A hard
+ * Discogs rate limit stops the run; the rest follows next time, and so do
+ * two failures in a row (a Discogs
  * hiccup is not worth a blocked queue). Each candidate is read again with
  * getListing() right before it is created, so a record that sold between
  * the inventory read and now is never put in the shop, and listings that
@@ -59,7 +62,11 @@ final class NewListingImporter {
      *                                    on earlier runs (tried after the others); seller: the Discogs
      *                                    username the listings must belong to ('' = no check);
      *                                    cap: most listings added this run (default DAILY_CAP);
-     *                                    quick: true for the quick check with the order poll (0.6.2)
+     *                                    quick: true for the quick check with the order poll (0.6.2);
+     *                                    claimed: callable receiving the candidate listings and
+     *                                    returning listing id → shop product for the ones a
+     *                                    product claims through the listing's external_id while
+     *                                    not linked to it (0.7.6): never added, named instead
      * @return array{candidates:int,added:int,failed:int,waiting:int,stopped:bool,failures:array<int,string>,stop_reason:string}
      *   candidates new listings found; added created (or, in practice mode, would be);
      *   failed could not be imported now (tried again next run); waiting over the daily cap;
@@ -92,6 +99,24 @@ final class NewListingImporter {
             }
             if ( ( $highWater > 0 && $id > $highWater ) || isset( $retried[ $id ] ) ) {
                 $candidates[ $id ] = $listing;
+            }
+        }
+        // A listing made from a shop product that no longer knows it (a database restored to a
+        // point before the listing was made, say): adding it would offer the one copy twice.
+        // A product without a release id also holds a listing whose own reference equals its
+        // id by chance; the manual import does not look at the skip list, so the seller can
+        // still add that one on the Import tab (after a live For Sale check).
+        if ( ! empty( $candidates ) && isset( $opts['claimed'] ) && is_callable( $opts['claimed'] ) ) {
+            foreach ( (array) call_user_func( $opts['claimed'], array_values( $candidates ) ) as $id => $product ) {
+                if ( ! isset( $candidates[ (int) $id ] ) ) {
+                    continue;
+                }
+                unset( $candidates[ (int) $id ] );
+                $this->log->log( 'RTK-' . (int) $id, 'sync-attention', sprintf(
+                    'Discogs listing %d carries the id of shop product %s as its reference, so it looks made from that product, which is not linked to it (after a database restore, for example) — not added to the shop, so the record is not offered twice. Sell it in one place: take the listing offline on Discogs and list the product again from the List tab, or delete the product and import the listing on the Import tab. If that reference is your own number and only happens to equal the product id, import the listing on the Import tab and keep the product',
+                    (int) $id,
+                    (string) $product
+                ) );
             }
         }
         if ( empty( $candidates ) ) {
@@ -228,6 +253,8 @@ final class NewListingImporter {
             'weight'           => isset( $listing['weight'] ) && is_numeric( $listing['weight'] ) ? (float) $listing['weight'] : null,
             'format_quantity'  => isset( $listing['format_quantity'] ) && is_numeric( $listing['format_quantity'] ) ? (int) $listing['format_quantity'] : null,
             'quantity'         => isset( $listing['quantity'] ) ? max( 0, (int) $listing['quantity'] ) : 1,
+            // When the listing was posted, as Discogs gives it (0.7.6; checked by ProductMapper).
+            'posted'           => isset( $listing['posted'] ) && is_scalar( $listing['posted'] ) ? (string) $listing['posted'] : '',
         );
     }
 }
