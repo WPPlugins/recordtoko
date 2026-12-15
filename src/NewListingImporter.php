@@ -37,6 +37,9 @@ namespace RecordToko;
  * a deliberate step with a preview, on the Import tab.
  */
 final class NewListingImporter {
+    /** Seconds Discogs may take to list an order after the sale: a listing posted this long before the orders were read may still be a remainder. */
+    private const ORDER_LAG = 120;
+
     public const DAILY_CAP = 25;
     /** Per quick check (every poll): small batches keep each run short on shared hosting. */
     public const QUICK_CAP = 10;
@@ -66,12 +69,22 @@ final class NewListingImporter {
      *                                    claimed: callable receiving the candidate listings and
      *                                    returning listing id → shop product for the ones a
      *                                    product claims through the listing's external_id while
-     *                                    not linked to it (0.7.6): never added, named instead
-     * @return array{candidates:int,added:int,failed:int,waiting:int,stopped:bool,failures:array<int,string>,stop_reason:string}
+     *                                    not linked to it (0.7.6): never added, named instead;
+     *                                    held: release ids of Discogs sales still waiting for the
+     *                                    listing with their copies left (0.7.7, ListingSplitFollower):
+     *                                    their new listings are left for a later run;
+     *                                    orders_read_at: when the Discogs orders were last read in
+     *                                    full (0.7.7): a listing posted after that (less ORDER_LAG)
+     *                                    may be the remainder of a sale not seen yet, and waits;
+     *                                    stop: callable():bool (0.7.7, "Fetch now"), asked before
+     *                                    each listing but the first: true = the run's time is up,
+     *                                    the rest waits
+     * @return array{candidates:int,added:int,failed:int,waiting:int,stopped:bool,failures:array<int,string>,stop_reason:string,settling?:int,too_new?:int}
      *   candidates new listings found; added created (or, in practice mode, would be);
      *   failed could not be imported now (tried again next run); waiting over the daily cap;
      *   stopped: Discogs asked for a long pause, the rest follows next run;
-     *   failures: listing id → reason
+     *   failures: listing id → reason; settling and too_new (0.7.7, only when there are
+     *   any): new listings left for a later run because of held, and of orders_read_at
      */
     public function run( array $listings, int $highWater, array $skip, bool $practice, array $opts = array() ): array {
         $sum     = array( 'candidates' => 0, 'added' => 0, 'failed' => 0, 'waiting' => 0, 'stopped' => false, 'failures' => array(), 'stop_reason' => '' );
@@ -80,6 +93,9 @@ final class NewListingImporter {
         $seller  = strtolower( (string) ( $opts['seller'] ?? '' ) );
         $cap     = max( 1, (int) ( $opts['cap'] ?? self::DAILY_CAP ) );
         $quick   = ! empty( $opts['quick'] );
+        $held    = array_flip( array_map( 'intval', (array) ( $opts['held'] ?? array() ) ) );
+        $readAt  = (int) ( $opts['orders_read_at'] ?? 0 );
+        $stop    = isset( $opts['stop'] ) && is_callable( $opts['stop'] ) ? $opts['stop'] : null;
         if ( $highWater <= 0 && empty( $retried ) ) {
             if ( ! empty( $listings ) ) {
                 $this->log->log( '-', 'auto-import', 'no import has run yet — new Discogs listings are added automatically once a first import is done on the Import tab' );
@@ -97,9 +113,18 @@ final class NewListingImporter {
             if ( '' !== $seller && '' !== $owner && $owner !== $seller ) {
                 continue; // someone else's listing: never ours to sell
             }
-            if ( ( $highWater > 0 && $id > $highWater ) || isset( $retried[ $id ] ) ) {
-                $candidates[ $id ] = $listing;
+            if ( ! ( $highWater > 0 && $id > $highWater ) && ! isset( $retried[ $id ] ) ) {
+                continue;
             }
+            if ( isset( $held[ (int) ( $listing['release']['id'] ?? 0 ) ] ) ) {
+                $sum['settling'] = ( $sum['settling'] ?? 0 ) + 1;
+                continue; // may hold the copies left of a split listing (0.7.7): a later run, once settled
+            }
+            if ( $readAt > 0 && self::postedFrom( $listing, $readAt - self::ORDER_LAG ) ) {
+                $sum['too_new'] = ( $sum['too_new'] ?? 0 ) + 1;
+                continue; // may hold the copies left of a sale the order check has not seen yet (0.7.7)
+            }
+            $candidates[ $id ] = $listing;
         }
         // A listing made from a shop product that no longer knows it (a database restored to a
         // point before the listing was made, say): adding it would offer the one copy twice.
@@ -147,6 +172,9 @@ final class NewListingImporter {
         $done     = 0;
         $inARow   = 0;
         foreach ( $batch as $id => $listing ) {
+            if ( $done > 0 && null !== $stop && call_user_func( $stop ) ) {
+                break; // the run's time is up (0.7.7)
+            }
             try {
                 $fresh = $this->fresh( $id, $listing );
                 if ( null === $fresh ) {
@@ -256,5 +284,11 @@ final class NewListingImporter {
             // When the listing was posted, as Discogs gives it (0.7.6; checked by ProductMapper).
             'posted'           => isset( $listing['posted'] ) && is_scalar( $listing['posted'] ) ? (string) $listing['posted'] : '',
         );
+    }
+
+    /** Whether the listing was posted at or after $from; a listing without a readable time is not. */
+    private static function postedFrom( array $listing, int $from ): bool {
+        $posted = strtotime( (string) ( $listing['posted'] ?? '' ) );
+        return false !== $posted && $posted >= $from;
     }
 }

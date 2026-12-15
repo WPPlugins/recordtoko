@@ -4,7 +4,8 @@ namespace RecordToko\FairScan;
 /**
  * "Print everything since 14:00" (0.7.6): which records of the Stickers list
  * went up since a moment, oldest first, so the stickers come out in the order
- * of the pile they were listed from.
+ * of the pile they were listed from. Since 0.7.7 also the order of the list
+ * itself: the record added last on top (newest()).
  *
  * The moment of a record is its Discogs listing's 'posted' as RecordToko's
  * import keeps it (meta _recordtoko_posted, ISO 8601 with the offset Discogs
@@ -71,14 +72,7 @@ final class StickerSince {
 	 * @return array<int, int>
 	 */
 	public static function order( array $rows, int $since ): array {
-		$found = array();
-		foreach ( $rows as $row ) {
-			$id = (int) ( $row['ID'] ?? 0 );
-			if ( $id <= 0 || isset( $found[ $id ] ) ) {
-				continue;
-			}
-			$found[ $id ] = self::moment( $row['posted'] ?? null, $row['created'] ?? null );
-		}
+		$found = self::moments( $rows );
 		$keep = array();
 		foreach ( $found as $id => $moment ) {
 			if ( null !== $moment && $moment >= $since ) {
@@ -96,5 +90,69 @@ final class StickerSince {
 			$out[ $pair[0] ] = $pair[1];
 		}
 		return $out;
+	}
+
+	/**
+	 * The records with the one that went up last first (the same moment:
+	 * highest id first; no moment known: at the end), as id => moment, the
+	 * order of the Stickers list on screen (0.7.7). The exact reverse of
+	 * order(), which is how their stickers print.
+	 *
+	 * @param array<int, array{ID: int|string, posted: ?string, created: ?string}> $rows
+	 * @return array<int, int> 0 for a record whose moment is not known
+	 */
+	public static function newest( array $rows ): array {
+		$list = array();
+		foreach ( self::moments( $rows ) as $id => $moment ) {
+			$list[] = array( $id, (int) $moment );
+		}
+		usort(
+			$list,
+			static function ( $a, $b ) {
+				return $a[1] === $b[1] ? $b[0] <=> $a[0] : $b[1] <=> $a[1];
+			}
+		);
+		return array_column( $list, 1, 0 );
+	}
+
+	/**
+	 * The records below record $id in a newest() list, for "Load more"
+	 * (0.7.7): a record that came in on top since then does not push one
+	 * from the page shown onto the next. $moment: when $id went up, for when
+	 * it left the list meanwhile (sold, or it got its sticker). Null when
+	 * neither tells where $id stood.
+	 *
+	 * @param array<int, int> $order
+	 * @return array<int, int>|null
+	 */
+	public static function after( array $order, int $id, ?int $moment ): ?array {
+		$moment = $order[ $id ] ?? $moment;
+		if ( null === $moment ) {
+			return null;
+		}
+		return array_filter(
+			$order,
+			static function ( $at, $other ) use ( $moment, $id ) {
+				return $at === $moment ? $other < $id : $at < $moment;
+			},
+			ARRAY_FILTER_USE_BOTH
+		);
+	}
+
+	/**
+	 * The moment of each record; one found twice counts once, with its first row.
+	 *
+	 * @return array<int, ?int>
+	 */
+	private static function moments( array $rows ): array {
+		$found = array();
+		foreach ( $rows as $row ) {
+			$id = (int) ( $row['ID'] ?? 0 );
+			if ( $id <= 0 || array_key_exists( $id, $found ) ) {
+				continue;
+			}
+			$found[ $id ] = self::moment( $row['posted'] ?? null, $row['created'] ?? null );
+		}
+		return $found;
 	}
 }

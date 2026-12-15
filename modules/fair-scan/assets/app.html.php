@@ -76,7 +76,12 @@ $rtfs_lang = substr( (string) $config['locale'], 0, 2 );
 		</div>
 	</section>
 	<section id="view-stickers" class="view" hidden aria-label="<?php echo esc_attr( $config['i18n']['tabStickers'] ); ?>">
-		<h2 class="large-title"><?php echo esc_html( $config['i18n']['tabStickers'] ); ?></h2>
+		<div class="title-row">
+			<h2 class="large-title"><?php echo esc_html( $config['i18n']['tabStickers'] ); ?></h2>
+			<?php if ( $config['canFetch'] ) : ?>
+				<button id="fetch-now" class="btn btn-small" type="button"><?php echo esc_html( $config['i18n']['fetchNow'] ); ?></button>
+			<?php endif; ?>
+		</div>
 		<div class="search-field">
 			<input id="sticker-q" class="search" type="search" inputmode="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="<?php echo esc_attr( $config['i18n']['searchPlaceholder'] ); ?>" aria-label="<?php echo esc_attr( $config['i18n']['tabSearch'] ); ?>">
 			<button type="button" class="search-clear" data-for="sticker-q" aria-label="<?php echo esc_attr( $config['i18n']['clearSearch'] ); ?>" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m8.6 8.6 6.8 6.8m0-6.8-6.8 6.8"/></svg></button>

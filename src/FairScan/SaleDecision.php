@@ -6,10 +6,77 @@ namespace RecordToko\FairScan;
  */
 final class SaleDecision {
 	/**
-	 * @return array{action: string, new_stock: ?int} action is one of
-	 *         sell, duplicate, unmanaged, already_offline, not_found.
+	 * @param array|null $live  what the live check found (0.7.7): Availability::combine() with its
+	 *                          'webshop' (WebshopClaims) and 'discogs' (DiscogsVerdict) parts; null:
+	 *                          not checked, decided as before
+	 * @param bool       $ask   somebody is there to answer: a sale that would sell a copy twice is
+	 *                          not booked but asked about (action 'conflict')
+	 * @param bool       $force the answer was: sell it anyway
+	 * @return array{action: string, new_stock: ?int, conflict?: ?array} action is one of
+	 *         sell, duplicate, unmanaged, already_offline, not_found, conflict. conflict, only with
+	 *         $live: the other sale of this copy, or null (see conflictOf()).
 	 */
-	public static function decide( bool $exists, bool $managesStock, ?int $stock, bool $scanSeen ): array {
+	public static function decide( bool $exists, bool $managesStock, ?int $stock, bool $scanSeen, ?array $live = null, bool $ask = false, bool $force = false ): array {
+		$decision = self::decideStock( $exists, $managesStock, $stock, $scanSeen );
+		if ( null === $live ) {
+			return $decision;
+		}
+		$conflict = 'sell' === $decision['action'] ? self::conflictOf( $live, $force ) : null;
+		if ( null !== $conflict && $ask && ! $force && 'stop' === ( $live['level'] ?? '' ) ) {
+			$decision = self::result( 'conflict' );
+		}
+		return $decision + array( 'conflict' => $conflict );
+	}
+
+	/**
+	 * The sale elsewhere of the copy this sale takes (0.7.7).
+	 *
+	 * @return array{source: string, kind: string, order: ?string, at: ?int, after_scan: ?bool, acked: bool}|null
+	 *         source discogs (kind sold) or webshop (kind paid, paying or unpaid); acked: the seller
+	 *         was told and sold it anyway. after_scan is for the caller (firstAtFair()).
+	 */
+	private static function conflictOf( array $live, bool $acked ): ?array {
+		if ( ! isset( $live['left'] ) || $live['left'] > 0 ) {
+			return null;
+		}
+		if ( (int) ( $live['discogs']['unbooked'] ?? 0 ) >= 1 ) {
+			return self::conflict( 'discogs', 'sold', $live['discogs']['order'] ?? null, $live['discogs']['order_at'] ?? null, $acked );
+		}
+		return self::webshopConflict( $live['webshop'] ?? array(), $acked );
+	}
+
+	/**
+	 * The conflict of a sale just written with the webshop's claims as they
+	 * are now (0.7.7): a customer may have started paying in between.
+	 *
+	 * @param array $claims WebshopClaims::assess(), read after the write
+	 */
+	public static function afterWrite( int $stockAfter, array $claims ): ?array {
+		return $stockAfter - (int) ( $claims['claimed'] ?? 0 ) < 0 ? self::webshopConflict( $claims, false ) : null;
+	}
+
+	/** Was the record sold here before it sold elsewhere (0.7.7)? null: one of the two times is not known. */
+	public static function firstAtFair( ?int $scannedAt, ?int $otherAt ): ?bool {
+		return null === $scannedAt || null === $otherAt ? null : $otherAt > $scannedAt;
+	}
+
+	private static function webshopConflict( array $claims, bool $acked ): ?array {
+		return isset( $claims['kind'] ) ? self::conflict( 'webshop', $claims['kind'], $claims['order'] ?? null, $claims['since'] ?? null, $acked ) : null;
+	}
+
+	private static function conflict( string $source, string $kind, ?string $order, ?int $at, bool $acked ): array {
+		return array(
+			'source'     => $source,
+			'kind'       => $kind,
+			'order'      => $order,
+			'at'         => $at,
+			'after_scan' => null,
+			'acked'      => $acked,
+		);
+	}
+
+	/** decide() by the stock alone, as it was before 0.7.7. */
+	private static function decideStock( bool $exists, bool $managesStock, ?int $stock, bool $scanSeen ): array {
 		if ( ! $exists ) {
 			return self::result( 'not_found' );
 		}

@@ -1,8 +1,9 @@
 /**
  * What the app says about a record in Search, on its card and in the
- * Stickers list (0.7.6): the stock with the shop price behind it, the
- * grading, Discogs price and location that tell two copies of one record
- * apart, and whether its sticker is printed. Plain text out of a product
+ * Stickers list (0.7.6): the label with the location behind it (0.7.7),
+ * the stock with the shop price behind it, the grading and Discogs price
+ * that tell two copies of one record apart, and whether its sticker is
+ * printed. Plain text out of a product
  * summary (RTFS_Products::summary()); t is the app's translate function.
  */
 
@@ -41,9 +42,21 @@ export function stockLine(s, t) {
   return line([s.manage_stock ? t('inStock', s.stock) : t('resUnmanaged'), price(t, 'shopPrice', s.shop_price)]);
 }
 
-/** "VG+ / VG · Discogs € 17,50 · Location: Box 12": what tells two copies of one record apart. */
+/**
+ * "Joe Gibbs / Box 12": the label with the seller's own Discogs location
+ * behind it on the same line (0.7.7), where the cat no stood. Without a
+ * label (a record not imported, or saved on the phone before 0.7.7) the cat
+ * no stands in its place; a location alone says what it is.
+ */
+export function placeLine(s, t) {
+  const head = s.label || s.catno || '';
+  if (!s.location) return head;
+  return head ? `${head} / ${s.location}` : t('locationIs', s.location);
+}
+
+/** "VG+ / VG · Discogs € 17,50": what tells two copies of one record apart (the location is on the place line). */
 export function copyLine(s, t) {
-  return line([s.grade, price(t, 'discogsPrice', s.discogs_price), s.location ? t('locationIs', s.location) : '']);
+  return line([s.grade, price(t, 'discogsPrice', s.discogs_price)]);
 }
 
 /** "Sticker printed 08-12" or "No sticker yet". */
@@ -53,7 +66,7 @@ export function stickerLine(s, t, locale, now) {
 
 /** The lines under a search result's title; empty lines are left out. */
 export function searchLines(s, t, locale, now) {
-  return [line([s.catno, (s.formats || []).join(', '), stockLine(s, t)]), copyLine(s, t), stickerLine(s, t, locale, now)].filter(Boolean);
+  return [line([placeLine(s, t), (s.formats || []).join(', '), stockLine(s, t)]), copyLine(s, t), stickerLine(s, t, locale, now)].filter(Boolean);
 }
 
 /** The card's line across its facts: "In stock: 1 · Shop € 15,99 · Discogs € 17,50"; '' when there is nothing to say. */
@@ -62,13 +75,21 @@ export function cardPriceLine(s, t) {
   return line([known ? t('inStock', s.stock) : '', price(t, 'shopPrice', s.shop_price), price(t, 'discogsPrice', s.discogs_price)]);
 }
 
-/** The line under a title in the Stickers list: catno · format · grading · location · sticker date. */
+/**
+ * The prices on a card that the live check found to be different by now
+ * (0.7.7): { shop_price?, discogs_price? }, or null when all is as shown.
+ */
+export function newPrices(s, prices) {
+  const changed = Object.entries(prices || {}).filter(([key, value]) => ['shop_price', 'discogs_price'].includes(key) && s && (s[key] ?? null) !== (value ?? null));
+  return changed.length ? Object.fromEntries(changed) : null;
+}
+
+/** The line under a title in the Stickers list: label / location · format · grading · sticker date. */
 export function stickerListLine(s, t, locale, now) {
   return line([
-    s.catno,
+    placeLine(s, t),
     (s.formats || []).join(', '),
     s.grade,
-    s.location ? t('locationIs', s.location) : '',
     s.sticker_printed ? t('printedOn', shortDate(s.sticker_printed, locale, now)) : '',
   ]);
 }

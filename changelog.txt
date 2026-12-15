@@ -1,4 +1,46 @@
-RecordToko: changes in versions 0.1.0 to 0.4.1. Newer versions: see the Changelog in readme.txt.
+RecordToko: changes in versions 0.1.0 to 0.6.2. Newer versions: see the Changelog in readme.txt.
+
+= 0.6.2 - 2026-11-20 =
+* New: with "Add new Discogs listings to the shop automatically" on, every order check (every 5 minutes by default) also looks at your newest For Sale listings on Discogs and adds the new ones to the shop: up to 10 per check, oldest first, each checked on Discogs right before it is added, exactly as before. A record you put up for sale is in the shop within minutes, a batch of a hundred within the hour. Before, new listings waited for the daily reconciliation and came in at most 25 a day.
+* The quick check costs one Discogs request when nothing is new and writes to the activity log only when it adds something or fails. A record that fails three checks is left to the daily reconciliation, so it cannot flood the log. The quick check pauses while a manual import runs, after a reconciliation that hit its safety brake and in practice mode for the shop (the daily run still reports what would be added).
+* The daily reconciliation keeps adding what the quick check cannot see (up to 25 a day), and the two never run at the same time, so a record is never created twice.
+* The Sync tab shows when the last run that found new listings took place.
+
+= 0.6.1 - 2026-10-30 =
+* Fix: when the plugin changes a Discogs listing (taking it offline after a shop sale, lowering the number of copies, pushing a new price, putting it back on sale), it now sends back all of the listing's own fields exactly as Discogs holds them: notes, whether offers are allowed, location, weight and format quantity. Before, these were left out of the change, and Discogs may clear fields that are left out. Only matters with practice mode for Discogs switched off.
+* Fix: a listing's own reference (external ID) is no longer replaced by the shop product ID; only a listing without one gets the product ID.
+* Fix: listing notes go back to Discogs as you typed them. The Discogs API returns notes HTML-escaped (for example "->" as "-&gt;"); sending that text back could store the escaping twice, a little worse with every change.
+* New: after every change to a listing the plugin reads it back. If Discogs changed any of your own fields anyway, the log gets a "sync-attention" line with the old values, so you can put them back by hand.
+* Fix: records added by the automatic import of new Discogs listings no longer show escaped characters such as "-&gt;" in the notes of their product description.
+
+= 0.6.0 - 2026-09-24 =
+* Fix: records imported by 0.4 or earlier (always 1 copy in the shop) no longer stay at 1 when Discogs holds more copies. The first reconciliation counts only real evidence as shop sales: shop orders of that record that were never booked, and an empty shop stock that no order or Discogs sale explains. The shop then follows the Discogs quantity. A shop sale of a listing that was never read does that first read on the spot.
+* Fix: sites that ran 0.5.0 or 0.5.1 are repaired once on update. Records untouched since then get their phantom "shop sales not yet reflected on Discogs" removed. Records that changed since keep every open sale and are listed in an admin notice for a count by hand. Every step is written to the log, and an interrupted repair continues on the next admin page.
+* Fix: every way a record leaves the shop by hand is booked now: the first hand edit (also after a relist), Products → Bulk edit, records added to or removed from an existing order in wp-admin, and orders that were still unpaid when you updated. Before, a record sold at home could be put back in stock by the next reconciliation.
+* Fix: a cancelled or refunded order only puts a Discogs listing back on sale when the copy is really back in the shop; a multi-copy listing that went offline because every copy sold stays offline, with a note to relist it by hand at the right quantity.
+* Fix: a record relisted from the shop after it sold out on Discogs is no longer set to 0 and unlinked by its old, sold listing, and a late Discogs order for the old listing no longer lands on it.
+* Fix: an import never raises the stock of an existing record any more (an export can be older than the last reconciliation, and would put copies sold on Discogs back); the daily reconciliation raises it when Discogs really holds more. An import no longer creates products for sold listings, and a record that was in the shop before and left it is only created again after Discogs confirms, live, that it is for sale — with any shop sales that were still open kept out.
+* Fix: WooCommerce's "Duplicate" no longer copies a record's Discogs link (the record data stays). Records listed from the shop get stock management turned on, so the shop can follow Discogs.
+* Fix: restoring a restore point never raises the stock of a record linked to Discogs (copies may have sold since); prices, statuses and unlinked products are restored as before. Raise a linked record by hand if copies came back.
+* Fix: "Publish selected drafts" skips a record that sold since its draft was made, and records linked from the shop without stock management (before 0.6.0) get stock management once, so a sale on Discogs takes them out of stock.
+* Fix: the VAT margin report no longer crashes in a month with a refund, and refunds (per line or for the whole order) now lower the margin sale; the turnover monitor and the Orders tab count refunds too.
+* Security: the Discogs token is no longer sent back to the browser on the Settings page (leave the field empty to keep it), a value that is not a Discogs token is refused, and a new token makes the plugin look up the Discogs account again.
+* New setting "Add new Discogs listings to the shop automatically" (off by default). Records put up for sale on Discogs after your last import are added during the daily reconciliation, at most 25 a day, each one checked on Discogs right before it is added. Records you delete from the shop and records you listed from the shop are skipped. Listings a manual import failed on are retried. Two failures in a row, a Discogs rate limit or a reconciliation that hit its safety brake stop it for the day. The Sync tab shows how the last run went. Practice mode only logs what would be added.
+
+= 0.5.1 - 2026-09-24 =
+* Reconciliation now finds linked records whose listing has disappeared from your Discogs inventory, checks each one, and sets stock to 0 + unlinks it when Discogs confirms the listing is gone. A safety brake leaves everything untouched when unusually many listings are missing at once.
+* A listing that no longer exists on Discogs is logged as "listing gone" instead of an error when a shop sale tries to reach it; the link is archived so the record can be listed again.
+* New setting "Treat Draft/Expired listings as sold out" (off by default).
+* New admin warning when the reconciliation hit the safety brake.
+
+= 0.5.0 - 2026-09-24 =
+* Copies: the sync reads the quantity of every Discogs listing; a Discogs sale lowers the shop stock by one instead of to zero; a shop sale lowers the Discogs quantity where Discogs accepts it and otherwise asks you to (single-copy listings are still set to Draft).
+* Sold is sold: imports and the daily reconciliation never raise the stock of a record you sold or took off sale in the shop; stock only rises when the number of copies on Discogs rises. Existing shop stock is taken as the truth on the first run after this update.
+* Listings that sold out on Discogs are unlinked from the product, so a returned or restocked record can be listed again.
+* Practice mode split per direction (Discogs writes / shop stock), with an admin-wide warning while Discogs sales are not applied and a list of shop sales not yet reflected on Discogs.
+* Daily restore points (stock, price, status; 14 days) with one-click restore and CSV download.
+* Imports understand both Discogs inventory export formats, including the newer one with condition codes.
+* Fix: products listed from the shop without an RTK SKU are now found by the sync.
 
 = 0.4.1 - 2026-08-26 =
 * The "Listen" tab (YouTube previews from the Discogs release) can now be switched off under Settings; it stays on by default.

@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, qr code
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.7.6
+Stable tag: 0.7.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -32,14 +32,14 @@ Setup: see Installation. Every screen, setting and message: see the FAQ.
 * **Orders dashboard**: your latest Discogs and shop orders side by side, 30- and 90-day totals per channel, and your slowest movers.
 * **VAT tools for second-hand sellers**: margin scheme with the mandatory mention per country, a margin report, purchase prices, a small-business exemption mode and a turnover monitor.
 * **Fair/Shop Scan** (optional module): sell at a fair or in your shop by scanning QR stickers with your phone. No app store; works without a connection.
-* **Restore points**: a daily snapshot of stock, price and status of up to 5,000 records linked to a Discogs listing, kept 14 days, restorable in one click.
+* **Restore points**: a daily snapshot of stock, price and status of up to 5,000 linked records, kept 14 days, restorable in one click.
 * Every action is written to a change log, and the plugin stays well within Discogs' rate limits.
 
 = Requirements =
 
 * WordPress 6.5 or newer and PHP 7.4 or newer.
 * WooCommerce 8.0 or newer, installed and active. Imports and the sync run on WP-Cron, which fires only when someone visits your site: on a quiet site, set up a real cron job (ask your web host) or the sync lags behind.
-* A Discogs seller account. A Discogs personal access token is needed for the sync, for "List on Discogs" and for Discogs orders on the Orders tab. A CSV import also works without a token, but slower (25 instead of 60 requests per minute) and without cover images (Discogs gives image addresses only with a token).
+* A Discogs seller account. A Discogs personal access token is needed for the sync, "List on Discogs" and the Orders tab's Discogs orders. A CSV import works without one, but slower and without cover images.
 * Simple products only, one per Discogs listing. The daily reconciliation reads up to 10,000 Discogs listings (sold ones included); the Sync tab says when your shop has more.
 * For Fair/Shop Scan: your shop on HTTPS, pretty permalinks (not "Plain" under Settings → Permalinks), a phone with a camera, and a label printer for the stickers (see "Why this printer"). Tested with an iPhone (Safari) and a Mac (Chrome).
 
@@ -50,7 +50,7 @@ The sync needs your Discogs access token; without one nothing is scheduled and t
 * **The order check** (every 5 minutes by default): a Discogs sale lowers the shop stock by one copy, so a record cannot sell twice; a cancelled one brings it back.
 * **The daily reconciliation** compares your whole Discogs inventory with the shop and repairs differences. It catches sales made during practice mode, raises the shop stock when you added copies on Discogs, and takes a record out of stock when you deleted its listing on Discogs - unless unusually many listings go missing at once: then a safety brake leaves them alone and tells you, until a sample checked with Discogs confirms the deletions (then processed a portion per night). A product whose listing sold out is unlinked here, so it can be listed again when stock returns; raise its stock only after that, or this run sets it back to 0. It adds new listings the order check missed (up to 25 a day) and fills in missing record details on older linked products (never overwriting, at most 300 a day). It also keeps each record's Discogs price, and the Notes line of an imported product follows your Discogs notes unless you edited it in the shop.
 * **A shop sale** (a paid order, a till sale, a Fair/Shop Scan sale, a stock edit by hand, Products → Bulk edit, or records added to or removed from an order in wp-admin) sets a single-copy listing to **Draft** (reversible) or lowers a multi-copy listing by one. A copy that is really back in the shop (a cancelled or refunded order) puts a single-copy listing back on sale.
-* **Sold in both channels at once**: the first paid order wins and the Sync tab shows the conflict. Stock never goes below zero; RecordToko never cancels a Discogs order.
+* **Sold in both channels at once**: the first paid order wins and the Sync tab shows the conflict; RecordToko never cancels a Discogs order.
 
 When the plugin changes a listing, your own details (notes, offers, location, weight, your own reference) go back to Discogs unchanged. More: see FAQ.
 
@@ -63,20 +63,21 @@ Put a small QR sticker on each sleeve, next to your own price label. When a reco
 * **Who can scan**: administrators and shop managers automatically, on every product. Anyone else, such as a helper at a fair, needs the capability `recordtoko_scan` (via a role-editor plugin) and then sells published products only, without other admin access. The scan log records who scanned, kept 30 days: tell your staff.
 * **Offline**: scans wait on the phone and are sent later; each counts once.
 * **Your customer** scans the same sticker with an ordinary phone camera and sees your Discogs listing of the record, or its release page once sold. Only your logged-in app turns a scan into a sale.
-* **The app never** talks to Discogs itself or deletes anything on Discogs (unless you switched on deleting in RecordToko - the app then warns you).
+* **Checked before it sells**: a scan makes your shop look the record up on Discogs (read only) and in your webshop orders. Just sold elsewhere? The app asks who gets it before anything is booked.
+* **The app never** deletes anything on Discogs (unless you switched on deleting in RecordToko - the app then warns you).
 
 = Printing stickers =
 
 Each sticker is a **29 × 26 mm** PDF page for a 29 mm continuous roll: a QR code, "Artist – Title" and the grading, for example "VG+ / VG". A price only if you choose one under "Price on sticker" (WooCommerce → Fair/Shop Scan): the shop price or the Discogs price. Print from the app's Stickers tab, in numbered print jobs that continue where the paper ran out, or one again from Search.
 
 * **iPhone**: the ordinary print sheet; iOS takes the size from the PDF.
-* **Laptop: Chrome only**, with its own print dialog (other browsers turned or shrank the sticker), and a printer driver that offers a 29 × 26 mm paper size: see Installation.
+* **Laptop: Chrome only**, with its own print dialog, and a printer driver that offers a 29 × 26 mm paper size: see Installation.
 
 = Why this printer =
 
 Fair/Shop Scan was built and tested with the **Brother QL-820NWB** (the QL-820NWBc variant):
 
-* **No Brother software**, the hard requirement: one more app is the chore that makes people stop printing labels. iPhone and Mac print from their ordinary print dialog (the Mac once the driver offers the 29 × 26 mm size).
+* **No Brother software**: iPhone and Mac print from their ordinary print dialog.
 * **Wi-Fi**, the roll inside and an **automatic cutter**; **thermal printing**, so no ink that smudges or flakes off a sleeve.
 * **At a fair too**: on a battery (sold separately), with your phone's hotspot as its network.
 
@@ -91,7 +92,7 @@ Fair/Shop Scan bundles these libraries:
 * [FPDF](http://www.fpdf.org) 1.9 - FPDF licence (free use, modification and distribution). Creates the sticker PDF.
 * [jsQR](https://github.com/cozmo/jsQR) 1.4 - Apache License 2.0. Reads QR codes from the camera where the browser cannot (such as Safari on the iPhone).
 
-The bundled PHP copies are prefixed with RecordToko's own namespace so they cannot clash with other plugins; licence files are included.
+The bundled PHP copies carry RecordToko's own namespace, so they cannot clash with other plugins; licence files are included.
 
 = Privacy =
 
@@ -121,12 +122,13 @@ What is sent and when:
 * **Sync** (from the moment you save an access token, also in practice mode): every few minutes your Discogs orders since the last check (the first check goes back two hours) are read - and your newest For Sale listings when the automatic import is on and "Practice mode — shop stock" is off - and once a day your whole inventory. Changes are only sent from the address your token was saved on, after you switch off "Practice mode — Discogs": when a record sells in your shop its listing is set to Draft or its quantity is lowered; prices are sent when you choose to push them; "List on Discogs" creates Draft listings and reads Discogs' price suggestions. A new token is checked with Discogs, which returns your username.
 * **Likewise only after that**: a cancelled or refunded order puts a listing back on sale; with "Delete the Discogs listing instead of setting it to Draft" on, a sale deletes the listing; "Publish selected drafts (For Sale)" publishes your Drafts.
 * **When you use these screens**: the release search on the List on Discogs tab sends the words you type to Discogs' database search; the Orders tab reads your latest Discogs orders.
+* **Fair/Shop Scan** (if on): a scanned or undone record's listing and your newest orders are read, and the listings of a few records before their stickers print, at most 20 requests a minute; "Fetch now" runs one order check, with new listings.
 * **Authentication**: your Discogs personal access token is sent with every API request.
 * Nothing else is sent: no customer data, no telemetry.
 
 Service information: [Discogs Terms of Service](https://support.discogs.com/hc/en-us/articles/360009334333-Terms-of-Service), [Discogs Privacy Policy](https://support.discogs.com/hc/en-us/articles/360009334513-Privacy-Policy), [Discogs API Terms of Use](https://support.discogs.com/hc/en-us/articles/360009334593-API-Terms-of-Use).
 
-**YouTube (img.youtube.com, www.youtube-nocookie.com)**, operated by Google LLC, for the "Listen" tab on product pages. That tab is on by default; switch it off on the Settings tab ("Listen tab"). While it is on and a product has videos, the tab shows preview images from img.youtube.com (lazy-loaded): the visitor's browser loads them when the tab's content is shown - in most themes when the visitor opens the tab, in themes that show all tabs at once when the page is viewed. A video loads from youtube-nocookie.com only after the visitor clicks it. Your server sends nothing to YouTube. [YouTube Terms of Service](https://www.youtube.com/t/terms), [Google Privacy Policy](https://policies.google.com/privacy).
+**YouTube (img.youtube.com, www.youtube-nocookie.com)**, operated by Google LLC, for the "Listen" tab on product pages. On by default; switch it off on the Settings tab ("Listen tab"). For a product with videos, the visitor's browser loads preview images from img.youtube.com (lazy-loaded) when the tab's content is shown: in most themes when the tab is opened, in themes that show all tabs at once with the page. A video loads from youtube-nocookie.com only after the visitor clicks it. Your server sends nothing to YouTube. [YouTube Terms of Service](https://www.youtube.com/t/terms), [Google Privacy Policy](https://policies.google.com/privacy).
 
 **discogs.com, for customers who scan a QR sticker** (Fair/Shop Scan only). The sticker leads to an address on your own shop, which redirects the customer's browser to the record's page on www.discogs.com (or to your shop). Your server sends nothing to Discogs for this, and the redirect sets no cookie.
 
@@ -150,7 +152,7 @@ RecordToko's screen, WooCommerce → Discogs Sync, has six tabs: Settings, Impor
 * "Access token": your Discogs personal access token. The saved token is never shown again: leave the field empty to keep it, or tick "Remove the saved token". A token Discogs refuses is not saved; the tab shows the Discogs account of the saved token.
 * "Listen tab": a "Listen" tab with YouTube previews from the Discogs release on product pages. On by default; see Privacy.
 * "Selling at a fair or in a shop": switches Fair/Shop Scan on (see below). Off by default.
-* "Price rule": "Adjustment type" ("Percent" or "Fixed amount") and "Amount" (may be negative: percent adjusts the Discogs price by this percentage, fixed adds or subtracts this amount); an optional "Floor price" (minimum price); an optional "Exempt below" (records whose Discogs price is lower get no discount and no rounding); and "Rounding": "None", "Psychological (x.95, always rounds down)", "Round up to x.99" (can raise the price slightly above the plain discount) or "Round down to x.99". A fixed reduction larger than a record's price never makes it free: that record keeps its Discogs price (set a floor price to control this).
+* "Price rule": "Adjustment type" ("Percent" or "Fixed amount") and "Amount" (may be negative); an optional "Floor price" (minimum price); an optional "Exempt below" (records whose Discogs price is lower get no discount and no rounding); and "Rounding": "None", "Psychological (x.95, always rounds down)", "Round up to x.99" or "Round down to x.99". A fixed reduction larger than a record's price never makes it free: that record keeps its Discogs price (set a floor price to control this).
 
 **The first import (Import tab)**
 
@@ -158,11 +160,15 @@ RecordToko's screen, WooCommerce → Discogs Sync, has six tabs: Settings, Impor
 2. "Step 2: preview (dry run)": totals for what will be created, updated and left alone, plus a sample of rows (action, SKU and product name). Prices, stock and status show after the import: check a few products then. Records that left the shop before are checked on Discogs first.
 3. "Step 3: confirm": click "Run import for real". The import runs in batches in the background, with a live progress bar and the tail of the change log; when it created records, a full reconciliation follows to catch records sold since the export. "Reset stuck import" clears a stuck import; an import that stalls for over an hour is cleaned up automatically.
 
-Use the unmodified export from Discogs (Marketplace → Export inventory), made right before you import. Do not open and re-save it in a spreadsheet first: that can change the price format, and the plugin refuses a malformed row (naming it) rather than import it wrongly. Both Discogs export formats are understood, including the newer one with condition codes.
+Use the unmodified export from Discogs (Marketplace → Export inventory), made right before you import. Do not open and re-save it in a spreadsheet first: that can change the price format, and the plugin refuses a malformed row (naming it) rather than import it wrongly. Both Discogs export formats work.
 
-Per record an import creates a WooCommerce product with the SKU `RTK-<Discogs listing ID>`; the name "Artist – Title (Format, Year)"; a description with label and catalogue number, media and sleeve condition, your notes and a track list table; the cover image; genres and styles as categories; stock from the number of copies; the record details (condition, catalogue number, release ID); and the shipping weight from the CSV's `weight` column (grams, converted to your store's weight unit; a hand-set weight is kept when the listing has none). Listings that are not "For Sale" arrive as drafts, published once their listing is For Sale. Every product page carries the "Data provided by Discogs" attribution required by the Discogs API terms.
+Per record an import creates a WooCommerce product with the SKU `RTK-<Discogs listing ID>`; the name "Artist – Title (Format, Year)"; a description with label and catalogue number, media and sleeve condition, your notes and a track list table; the cover image; genres and styles as categories; stock from the number of copies; the record details (condition, catalogue number, release ID); and the shipping weight from the CSV's `weight` column (grams, converted to your store's weight unit; a hand-set weight is kept when the listing has none). Listings that are not "For Sale" arrive as drafts, published once their listing is For Sale.
 
 Re-importing is safe: records are matched by SKU, so you get updates, not duplicates. Price, status, categories and record details are refreshed; stock is never raised by an import (an export can be older than the last reconciliation). The product name, descriptions, any photo you added yourself and a price you set by hand are left untouched (the daily reconciliation does follow the Notes line, see How syncing works). Products that RecordToko did not create are never touched, even if their SKU matches.
+
+**Record format**
+
+If your shop has a product attribute "Format" (or "Formaat") with the terms `lp`, `12-inch`, `10-inch` and `7-inch`, an import sets it (an LP is `lp` whatever its size), never overwriting yours or creating a term. For records imported before 0.7.7, "Fill the format" on the Import tab reads it from the title RecordToko gave them: a count first, then 50 at a time, with Stop. It sends nothing to Discogs and changes no price, stock or status.
 
 **Practice mode**
 
@@ -200,7 +206,7 @@ Only users who can manage WooCommerce see this page. It holds:
 
 * the link to the app;
 * the **mode**: Fair or Shop (see FAQ);
-* the **app address**: `/scanner/` by default; 3 to 40 lowercase letters, digits or dashes, not one already in use. Every earlier address (also `/beursscan/`) redirects to the new one, so an installed home-screen app still opens; add it again from the new address when convenient, so it also starts offline;
+* the **app address**: `/scanner/` by default; 3 to 40 lowercase letters, digits or dashes, not one already in use. Every earlier address (also `/beursscan/`) redirects to the new one; add the home-screen app again from the new address when convenient, so it also starts offline;
 * **who can scan** (see Description);
 * **price on sticker**: no price (the default), the shop price as your shop shows it, or the Discogs price, which a customer sees after scanning. A record without a known Discogs price gets the shop price, and the app says so;
 * an error when permalinks are set to "Plain": the app and the sticker addresses need pretty permalinks;
@@ -226,7 +232,7 @@ The app has four tabs at the bottom: **Scan**, **Today**, **Search** and **Stick
 
 On a laptop, print from **Google Chrome**, with its own print dialog (see FAQ).
 
-1. **Paper size.** Chrome lists the paper sizes your printer driver offers; one must be 29 × 26 mm. The tested Mac's driver lacked it (stickers came out tiny); a custom size was added to its description file (PPD) by hand. If you cannot add the size, print from your phone, or save the PDF and use the Terminal command `lp -o media=Custom.29x26mm -o CutMedia=EndOfPage qr-stickers.pdf`, which passes the size itself and cuts after every sticker.
+1. **Paper size.** Chrome lists the paper sizes your printer driver offers; one must be 29 × 26 mm. The tested Mac's driver lacked it; a custom size was added to its description file (PPD) by hand. If you cannot add the size, print from your phone, or save the PDF and use the Terminal command `lp -o media=Custom.29x26mm -o CutMedia=EndOfPage qr-stickers.pdf`, which passes the size itself and cuts after every sticker.
 2. **Install the app in Chrome** (optional): open your app address in Chrome and click the install icon in the address bar (or use the Chrome menu). Log in with "Remember Me".
 3. **First print.** In Chrome's print dialog choose your Brother printer as "Destination". Under "More settings", check that "Paper size" is the 29 × 26 mm size. Do not change "Layout" or "Scale". Chrome remembers the printer: next time just Ctrl+P / Cmd+P → Print. Never click "Print using system dialog".
 
@@ -234,8 +240,8 @@ Scanning with the laptop's built-in camera works too: click "Start camera" and h
 
 **Printing your first stickers (Stickers tab)**
 
-1. Open the Stickers tab. It lists published records with stock (and stock management), with LP selected and "Only without a sticker" on. "Listed on Discogs" lists instead what you put on Discogs since a moment (last hour, today, or one you choose), oldest first.
-2. Choose "LP", "Singles", "Other" or "All", or search by artist, title or number. Switch off "Only without a sticker" to also see records that already have one, with the date it was printed and, with a price on stickers, whether the price changed since; "Only with a changed price" lists just those. The format filter reads a product attribute "Format" (or "Formaat") with the terms `lp`, `7-inch`, `10-inch` and `12-inch`. Without it every filter shows all records. Developers: filters `rtfs_format_taxonomy` and `rtfs_format_groups`.
+1. Open the Stickers tab. It lists published records with stock (and stock management), with LP selected and "Only without a sticker" on. "Listed on Discogs" lists instead what you put on Discogs since a moment (last hour, today, or one you choose). Both show the newest on top and print oldest first. "Fetch now" (shop managers) gets new Discogs listings right away.
+2. Choose "LP", "Singles", "Other" or "All", or search by artist, title or number. Switch off "Only without a sticker" to also see records that already have one, with the date it was printed and, with a price on stickers, whether the price changed since; "Only with a changed price" lists just those. The format filter reads the format attribute (see "Record format" above); without it every filter shows all records. Developers: filters `rtfs_format_taxonomy` and `rtfs_format_groups`.
 3. Tick records, or tap "Select all" ("Load more" shows the next 100). Ticked records go into the sticker queue, which stays through searches, filters and restarts.
 4. Tap "Print" (or "Print all …" under "Listed on Discogs"): the app makes a numbered print job and prints it in portions of 200 (see FAQ: printing from a phone or a laptop).
 5. The app asks "Did stickers 1–45 come out right? Then they are marked as printed." Tap OK when they did: they leave the "Only without a sticker" list. Paper or ink ran out? Tap Cancel, tap the last good sticker, then "Continue printing from no. …" or "Everything up to no. … printed fine".
@@ -253,7 +259,7 @@ Until RecordToko 0.7.0 the scan app was a separate plugin. The module uses its a
 3. Check that WooCommerce → Fair/Shop Scan shows no warning, that a sticker scanned with an ordinary camera opens Discogs and that `/beursscan/` redirects to `/scanner/`. Do one real scan and undo it.
 4. Only then delete the old plugin. That removes only its files: the scan log, sticker marks and settings stay.
 
-An old home-screen icon that starts on `/beursscan/` is redirected but does not work offline: let its waiting scans finish, then add the app again from `/scanner/`. The app's texts now come from RecordToko's translations (see FAQ: "Which languages does the app speak?").
+An old home-screen icon that starts on `/beursscan/` is redirected but does not work offline: let its waiting scans finish, then add the app again from `/scanner/`.
 
 == Frequently Asked Questions ==
 
@@ -280,11 +286,11 @@ No. Your server only talks to Discogs (api.discogs.com, and i.discogs.com for co
 
 = Does the plugin write anything back to Discogs? =
 
-Only when you let it, and never by surprise. The sync starts in practice mode and logs what it would do without touching anything. Once you switch practice mode for Discogs off, a paid shop order (or a Fair/Shop Scan or till sale) sets a single-copy listing to Draft or lowers the quantity of a multi-copy listing, a cancelled order brings it back, and - only if you enable it - shop price changes are pushed to your listings. An order on hold (bank transfer, cheque) takes the copy out of the shop, but its listing stays for sale until the order is paid. Records marked "Do not offer this record on Discogs" are never touched, and RecordToko never cancels a Discogs order. New listings are only created from the "List on Discogs" tab, by you, and always as Drafts first.
+Only when you let it. The sync starts in practice mode and logs what it would do without touching anything. Once you switch practice mode for Discogs off, a paid shop order (or a Fair/Shop Scan or till sale) sets a single-copy listing to Draft or lowers the quantity of a multi-copy listing, a cancelled order brings it back, and - only if you enable it - shop price changes are pushed to your listings. An order on hold (bank transfer, cheque) takes the copy out of the shop, but its listing stays for sale until the order is paid. Records marked "Do not offer this record on Discogs" are never touched, and RecordToko never cancels a Discogs order. New listings are only created from the "List on Discogs" tab, by you, and always as Drafts first.
 
 = Does RecordToko ever delete listings on Discogs? =
 
-Not by default. A sale sets a single-copy listing to Draft (reversible) or lowers the quantity. Deleting instead is a separate setting on the Sync tab ("Delete the Discogs listing instead of setting it to Draft"), off by default, because a deleted listing cannot be restored. Fair/Shop Scan warns you on its settings page and in the app while that setting is on. Deleting or trashing a product in the shop changes nothing on Discogs: sold it elsewhere? Set its stock to 0 first, which takes the listing offline.
+Not by default. A sale sets a single-copy listing to Draft (reversible) or lowers the quantity. Deleting instead is a separate setting on the Sync tab ("Delete the Discogs listing instead of setting it to Draft"), off by default, because a deleted listing cannot be restored. Fair/Shop Scan warns you while it is on. Deleting or trashing a product in the shop changes nothing on Discogs: sold it elsewhere? Set its stock to 0 first, which takes the listing offline.
 
 = What is practice mode? =
 
@@ -292,7 +298,7 @@ A safety net, on by default and separate per direction: "Practice mode — Disco
 
 = Will the sync change my own listing details on Discogs? =
 
-No. Whenever the plugin changes a listing (taking it offline, lowering the quantity, pushing a price, putting it back on sale), it sends back the listing's own fields exactly as Discogs holds them: notes, offers, location, weight, format quantity and your own reference (external ID). It then reads the listing back; if Discogs changed any of them anyway, the log gets a "sync-attention" line with the old values, so you can put them back by hand.
+No. Whenever the plugin changes a listing, it sends back the listing's own fields exactly as Discogs holds them: notes, offers, location, weight, format quantity and your own reference (external ID). It then reads the listing back; if Discogs changed any of them anyway, the log gets a "sync-attention" line with the old values, so you can put them back by hand.
 
 = Can I keep a record off Discogs? =
 
@@ -300,31 +306,27 @@ Yes. Tick "Do not offer this record on Discogs" in the product editor and the sy
 
 = Does it work with a till (POS plugin)? =
 
-Yes. Sales through till plugins such as PayPal Zettle, Square, FooSales, Jovvie, WCPOS and Woo POS are booked as shop sales and reach Discogs like a webshop order, also when the till writes the stock without an order (since 0.7.6). Stock another plugin writes past WooCommerce is booked at the next daily reconciliation, without reaching Discogs: see "Unreflected shop sales" on the Sync tab. Fair/Shop Scan's Shop mode is not a (fiscal) cash register: where the law asks for one, use your own till.
+Yes. Sales through till plugins such as PayPal Zettle, Square, FooSales, Jovvie, WCPOS and Woo POS are booked as shop sales and reach Discogs like a webshop order, also when the till writes the stock without an order. Stock another plugin writes past WooCommerce is booked at the next daily reconciliation, without reaching Discogs: see "Unreflected shop sales" on the Sync tab. Fair/Shop Scan's Shop mode is not a (fiscal) cash register: where the law asks for one, use your own till.
 
 = Where does the shop price come from? =
 
-Normally Discogs is the source: your price rule sets the shop price at import. A later Discogs price change reaches the shop with a re-import, or daily with "Let the shop price follow a changed Discogs price" on the Sync tab (off by default; nothing is sent to Discogs). A price you edit by hand in WooCommerce is locked automatically and kept through both. If you deliberately edit prices in the shop and want Discogs to follow, switch on "Also push shop price changes to Discogs" (off by default).
+Normally Discogs is the source: your price rule sets the shop price at import. A later Discogs price change reaches the shop with a re-import, or daily with "Let the shop price follow a changed Discogs price" on the Sync tab (off by default; nothing is sent to Discogs), then also when the scan app reads the record. A price you edit by hand in WooCommerce is locked automatically and kept through both. If you deliberately edit prices in the shop and want Discogs to follow, switch on "Also push shop price changes to Discogs" (off by default).
 
 = I sell several copies of the same record. Does that work? =
 
-Yes. RecordToko reads the number of copies on each Discogs listing and keeps the shop stock in step: one Discogs sale is one copy less in the shop, one shop sale is one copy less on Discogs. When Discogs does not accept a lower quantity (its API does not officially support it), you get a reminder to lower it by hand; the daily reconciliation notices when you have. Returned records or extra copies: raise the quantity on Discogs and the shop follows at the next daily reconciliation. Raising only the shop stock does not last for a record linked to Discogs: the reconciliation sets it back. RecordToko never raises a Discogs quantity itself. A multi-copy listing that went offline because every copy sold stays offline after a cancelled order, with a note to relist it by hand at the right quantity.
+Yes. RecordToko reads the number of copies on each Discogs listing and keeps the shop stock in step: one Discogs sale is one copy less in the shop, one shop sale is one copy less on Discogs. When Discogs does not accept a lower quantity, you get a reminder to lower it by hand; the daily reconciliation notices when you have. Returned records or extra copies: raise the quantity on Discogs and the shop follows at the next daily reconciliation. Raising only the shop stock does not last for a record linked to Discogs: the reconciliation sets it back. RecordToko never raises a Discogs quantity itself. A multi-copy listing that went offline because every copy sold stays offline after a cancelled order, with a note to relist it by hand at the right quantity. When a sale makes Discogs move the copies left to a new listing, RecordToko follows the record there.
 
 = Do new Discogs listings appear in my shop automatically? =
 
-Only when you tick "Add new Discogs listings to the shop automatically" on the Sync tab (it needs one import on the Import tab first). Every order check (every 5 minutes by default) then also looks at your newest For Sale listings on Discogs and adds new ones, up to 10 per check, oldest first, each checked on Discogs first, exactly as an import adds it (price rules, photo, track list, number of copies): a hundred are in within the hour. A record that fails three checks is left to the daily reconciliation, which adds what the quick check missed (up to 25 a day). The quick check needs "Follow Discogs sales in the shop" on, and pauses while a manual import runs, after a reconciliation that hit its safety brake, and in practice mode for the shop stock. Records you deleted from the shop, or listed from the shop, are never brought in. Without the setting, new listings come in with your next import.
+Only when you tick "Add new Discogs listings to the shop automatically" on the Sync tab (it needs one import on the Import tab first). Every order check (every 5 minutes by default) then also looks at your newest For Sale listings on Discogs and adds new ones, up to 10 per check, oldest first, each checked on Discogs first and added as an import adds it: a hundred are in within the hour. A record that fails three checks is left to the daily reconciliation, which adds what the quick check missed (up to 25 a day). The quick check needs "Follow Discogs sales in the shop" on, and pauses while a manual import runs, after a reconciliation that hit its safety brake, and in practice mode for the shop stock. Records you deleted from the shop, or listed from the shop, are never brought in. Without the setting, new listings come in with your next import. "Fetch now" in the scan app's Stickers tab runs one such check at once.
 
 = What happens to existing products when I re-import? =
 
-They are updated, not duplicated: products are matched by SKU, which holds the Discogs listing ID. What is refreshed and what is kept: see Installation, "The first import".
-
-= Which file does the CSV upload expect? =
-
-The unmodified inventory export from Discogs (Marketplace → Export inventory), not re-saved in a spreadsheet - see Installation.
+They are updated, not duplicated: products are matched by SKU (the Discogs listing ID). What is refreshed and kept: see Installation, "The first import".
 
 = Why is a dry run mandatory? =
 
-An import can create or change hundreds of products at once, so you always see first what will be created, updated and left alone, and any errors, and confirm before anything is written.
+An import can change hundreds of products at once: you see first what will be created, updated and left alone, and any errors, and confirm before anything is written.
 
 = Will I run into Discogs rate limits? =
 
@@ -355,7 +357,7 @@ A read-only overview; managing orders stays on Discogs and in WooCommerce. "Rece
 * "Conflicts": double sales and other problems that need you.
 * "Sold records back for sale on Discogs": sold listings Discogs put up for sale again (a cancelled order?) that RecordToko could not link back itself. Check the record, then "Link back"; the shop stock is kept.
 * "Recent sync activity": the last 25 sync lines of the log, which keeps most lines 180 days.
-* "Restore points": a daily snapshot of stock, price and status of up to 5,000 records linked to a Discogs listing, kept 14 days. "Restore" puts them back (it never touches Discogs, and never raises the stock of a record linked to Discogs, because copies may have sold since); "Download CSV" exports one; "Take snapshot now" makes one by hand.
+* "Restore points": a daily snapshot of stock, price and status of up to 5,000 linked records, kept 14 days. "Restore" puts them back (it never touches Discogs, and never raises the stock of a record linked to Discogs, because copies may have sold since); "Download CSV" exports one; "Take snapshot now" makes one by hand.
 
 = Does RecordToko handle VAT for second-hand records? =
 
@@ -377,7 +379,7 @@ When shop-stock practice mode is on, shop sales are not reflected on Discogs yet
 
 = What do I need for Fair/Shop Scan? =
 
-Your shop on HTTPS with pretty permalinks, a phone with a camera (tested: iPhone with Safari), and for the stickers a label printer that prints a 29 × 26 mm page - tested with the Brother QL-820NWB and its 29 mm DK-22210 roll. Setup: see Installation.
+Your shop on HTTPS with pretty permalinks, a phone with a camera and a label printer for 29 × 26 mm stickers: see Requirements and "Why this printer". Setup: see Installation.
 
 = Can a customer sell a record by scanning my sticker? =
 
@@ -393,7 +395,7 @@ Either way the Discogs listing follows.
 
 = I sell as a business. What must I keep? =
 
-If you sell as a business you will normally have to keep your own records of every sale (for example date, price and how it was paid; under the margin scheme also the purchase price). What exactly is required differs per country - ask your accountant. In Fair mode the app keeps none of this: not in WooCommerce, and not on the phone beyond a week. Shop mode records an order per scan, but at the shop price, not necessarily the price you agreed. This is general information, not tax advice.
+As a business you normally keep your own record of every sale (date, price, how it was paid; under the margin scheme also the purchase price); ask your accountant what your country requires. Fair mode keeps none of this, in WooCommerce or on the phone beyond a week. Shop mode records an order per scan, but at the shop price, not necessarily the price you agreed. General information, not tax advice.
 
 = Can a helper scan without being an administrator? =
 
@@ -414,6 +416,10 @@ Messages appear at the top; tap one to close it. A double tap on Sold, or a stic
 No sticker on the sleeve? Tab Search: type at least two characters of the artist, title, catalogue number or SKU (every word must match), or a whole Discogs listing or release number. Tap the record for the same confirm card, then "Sold". Search shows up to 20 published products.
 
 Records only in your webshop carry the label "Shop only (not on Discogs)"; selling them changes only the shop stock. Products without stock management (for example made to order) have no Sold button.
+
+= What if the record was just sold on Discogs or in the webshop? =
+
+When you scan a record, your shop reads its Discogs listing and newest orders and checks your webshop orders; the card says what it found ("Sold on Discogs — do not hand it over yet"). Last copy just sold elsewhere? Nothing is booked until you choose: "Sell online" leaves it to that buyer (put it aside); "Sell to this customer" books the sale and lists the Discogs order (reason Item Unavailable) or webshop order to cancel by hand. Offline nothing is checked: a clash shows under Today ("sold twice") once sent. Discogs not answering? You can still sell.
 
 = What do the app's messages mean? =
 
@@ -436,7 +442,7 @@ Records only in your webshop carry the label "Shop only (not on Discogs)"; selli
 
 Open the Today tab: your sales are grouped per customer ("Customer 4 · 14:32"). One record back: tap "Undo" next to it and confirm. The whole sale back: "Undo whole sale". Undo works without a connection too; it then waits in the queue like a sale.
 
-* **Single copy**: shop stock +1, and RecordToko puts the Discogs listing back For Sale.
+* **Single copy**: shop stock +1, and RecordToko puts the Discogs listing back For Sale (not when it sold on Discogs too: it stays off sale for that buyer).
 * **Several copies**: shop stock +1, but raise the quantity on Discogs yourself (RecordToko never raises it; the app says so).
 * **Shop mode**: the order the scan created is cancelled, and WooCommerce puts the stock back.
 
@@ -483,11 +489,11 @@ The shop must run on HTTPS: browsers only give a page the camera over HTTPS. Som
 
 = What exactly is on a sticker? =
 
-The QR code (15.5 mm, readable from a little distance); under it, in small bold type, "Artist – Title" on one line (shortened with "…"), to match stickers to sleeves; and the grading as "media / sleeve", for example "VG+ / VG" or "NM / Generic". A price only if you choose one under "Price on sticker" (WooCommerce → Fair/Shop Scan): the QR code is then 13.5 mm, the price large underneath. Otherwise, put the sticker next to your own price label. How to choose and print a batch: see Installation, "Printing your first stickers".
+The QR code (15.5 mm, readable from a little distance); under it, in small bold type, "Artist – Title" on one line (shortened with "…"), to match stickers to sleeves; and the grading as "media / sleeve", for example "VG+ / VG" or "NM / Generic". A price only if you choose one under "Price on sticker" (WooCommerce → Fair/Shop Scan): the QR code is then 13.5 mm, the price large underneath. Otherwise, put the sticker next to your own price label.
 
 = How do I print one sticker again, or several copies? =
 
-Damaged or lost: tab Search → tap the record → "Print sticker" (on a phone the print sheet opens at once, also at a fair), or "Add to sticker queue" to print it later with others. "Has a sticker" and "No sticker after all" set its sticker state by hand. Several copies of the same record share one QR code: print one per copy ("Listed on Discogs" can, with "All copies"). Every scan counts as one copy.
+Damaged or lost: tab Search → tap the record → "Print sticker", or "Add to sticker queue" to print it later with others. "Has a sticker" and "No sticker after all" set its sticker state by hand. Several copies of the same record share one QR code: print one per copy ("Listed on Discogs" can, with "All copies"). Every scan counts as one copy.
 
 = How do I print from my iPhone? =
 
@@ -499,7 +505,7 @@ The stickers open as a PDF in a new tab (allow pop-ups for your shop). Chrome's 
 
 = Do I have to buy the Brother QL-820NWB? =
 
-No, but it is the only printer tested. Its roll, the **DK-22210**, is 29 mm continuous paper, so the PDF sets the sticker length (26 mm), with the QR code and text clear of the cut edges. At **300 dpi** the bold text stays sharp. Other AirPrint label printers with a 29 mm continuous roll may work: print one sticker first and check that it scans.
+No, but it is the only printer tested. Its roll, the **DK-22210**, is 29 mm continuous paper, so the PDF sets the sticker length (26 mm), with the QR code and text clear of the cut edges. Other AirPrint label printers with a 29 mm continuous roll may work: print one sticker first and check that it scans.
 
 = Troubleshooting: the app shows a 404 or a WordPress page =
 
@@ -551,6 +557,9 @@ Maybe: eBay is feasible (with your own free eBay developer keys), Vinted has no 
 10. The Orders dashboard: your latest Discogs and shop orders side by side, per-channel totals and your slowest movers.
 
 == Upgrade Notice ==
+
+= 0.7.7 =
+A record whose Discogs listing is split after a sale follows the new listing instead of coming back as a second product. The scan app checks Discogs and the webshop before booking a sale. New: the format attribute at import, "Fill the format" and "Fetch now".
 
 = 0.7.6 =
 Scan app: a sticker queue, printing what you listed on Discogs since a moment, and numbered print jobs that resume where the paper ran out. A staging copy of your site writes nothing to Discogs. The daily reconciliation runs in portions. Till (POS) sales are booked as shop sales.
@@ -604,6 +613,21 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.7.7 - 2026-12-15 =
+* Fix: when one copy of a Discogs listing with more copies sells, Discogs marks that listing Sold and moves the copies left to a new listing. RecordToko now moves the record's link to that new listing, keeping its SKU, stock and counters, so those copies no longer come back as a second product through the automatic import or the daily reconciliation. New listings of that release wait until the record has followed; "Recent sync activity" shows each move.
+* New: an import gives each record your shop's format attribute ("Format" or "Formaat", terms LP, 12", 10" and 7") when the shop has it and the record has no format yet; nothing is overwritten and no term is created. For records imported earlier, "Fill the format" on the Import tab counts what it would do, then reads the format from the title RecordToko gave them, 50 at a time, with progress and Stop. Nothing is sent to Discogs; price, stock and status stay as they are.
+* New: Fair/Shop Scan checks a record before it is sold. When you scan it, the shop reads its Discogs listing and newest orders (read only, at most 20 requests a minute) and looks for webshop orders that hold it, and the card says what it found. When the last copy was just sold on Discogs or in the webshop, nothing is booked until you choose "Sell online" (kept for that buyer) or "Sell to this customer" (booked; the app and the Sync log say which Discogs or webshop order to cancel by hand). A scan sent later that clashes shows under Today as "sold twice". When Discogs cannot be checked, you can still sell.
+* New: a Discogs sale the scan app sees before the shop has taken it off starts an order check in the background (at most once a minute).
+* New: the scan app's read of Discogs brings the record's Discogs price up to date as the daily reconciliation does (the shop price too with "Let the shop price follow a changed Discogs price" on), also right before up to 10 stickers with a price are printed, so the card and the sticker show the price of now.
+* New: "Fetch now" in the app's Stickers tab (shop managers and administrators) gets the listings you just put on Discogs into the shop at once: one order check with new listings, at most once every 15 seconds, also with the automatic import off. It says what came of it, or what is in the way.
+* New: Search and the Stickers list show the label with your Discogs location ("Joe Gibbs / Box 12") in place of the catalogue number. Imports keep the label; older records read it from their description.
+* Changed: the Stickers list shows the record added last on top, under every filter, in a search and under "Listed on Discogs"; "Load more" goes on below the last record shown. Stickers still print oldest first ("Print all", "Select all"); the sticker queue keeps its own order.
+* Fix: Fair/Shop Scan: undoing a sale no longer puts a copy that went to a Discogs buyer back on sale; when that order was cancelled since, the app says to put the record back on sale yourself. A cancelled Discogs order no longer brings back a record sold here after its link was archived.
+* Fix: Fair/Shop Scan: a tap on Sold while the card is still checking is not booked at a price the card did not show; a sale and an undo read the stock of that moment; a sticker is never printed from a PDF fetched long before; a helper no longer sees the order numbers of a shop manager's sales on the same phone.
+* Fix: a record sold twice in the shop (by scan while a webshop customer paid) is no longer raised to 0 by the daily reconciliation, so cancelling one of the two sales cannot put a record that is gone back in stock.
+* Fix: a new listing posted after the orders were last read waits for the next order check: it may hold the copies left of a sale not seen yet. A product with a "Formaat" text attribute of its own gets no second format.
+* Developers: new routes GET rtfs/v1/check/{code} and rtfs/v1/fetch-now (POST, GET); rtfs/v1/sell accepts ask and force; filters rtfs_discogs_checks_per_minute (0 turns the scan app's look at Discogs off), rtfs_discogs_sale_cache and rtfs_orders_soon. The import fills the attribute rtfs_format_taxonomy names.
 
 = 0.7.6 - 2026-12-09 =
 * New: Fair/Shop Scan has a sticker queue: records you tick, or add from their card in Search, stay queued through searches, filters and restarts. Print it from the Stickers tab or from the queue bar in Search.
@@ -681,46 +705,4 @@ Recommended for everyone: prices written with a comma are now refused instead of
 * New: imports also store the catalogue number on every product (media and sleeve condition and release id were already stored). The daily reconciliation fills in missing condition, catalogue number and release id on older products that are still linked to a Discogs listing, from the inventory it already reads: only missing values, never overwriting, not while "Practice mode — shop stock" is on, and not on a day the safety brake stopped the run.
 * The QR and PDF libraries are bundled under RecordToko's own prefix, so they cannot clash with other plugins.
 
-= 0.6.2 - 2026-11-20 =
-* New: with "Add new Discogs listings to the shop automatically" on, every order check (every 5 minutes by default) also looks at your newest For Sale listings on Discogs and adds the new ones to the shop: up to 10 per check, oldest first, each checked on Discogs right before it is added, exactly as before. A record you put up for sale is in the shop within minutes, a batch of a hundred within the hour. Before, new listings waited for the daily reconciliation and came in at most 25 a day.
-* The quick check costs one Discogs request when nothing is new and writes to the activity log only when it adds something or fails. A record that fails three checks is left to the daily reconciliation, so it cannot flood the log. The quick check pauses while a manual import runs, after a reconciliation that hit its safety brake and in practice mode for the shop (the daily run still reports what would be added).
-* The daily reconciliation keeps adding what the quick check cannot see (up to 25 a day), and the two never run at the same time, so a record is never created twice.
-* The Sync tab shows when the last run that found new listings took place.
-
-= 0.6.1 - 2026-10-30 =
-* Fix: when the plugin changes a Discogs listing (taking it offline after a shop sale, lowering the number of copies, pushing a new price, putting it back on sale), it now sends back all of the listing's own fields exactly as Discogs holds them: notes, whether offers are allowed, location, weight and format quantity. Before, these were left out of the change, and Discogs may clear fields that are left out. Only matters with practice mode for Discogs switched off.
-* Fix: a listing's own reference (external ID) is no longer replaced by the shop product ID; only a listing without one gets the product ID.
-* Fix: listing notes go back to Discogs as you typed them. The Discogs API returns notes HTML-escaped (for example "->" as "-&gt;"); sending that text back could store the escaping twice, a little worse with every change.
-* New: after every change to a listing the plugin reads it back. If Discogs changed any of your own fields anyway, the log gets a "sync-attention" line with the old values, so you can put them back by hand.
-* Fix: records added by the automatic import of new Discogs listings no longer show escaped characters such as "-&gt;" in the notes of their product description.
-
-= 0.6.0 - 2026-09-24 =
-* Fix: records imported by 0.4 or earlier (always 1 copy in the shop) no longer stay at 1 when Discogs holds more copies. The first reconciliation counts only real evidence as shop sales: shop orders of that record that were never booked, and an empty shop stock that no order or Discogs sale explains. The shop then follows the Discogs quantity. A shop sale of a listing that was never read does that first read on the spot.
-* Fix: sites that ran 0.5.0 or 0.5.1 are repaired once on update. Records untouched since then get their phantom "shop sales not yet reflected on Discogs" removed. Records that changed since keep every open sale and are listed in an admin notice for a count by hand. Every step is written to the log, and an interrupted repair continues on the next admin page.
-* Fix: every way a record leaves the shop by hand is booked now: the first hand edit (also after a relist), Products → Bulk edit, records added to or removed from an existing order in wp-admin, and orders that were still unpaid when you updated. Before, a record sold at home could be put back in stock by the next reconciliation.
-* Fix: a cancelled or refunded order only puts a Discogs listing back on sale when the copy is really back in the shop; a multi-copy listing that went offline because every copy sold stays offline, with a note to relist it by hand at the right quantity.
-* Fix: a record relisted from the shop after it sold out on Discogs is no longer set to 0 and unlinked by its old, sold listing, and a late Discogs order for the old listing no longer lands on it.
-* Fix: an import never raises the stock of an existing record any more (an export can be older than the last reconciliation, and would put copies sold on Discogs back); the daily reconciliation raises it when Discogs really holds more. An import no longer creates products for sold listings, and a record that was in the shop before and left it is only created again after Discogs confirms, live, that it is for sale — with any shop sales that were still open kept out.
-* Fix: WooCommerce's "Duplicate" no longer copies a record's Discogs link (the record data stays). Records listed from the shop get stock management turned on, so the shop can follow Discogs.
-* Fix: restoring a restore point never raises the stock of a record linked to Discogs (copies may have sold since); prices, statuses and unlinked products are restored as before. Raise a linked record by hand if copies came back.
-* Fix: "Publish selected drafts" skips a record that sold since its draft was made, and records linked from the shop without stock management (before 0.6.0) get stock management once, so a sale on Discogs takes them out of stock.
-* Fix: the VAT margin report no longer crashes in a month with a refund, and refunds (per line or for the whole order) now lower the margin sale; the turnover monitor and the Orders tab count refunds too.
-* Security: the Discogs token is no longer sent back to the browser on the Settings page (leave the field empty to keep it), a value that is not a Discogs token is refused, and a new token makes the plugin look up the Discogs account again.
-* New setting "Add new Discogs listings to the shop automatically" (off by default). Records put up for sale on Discogs after your last import are added during the daily reconciliation, at most 25 a day, each one checked on Discogs right before it is added. Records you delete from the shop and records you listed from the shop are skipped. Listings a manual import failed on are retried. Two failures in a row, a Discogs rate limit or a reconciliation that hit its safety brake stop it for the day. The Sync tab shows how the last run went. Practice mode only logs what would be added.
-
-= 0.5.1 - 2026-09-24 =
-* Reconciliation now finds linked records whose listing has disappeared from your Discogs inventory, checks each one, and sets stock to 0 + unlinks it when Discogs confirms the listing is gone. A safety brake leaves everything untouched when unusually many listings are missing at once.
-* A listing that no longer exists on Discogs is logged as "listing gone" instead of an error when a shop sale tries to reach it; the link is archived so the record can be listed again.
-* New setting "Treat Draft/Expired listings as sold out" (off by default).
-* New admin warning when the reconciliation hit the safety brake.
-
-= 0.5.0 - 2026-09-24 =
-* Copies: the sync reads the quantity of every Discogs listing; a Discogs sale lowers the shop stock by one instead of to zero; a shop sale lowers the Discogs quantity where Discogs accepts it and otherwise asks you to (single-copy listings are still set to Draft).
-* Sold is sold: imports and the daily reconciliation never raise the stock of a record you sold or took off sale in the shop; stock only rises when the number of copies on Discogs rises. Existing shop stock is taken as the truth on the first run after this update.
-* Listings that sold out on Discogs are unlinked from the product, so a returned or restocked record can be listed again.
-* Practice mode split per direction (Discogs writes / shop stock), with an admin-wide warning while Discogs sales are not applied and a list of shop sales not yet reflected on Discogs.
-* Daily restore points (stock, price, status; 14 days) with one-click restore and CSV download.
-* Imports understand both Discogs inventory export formats, including the newer one with condition codes.
-* Fix: products listed from the shop without an RTK SKU are now found by the sync.
-
-Versions 0.1.0 to 0.4.1: see changelog.txt in the plugin folder.
+Versions 0.1.0 to 0.6.2: see changelog.txt in the plugin folder.

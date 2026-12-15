@@ -15,9 +15,12 @@ class RecordToko_Sync_State_Store implements \RecordToko\SyncStateStore {
      * that started from a copy read before another runner's poll stored its
      * progress applied the same Discogs order again (client-1). And the
      * fresh reconciliation an import asks for while a run is in progress,
-     * which that run reads when it is done (reconcile-portions-1).
+     * which that run reads when it is done (reconcile-portions-1). And the
+     * split follower's lists and the moment the orders were last read in
+     * full (0.7.7), which a reconciliation portion must see as the order
+     * poll in another runner left them.
      */
-    private const FRESH = array( 'orders_cursor', 'orders_seen', 'orders_retry', 'reconcile_again' );
+    private const FRESH = array( 'orders_cursor', 'orders_seen', 'orders_retry', 'reconcile_again', 'splits_waiting', 'splits_unbooked', 'orders_read_at' );
 
     public function get( string $key ): ?string {
         if ( in_array( $key, self::FRESH, true ) ) {

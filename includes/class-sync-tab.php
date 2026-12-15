@@ -37,6 +37,7 @@ class RecordToko_Sync_Tab {
         'reconcile-init',
         'listing-detached',
         'listing-relinked',
+        'listing-followed',
         'listing-gone',
         'reconcile-publish',
         'listing-review-over',
@@ -52,6 +53,7 @@ class RecordToko_Sync_Tab {
         'site-address',
         'price-update',
         'fair-scan-sale',
+        'fair-scan-check',
     );
 
     /** Maximum number of products shown in the "Unreflected shop sales" table. */

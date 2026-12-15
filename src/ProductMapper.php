@@ -6,7 +6,7 @@ class ProductMapper {
     public function __construct( PriceEngine $prices ) { $this->prices = $prices; }
 
     public function map( array $listing, array $release, ?float $override = null ): array {
-        $nameParts = array_filter( array( $release['format'], $release['year'] ) );
+        $nameParts = array_filter( array( $release['format'] ?? '', $release['year'] ) );
         $name = sprintf( '%s – %s', $release['artist'], $release['title'] );
         if ( ! empty( $nameParts ) ) {
             $name .= sprintf( ' (%s)', implode( ', ', $nameParts ) );
@@ -42,6 +42,8 @@ class ProductMapper {
             'condition'        => $listing['condition'],
             'sleeve_condition' => $listing['sleeve_condition'],
             'catno'            => $catno,
+            // The (first) label of the release, for "Label / location" in the app (0.7.7).
+            'label'            => trim( (string) ( $release['label'] ?? '' ) ),
             'image_url'        => $release['image_url'],
             'discogs_url'      => $release['discogs_url'],
             'videos'           => $release['videos'] ?? array(),
@@ -52,6 +54,8 @@ class ProductMapper {
             'discogs_status'   => (string) $listing['status'],
             'weight'           => $listing['weight'] ?? null,
             'format_quantity'  => $listing['format_quantity'] ?? null,
+            // The release format ('Vinyl 7" 45 RPM Single'), for the shop's format attribute (0.7.7).
+            'format'           => (string) ( $release['format'] ?? '' ),
             'quantity'         => max( 0, (int) ( $listing['quantity'] ?? 1 ) ),
             // The seller's private storage location ("Box 12") and when the listing was
             // posted (0.7.6), for the scan app; null = the data does not say.

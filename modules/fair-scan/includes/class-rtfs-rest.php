@@ -24,6 +24,8 @@ final class RTFS_Rest {
 	const CAP = 'recordtoko_scan';
 	/** Sell + undo requests per user per minute before the brake answers 429. */
 	const BRAKE_MAX = 120;
+	/** Seconds after a scan in which the customer is still there to be asked (0.7.7). */
+	const ASK_MAX = 30;
 
 	public static function init(): void {
 		add_action( 'rest_api_init', array( __CLASS__, 'routes' ) );
@@ -118,6 +120,16 @@ final class RTFS_Rest {
 				'permission_callback' => $perm,
 			)
 		);
+		// 0.7.7: is it still for sale on Discogs and in the webshop? Asked next to product/, so the card does not wait.
+		register_rest_route(
+			self::NS,
+			'/check/(?P<code>[0-9A-Za-z]{1,10})',
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( __CLASS__, 'check' ),
+				'permission_callback' => $perm,
+			)
+		);
 		register_rest_route(
 			self::NS,
 			'/search',
@@ -187,6 +199,12 @@ final class RTFS_Rest {
 						'maximum' => 100,
 						'default' => 100,
 					),
+					// "Load more" (0.7.7): the record the page before this one ended with (rtfs_list_page()).
+					'after'           => array(
+						'type'    => 'integer',
+						'minimum' => 0,
+						'default' => 0,
+					),
 				),
 			)
 		);
@@ -211,6 +229,16 @@ final class RTFS_Rest {
 					'scan_age' => array(
 						'type'    => 'integer',
 						'minimum' => 0,
+					),
+					// 0.7.7: do not book a last copy that just sold elsewhere, but ask (result conflict) …
+					'ask'      => array(
+						'type'    => 'boolean',
+						'default' => false,
+					),
+					// … and the answer: sell it to the customer here.
+					'force'    => array(
+						'type'    => 'boolean',
+						'default' => false,
 					),
 				),
 			)
@@ -302,6 +330,38 @@ final class RTFS_Rest {
 				'args'                => $sticker_ids,
 			)
 		);
+		// "Fetch now" (0.7.7): new Discogs listings into the shop right now, and what came of it.
+		register_rest_route(
+			self::NS,
+			'/fetch-now',
+			array(
+				array(
+					'methods'             => 'POST',
+					'callback'            => array( __CLASS__, 'fetch_now' ),
+					'permission_callback' => array( __CLASS__, 'can_fetch' ),
+					'args'                => array( 'press' => $scan_id ),
+				),
+				array(
+					'methods'             => 'GET',
+					'callback'            => array( __CLASS__, 'fetch_state' ),
+					'permission_callback' => array( __CLASS__, 'can_fetch' ),
+				),
+			)
+		);
+	}
+
+	/** Importing is for shop managers: a helper who may only scan has no "Fetch now" (0.7.7). */
+	public static function can_fetch(): bool {
+		return current_user_can( 'manage_woocommerce' );
+	}
+
+	/** "Fetch now" (0.7.7). Every outcome is a plain 200, busy too: it is an answer, not a reason to send again. */
+	public static function fetch_now( WP_REST_Request $req ) {
+		return rest_ensure_response( RecordToko_Fetch_Now::press( (string) $req['press'] ) );
+	}
+
+	public static function fetch_state() {
+		return rest_ensure_response( RecordToko_Fetch_Now::status() );
 	}
 
 	/** The NL/EN button: the app language for this user only (site and admin stay as they are). */
@@ -316,7 +376,31 @@ final class RTFS_Rest {
 		if ( null === $summary ) {
 			return new WP_Error( 'not_found', __( 'Not found.', 'recordtoko' ), array( 'status' => 404 ) );
 		}
+		if ( class_exists( 'RTFS_Live', false ) ) {
+			$product         = RTFS_Products::get( $id );
+			$summary['live'] = RTFS_Live::of( $product, RTFS_Discogs::expected( $product ) ); // Discogs itself: check()
+		}
 		return rest_ensure_response( $summary );
+	}
+
+	/**
+	 * The live check of one record (0.7.7), the look at Discogs included: see
+	 * RTFS_Live. And what it costs after it: the shop may just have followed
+	 * the price on Discogs, and the card should show what a sale is booked at.
+	 */
+	public static function check( WP_REST_Request $req ) {
+		$product = RTFS_Products::get( (int) Code::toProductId( (string) $req['code'] ) );
+		if ( ! self::may_use( $product ) ) {
+			return new WP_Error( 'not_found', __( 'Not found.', 'recordtoko' ), array( 'status' => 404 ) );
+		}
+		$live    = RTFS_Live::of( $product, RTFS_Discogs::check( $product, 'card' ) );
+		$summary = (array) rtfs_product_by_code( (string) $req['code'] ); // read again, after the check
+		return rest_ensure_response(
+			array(
+				'live'   => $live,
+				'prices' => array_intersect_key( $summary, array_flip( array( 'shop_price', 'discogs_price' ) ) ),
+			)
+		);
 	}
 
 	public static function search( WP_REST_Request $req ) {
@@ -341,6 +425,7 @@ final class RTFS_Rest {
 					'since'           => $since,
 					'page'            => (int) $req['page'],
 					'per_page'        => (int) $req['per_page'],
+					'after'           => (int) $req['after'],
 				)
 			)
 		);
@@ -360,9 +445,11 @@ final class RTFS_Rest {
 		if ( ! current_user_can( 'manage_woocommerce' ) && ! self::may_use( RTFS_Products::get( $id ) ) ) {
 			return self::respond(
 				array(
-					'result'  => 'not_found',
-					'stock'   => null,
-					'summary' => null,
+					'result'   => 'not_found',
+					'stock'    => null,
+					'summary'  => null,
+					'conflict' => null,
+					'live'     => null,
 				)
 			);
 		}
@@ -384,7 +471,36 @@ final class RTFS_Rest {
 			$max_age = min( $max_age, max( 0, (int) apply_filters( 'rtfs_helper_scan_age_max', 3 * DAY_IN_SECONDS ) ) );
 		}
 		$scanned_at = $age >= 0 && $age <= $max_age ? time() - $age : null;
-		return self::respond( rtfs_sell( $id, (string) $req['scan_id'], $scanned_at ) );
+		$result     = rtfs_sell(
+			$id,
+			(string) $req['scan_id'],
+			$scanned_at,
+			array(
+				'discogs' => self::discogs_for_sale( $id, (string) $req['scan_id'], ! empty( $req['force'] ) ),
+				'ask'     => ! empty( $req['ask'] ) && $age >= 0 && $age <= self::ASK_MAX,
+				'force'   => ! empty( $req['force'] ),
+			)
+		);
+		if ( class_exists( 'RTFS_Discogs', false ) ) {
+			RTFS_Discogs::follow_prices(); // after the sale: it goes by the price the customer saw
+		}
+		return self::respond( $result );
+	}
+
+	/**
+	 * The look at Discogs for a sale (0.7.7), before the sale lock is taken:
+	 * nobody else waits for it. Not for a sale that was booked already (the
+	 * app sends a scan again when the answer got lost).
+	 *
+	 * @param bool $forced see RTFS_Discogs::check()
+	 */
+	private static function discogs_for_sale( int $id, string $scan_id, bool $forced ): ?array {
+		if ( ! class_exists( 'RTFS_Discogs', false ) ) {
+			return null;
+		}
+		$scans   = get_option( RTFS_Sales::LOG_OPTION, array() );
+		$product = isset( $scans[ $scan_id ]['action'] ) && 'sell' === $scans[ $scan_id ]['action'] ? null : RTFS_Products::get( $id );
+		return null === $product ? null : RTFS_Discogs::check( $product, 'sale', $forced );
 	}
 
 	public static function undo( WP_REST_Request $req ) {
@@ -402,7 +518,34 @@ final class RTFS_Rest {
 				)
 			);
 		}
+		self::discogs_for_undo( (int) $req['id'], (string) $req['scan_id'] );
 		return self::respond( rtfs_undo( (int) $req['id'], (string) $req['scan_id'] ) );
+	}
+
+	/**
+	 * The look at Discogs for an undo (0.7.7), before the sale lock is taken:
+	 * a sale that clashed with one on Discogs has the listing read, so the
+	 * undo can tell whether that Discogs sale still stands (see
+	 * RTFS_Discogs::found_none_left()). So has the listing kept with a scan
+	 * that was not booked because the copy had gone to that Discogs buyer
+	 * (RTFS_Discogs::sale_stands()). Not for an undo that was done already.
+	 */
+	private static function discogs_for_undo( int $id, string $scan_id ): void {
+		if ( ! class_exists( 'RTFS_Discogs', false ) ) {
+			return;
+		}
+		$scans    = (array) get_option( RTFS_Sales::LOG_OPTION, array() );
+		$sold     = isset( $scans[ $scan_id ] ) && is_array( $scans[ $scan_id ] ) && (int) ( $scans[ $scan_id ]['product'] ?? 0 ) === $id ? $scans[ $scan_id ] : null;
+		$conflict = \RecordToko\FairScan\ScanLog::conflict( $sold );
+		$product  = RTFS_Products::get( $id );
+		if ( null === $conflict || 'discogs' !== $conflict['source'] || null === $product || 'undo' === ( $scans[ 'undo:' . $scan_id ]['action'] ?? '' ) ) {
+			return;
+		}
+		if ( 'already_offline' === $sold['action'] ) {
+			RTFS_Discogs::before_taking_back( (int) ( $sold['listing'] ?? 0 ) );
+			return;
+		}
+		RTFS_Discogs::before_undo( $product, $conflict, (int) ( $sold['time'] ?? 0 ) );
 	}
 
 	/** Streams the PDF itself: the REST server would JSON-encode it otherwise. */
@@ -437,6 +580,9 @@ final class RTFS_Rest {
 	 */
 	public static function pdf_rows( WP_REST_Request $req ) {
 		$ids = array_map( 'intval', explode( ',', (string) $req['ids'] ) );
+		if ( class_exists( 'RTFS_Discogs', false ) ) {
+			RTFS_Discogs::before_print( $ids ); // the Discogs price of now on the sticker (0.7.7)
+		}
 		if ( empty( $req['repeats'] ) ) {
 			$out = self::sticker_rows( array_slice( array_values( array_unique( $ids ) ), 0, self::MAX_STICKER ) );
 			if ( array() === $out ) {

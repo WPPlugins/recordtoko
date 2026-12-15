@@ -8,25 +8,38 @@
  *
  * Item: { id: 'sell:<scanId>' | 'undo:<scanId>', type, scanId, productId?, code?,
  *         saleId, seq, createdAt, status: 'pending'|'done'|'failed',
- *         result?, response?, summary?, attention? }
+ *         result?, response?, summary?, attention?,
+ *         ask?, force?, decide?, kept?, double? }
  * An undo carries the scanId of the sell it reverses. attention (0.7.6): a
  * sale the shop answered with "not sold" (already offline, made to order,
  * not found) while the record was handed over; it stays in sight until the
  * seller has seen it (acknowledge()).
+ *
+ * The live check (0.7.7). ask: a fresh tap with the customer in front of the
+ * seller, so the shop may answer 'conflict' (sold elsewhere, nothing booked);
+ * only the first try asks, a sale that has to wait is always booked. decide:
+ * the shop did so; the seller then chooses: force(), the customer here gets
+ * it (the same scan again, booked all the same), or keep(), the buyer online
+ * gets it (kept: nothing is booked). double: booked while it was sold
+ * elsewhere too, and where ('discogs', 'webshop', …).
  */
 
 import { codeToId } from './scan-parse.js';
 
 const NOT_SOLD = new Set(['already_offline', 'unmanaged', 'not_found']);
+/** Nothing booked, so nothing to undo: those, and the sale the seller has to decide about (0.7.7). */
+const NOT_BOOKED = new Set([...NOT_SOLD, 'conflict']);
 /** Answers the server can give; anything else in a 2xx is not ours (a host page, broken JSON). */
 const KNOWN = {
-  sell: new Set(['sell', 'duplicate', 'already_offline', 'unmanaged', 'not_found']),
+  sell: new Set(['sell', 'duplicate', 'already_offline', 'unmanaged', 'not_found', 'conflict']),
   undo: new Set(['restore', 'nothing', 'not_found']),
 };
 /** Temporary refusals: try again later instead of failing for good. */
 const RETRY_LATER = new Set([408, 425, 429]);
 /** Passes a scan may fail with a 500 on its own before it shows as failed. */
 const MAX_ATTEMPTS = 3;
+/** A tap older than this (seconds) asks nothing: the record is gone by then (0.7.7). */
+export const ASK_WINDOW_S = 20;
 
 /** In-memory store with the same interface as the IndexedDB adapter. */
 export function memoryStore() {
@@ -45,12 +58,17 @@ const bySeq = (a, b) => a.seq - b.seq;
  * was scanned (0.7.6), measured on this phone's clock at both ends, so a
  * wrong phone clock does not matter: a scan that waited for a connection is
  * booked in the mode (Fair or Shop) the shop was in at that moment.
+ *
+ * ask (0.7.7): do not book when the record was sold elsewhere, ask me; only
+ * for a fresh tap. force: book it all the same, the seller decided.
  */
 export function requestBody(item, now = Date.now()) {
   const body = { id: item.productId, scan_id: item.scanId };
   if (item.type !== 'sell') return body;
   if (item.code) body.code = item.code;
   if (Number.isFinite(item.createdAt)) body.scan_age = Math.max(0, Math.floor((now - item.createdAt) / 1000));
+  if (item.force) body.force = 1;
+  else if (item.ask && body.scan_age <= ASK_WINDOW_S) body.ask = 1;
   return body;
 }
 
@@ -94,6 +112,10 @@ export function createQueue(store, { now = () => Date.now() } = {}) {
    * refresh the nonce once per replay and retry, else stop (needsLogin); 5xx,
    * 408/425/429, an unknown 2xx answer or a network error → stop, keep the
    * rest; any other 4xx → failed (kept for display, can be retried).
+   *
+   * Resolves to { processed, stopped, needsLogin, notSold, attention }:
+   * notSold are the sales the shop did not book, attention (0.7.7) those
+   * plus the ones to decide about and the ones sold twice.
    */
   function replay(send, refreshNonce) {
     if (running) {
@@ -105,14 +127,38 @@ export function createQueue(store, { now = () => Date.now() } = {}) {
     running = (async () => {
       let res;
       const notSold = [];
+      const attention = [];
       do {
         again = false;
         res = await run(send, refreshNonce);
         notSold.push(...res.notSold);
-      } while (again && !res.stopped);
-      return { ...res, notSold };
+        attention.push(...res.attention);
+        if (res.stopped) {
+          // What is left waits, the sales tapped during this run included.
+          do {
+            again = false;
+            await stopAsking();
+          } while (again);
+        }
+      } while (again);
+      return { ...res, notSold, attention };
     })().finally(() => { running = null; });
     return running;
+  }
+
+  /**
+   * Waiting sales ask no more (0.7.7): the app tells the seller "saved", the
+   * customer leaves with the record, so the next try books it whatever
+   * happened elsewhere. ids: only these.
+   */
+  async function stopAsking(ids = null) {
+    try {
+      for (const i of await pending()) {
+        if (i.ask && (!ids || ids.has(i.id))) await store.put({ ...i, ask: false });
+      }
+    } catch (e) {
+      /* storage gone for a moment: ASK_WINDOW_S ends the asking as well */
+    }
   }
 
   async function run(send, refreshNonce) {
@@ -130,7 +176,9 @@ export function createQueue(store, { now = () => Date.now() } = {}) {
     let last500 = false;
     // Sales the shop did not book: the record was handed over all the same (0.7.6).
     const notSold = [];
-    const stop = (needsLogin = false) => ({ processed, stopped: true, needsLogin, notSold });
+    // Those, and the sales to decide about or sold twice (0.7.7).
+    const attention = [];
+    const stop = (needsLogin = false) => ({ processed, stopped: true, needsLogin, notSold, attention });
     const sendable = async () => (await pending()).filter((i) => !held.has(i.id));
     // Loop until nothing is pending: scans queued while we send go out too.
     for (let batch = await sendable(); batch.length; batch = await sendable()) {
@@ -181,7 +229,14 @@ export function createQueue(store, { now = () => Date.now() } = {}) {
         if (done && item.type === 'sell' && NOT_SOLD.has(body.result)) {
           stored.attention = true;
           notSold.push(stored);
+        } else if (done && item.type === 'sell' && body.result === 'conflict') {
+          stored.attention = true;
+          stored.decide = true;
+        } else if (done && item.type === 'sell' && body.conflict && typeof body.conflict === 'object') {
+          stored.attention = true;
+          stored.double = String(body.conflict.source || 'other');
         }
+        if (stored.attention) attention.push(stored);
         await store.put(stored);
         processed++;
       }
@@ -196,12 +251,13 @@ export function createQueue(store, { now = () => Date.now() } = {}) {
         response: failed ? { status: res.status, body: res.body && typeof res.body === 'object' ? res.body : {} } : item.response,
       });
     }
-    return { processed, stopped: false, needsLogin: false, notSold };
+    if (held.size) await stopAsking(held);
+    return { processed, stopped: false, needsLogin: false, notSold, attention };
   }
 
   function undoable(sell, items) {
     if (sell.type !== 'sell' || sell.status === 'failed') return false;
-    if (sell.status === 'done' && NOT_SOLD.has(sell.result)) return false;
+    if (sell.status === 'done' && NOT_BOOKED.has(sell.result) && !leftForDiscogs(sell)) return false;
     const undo = items.find((i) => i.id === `undo:${sell.scanId}`);
     return !undo || undo.status === 'failed';
   }
@@ -243,11 +299,33 @@ export function createQueue(store, { now = () => Date.now() } = {}) {
   async function retry(id) {
     const item = (await all()).find((i) => i.id === id);
     if (!item || item.status !== 'failed') return false;
-    await store.put({ ...item, status: 'pending', attempts: 0, result: undefined, response: undefined });
+    await store.put({ ...item, status: 'pending', attempts: 0, ask: false, result: undefined, response: undefined });
     return true;
   }
 
-  /** The seller has seen a sale the shop did not book (attention). */
+  /** The customer here gets the record (0.7.7): the same scan once more, booked whatever happened elsewhere. */
+  async function force(id) {
+    const item = await deciding(id);
+    if (!item) return false;
+    await store.put({ ...item, status: 'pending', attempts: 0, ask: false, force: true, decide: false, attention: false, result: undefined, response: undefined });
+    return true;
+  }
+
+  /** The buyer online gets the record (0.7.7): nothing is booked here. */
+  async function keep(id) {
+    const item = await deciding(id);
+    if (!item) return false;
+    await store.put({ ...item, kept: true, decide: false, attention: false });
+    return true;
+  }
+
+  /** The sale, when the seller still has to decide about it; a second tap finds nothing. */
+  async function deciding(id) {
+    const item = (await all()).find((i) => i.id === id);
+    return item && item.status === 'done' && item.decide === true ? item : null;
+  }
+
+  /** The seller has seen a sale the shop did not book, or one sold twice (attention). */
   async function acknowledge(id) {
     const item = (await all()).find((i) => i.id === id);
     if (!item || !item.attention) return false;
@@ -258,17 +336,41 @@ export function createQueue(store, { now = () => Date.now() } = {}) {
   /** Forget finished items older than maxAgeMs; pending ones, and ones not seen yet, always stay. */
   async function prune(maxAgeMs) {
     const cutoff = now() - maxAgeMs;
-    for (const i of await all()) {
-      if (i.status !== 'pending' && !i.attention && i.createdAt < cutoff) await store.delete(i.id);
+    const items = await all();
+    const unseen = new Set(saleView(items).filter((r) => r.attention).map((r) => r.sell.id));
+    for (const i of items) {
+      if (i.status !== 'pending' && !unseen.has(i.id) && i.createdAt < cutoff) await store.delete(i.id);
     }
   }
 
-  return { enqueue, all, pending, failed, replay, retry, undoItem, undoSale, acknowledge, prune };
+  return { enqueue, all, pending, failed, replay, retry, force, keep, undoItem, undoSale, acknowledge, prune };
 }
 
-/** How many sales the shop did not book that the seller has not seen yet. */
+/**
+ * A sale the shop did not book because it had taken the copy off for a
+ * Discogs buyer, while the record went with the customer here all the same
+ * (chosen over that buyer, or a scan that waited): the shop counts it as a
+ * sale Discogs does not show. When the customer brings it back it can be
+ * undone (0.7.7), and the copy is the Discogs buyer's again.
+ */
+export function leftForDiscogs(sell) {
+  if (!sell || sell.type !== 'sell' || sell.status !== 'done' || sell.result !== 'already_offline') return false;
+  const c = sell.response && sell.response.body && sell.response.body.conflict;
+  return !!c && typeof c === 'object' && c.source === 'discogs' && (sell.force === true || !sell.ask);
+}
+
+/** How many sales need a look from the seller (attention) and did not get it yet. */
 export function needsAttention(items) {
   return items.filter((i) => i.type === 'sell' && i.attention === true).length;
+}
+
+/**
+ * The sale of this product in this customer's sale that the seller still has
+ * to decide about (0.7.7), or null: scanned again, it is the same record, so
+ * what is tapped now answers that question instead of booking a second one.
+ */
+export function undecided(items, saleId, productId) {
+  return items.find((i) => i.type === 'sell' && i.status === 'done' && i.decide === true && i.saleId === saleId && i.productId === productId) || null;
 }
 
 /** Sales ("koop"), newest first; items inside in scan order. */
@@ -308,7 +410,11 @@ export function currentSaleNumber(items, saleId, now = Date.now()) {
 
 /**
  * One row per sell with its state:
- * pending | sold | not_sold | failed | undo_pending | undone | undo_failed
+ * pending | sold | not_sold | failed | undo_pending | undone | undo_failed,
+ * and since 0.7.7 decide (sold elsewhere, not booked, up to the seller) and
+ * kept (the seller left it to the buyer online). double: a sale that stands
+ * and was sold elsewhere too, and where; null otherwise. attention: not seen
+ * or settled yet; a sale that was undone is settled.
  */
 export function saleView(items) {
   const byId = new Map(items.map((i) => [i.id, i]));
@@ -320,7 +426,9 @@ export function saleView(items) {
     else if (sell.status === 'pending') state = 'pending';
     else if (sell.status === 'failed') state = 'failed';
     else if (NOT_SOLD.has(sell.result)) state = 'not_sold';
+    else if (sell.result === 'conflict') state = sell.kept ? 'kept' : 'decide';
     else state = undo && undo.status === 'failed' ? 'undo_failed' : 'sold';
-    return { sell, undo, state, attention: state === 'not_sold' && sell.attention === true };
+    const double = (state === 'sold' || state === 'undo_failed') && sell.double ? sell.double : null;
+    return { sell, undo, state, double, attention: sell.attention === true && (state === 'not_sold' || state === 'decide' || double !== null) };
   });
 }

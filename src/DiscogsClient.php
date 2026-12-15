@@ -16,6 +16,8 @@ class DiscogsClient {
     private int $inventoryCapped = 0;
     /** Pages collectPages() reads at most (100 per page): a guard against a runaway loop. */
     private const MAX_PAGES = 100;
+    /** Requests Discogs still allowed this minute after the last once() read; null when it did not say (0.7.7). */
+    private ?int $remaining = null;
 
     public function __construct( HttpTransport $t, string $token, string $userAgent, ?callable $sleeper = null ) {
         $this->transport = $t;
@@ -270,6 +272,30 @@ class DiscogsClient {
     }
 
     /**
+     * One page of the user's listings of every status, most recently listed
+     * first (0.7.7): where the listing Discogs makes for the copies left of a
+     * listing that sold shows up, also once it sold in its turn.
+     *
+     * @return array{listings:array<int,array>,pages:int} raw listing objects, and the page count
+     */
+    public function getNewestListings( string $username, int $page = 1 ): array {
+        $data = $this->getJson(
+            self::BASE . '/users/' . rawurlencode( $username ) . '/inventory?' . http_build_query( array(
+                'status'     => 'All',
+                'sort'       => 'listed',
+                'sort_order' => 'desc',
+                'per_page'   => '100',
+                'page'       => (string) max( 1, $page ),
+            ) ),
+            'newest listings'
+        );
+        return array(
+            'listings' => array_values( (array) ( $data['listings'] ?? array() ) ),
+            'pages'    => max( 1, (int) ( $data['pagination']['pages'] ?? 1 ) ),
+        );
+    }
+
+    /**
      * Pages through a paginated endpoint; hard cap (MAX_PAGES) guards against a runaway loop.
      *
      * @param int $capped set to how many items the endpoint says it has when the cap left
@@ -294,6 +320,75 @@ class DiscogsClient {
             }
         }
         return $items;
+    }
+
+    /**
+     * One listing, asked for once (0.7.7, the scan app's check): no retries,
+     * no waiting, so a slow or busy Discogs never holds up a sale.
+     * NotFoundException when the listing is gone, AuthException when the
+     * token is refused, RateLimitedException when Discogs is too busy; any
+     * other failure is a RuntimeException whose code is the HTTP status (599
+     * = no answer).
+     */
+    public function getListingOnce( int $listingId ): array {
+        return $this->once( self::BASE . '/marketplace/listings/' . $listingId, 'listing ' . $listingId );
+    }
+
+    /**
+     * The newest orders, newest first, asked for once (0.7.7): one page, and
+     * the same exceptions as getListingOnce().
+     *
+     * @return array<int,array> raw order objects
+     */
+    public function getRecentOrdersOnce( int $perPage ): array {
+        $data = $this->once(
+            self::BASE . '/marketplace/orders?' . http_build_query( array(
+                'sort'       => 'created',
+                'sort_order' => 'desc',
+                'per_page'   => (string) max( 1, min( 100, $perPage ) ),
+                'page'       => '1',
+            ) ),
+            'recent orders'
+        );
+        return array_values( array_filter( (array) ( $data['orders'] ?? array() ), 'is_array' ) );
+    }
+
+    /** How many requests Discogs still allowed this minute after the last once-read; null when it did not say. */
+    public function lastRemaining(): ?int {
+        return $this->remaining;
+    }
+
+    /**
+     * One GET, sent exactly once and never waited for: not for a 429, a 5xx
+     * or a timeout, nor for the minute an earlier call asked for.
+     */
+    private function once( string $url, string $what ): array {
+        if ( '' !== $this->accountPause ) {
+            throw new \RuntimeException( $this->accountPause );
+        }
+        $res             = $this->transport->request( 'GET', $url, $this->headers( null ), null );
+        $status          = (int) $res['status'];
+        $this->remaining = isset( $res['headers']['X-Discogs-Ratelimit-Remaining'] ) ? (int) $res['headers']['X-Discogs-Ratelimit-Remaining'] : null;
+        if ( 404 === $status ) {
+            throw new NotFoundException( sprintf( 'Discogs API error HTTP 404 on %s', $url ) );
+        }
+        if ( 401 === $status || 403 === $status ) {
+            throw new AuthException( sprintf( 'Discogs API error HTTP %d on %s', $status, $url ), $status );
+        }
+        if ( 429 === $status ) {
+            throw new RateLimitedException( sprintf( 'Discogs API error HTTP 429 on %s', $url ) );
+        }
+        if ( 599 === $status ) {
+            throw new \RuntimeException( 'No answer from Discogs: ' . $res['body'], 599 ); // the transport's own error message
+        }
+        if ( $status >= 400 ) {
+            throw new \RuntimeException( sprintf( 'Discogs API error HTTP %d on %s', $status, $url ), $status );
+        }
+        $data = json_decode( (string) $res['body'], true );
+        if ( ! is_array( $data ) ) {
+            throw new \RuntimeException( 'Discogs returned an unreadable response for ' . $what );
+        }
+        return $data;
     }
 
     private function get( string $url ): string { return $this->call( 'GET', $url ); }

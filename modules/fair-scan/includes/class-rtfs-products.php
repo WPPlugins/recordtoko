@@ -89,6 +89,7 @@ final class RTFS_Products {
 				'media_condition'  => (string) $p->get_meta( '_recordtoko_media_condition' ),
 				'sleeve_condition' => (string) $p->get_meta( '_recordtoko_sleeve_condition' ),
 				'catno'            => (string) $p->get_meta( '_recordtoko_catno' ),
+				'label'            => (string) $p->get_meta( '_recordtoko_label' ),
 				'formats'          => self::formats( $id ),
 				'description'      => (string) $p->get_description(),
 				'location'         => (string) $p->get_meta( self::LOCATION_META ),
@@ -370,11 +371,14 @@ function rtfs_search_ids( string $q, int $limit ): array {
 }
 
 /**
- * Published products in stock with managed stock, for the sticker list.
+ * Published products in stock with managed stock, for the sticker list: the
+ * one put on Discogs last first (0.7.7; see rtfs_list_moments()). Each row
+ * says when that was (listed), by which the app prints oldest first.
  *
  * @param array $args format: 'LP'|'single'|'other'|'all'; missing_sticker: bool;
- *                    page: int ≥ 1; per_page: int ≤ 100; q: search words (optional,
- *                    the same search as the Search tab; best match first);
+ *                    page: int ≥ 1; per_page: int ≤ 100; after: int (0.7.7) — the
+ *                    record the page before this one ended with (its next);
+ *                    q: search words (optional, the same search as the Search tab);
  *                    price_changed: bool (0.7.3) — only stickers whose price
  *                    changed since printing (missing_sticker is ignored then);
  *                    count_changed: bool (0.7.3) — also say how many those are;
@@ -382,11 +386,11 @@ function rtfs_search_ids( string $q, int $limit ): array {
  *                    app asks for it on its own, so a slow count never takes
  *                    the list down with it;
  *                    since: ISO 8601 moment (0.7.6) — only records put on
- *                    Discogs since then, oldest first (see rtfs_since_list();
+ *                    Discogs since then (see rtfs_since_list();
  *                    price_changed and count_changed are ignored then).
  *                    The count stops after a time budget (rtfs_changed_count()):
  *                    changed_partial then says there may be more.
- * @return array{items: array, total: int, changed?: int, changed_partial?: bool}|array{changed: int, changed_partial: bool}
+ * @return array{items: array, total: int, next?: int, changed?: int, changed_partial?: bool}|array{changed: int, changed_partial: bool}
  */
 function rtfs_list( array $args ): array {
 	if ( ! empty( $args['count_only'] ) ) {
@@ -400,25 +404,13 @@ function rtfs_list( array $args ): array {
 		return rtfs_since_list( $args );
 	}
 	if ( ! empty( $args['price_changed'] ) ) {
-		$changed  = rtfs_changed_price_ids( $args );
-		$page     = max( 1, (int) ( $args['page'] ?? 1 ) );
-		$per_page = max( 1, min( 100, (int) ( $args['per_page'] ?? 50 ) ) );
-		$items    = array();
-		foreach ( array_slice( $changed, ( $page - 1 ) * $per_page, $per_page ) as $id ) {
-			$product = RTFS_Products::get( (int) $id );
-			if ( $product ) {
-				$items[] = RTFS_Products::list_item( $product );
-			}
-		}
-		return array(
-			'items'   => $items,
-			'total'   => count( $changed ),
-			'changed' => count( $changed ),
-		);
+		$list            = rtfs_list_page( StickerSince::newest( rtfs_list_moments( rtfs_changed_price_ids( $args ) ) ), $args );
+		$list['changed'] = $list['total'];
+		return $list;
 	}
 	// count_changed: asked by an app from before 0.7.6, which counts along with the list.
 	$count = ! empty( $args['count_changed'] ) ? rtfs_changed_count( $args ) : null;
-	$list  = rtfs_list_query( $args );
+	$list  = rtfs_list_page( StickerSince::newest( rtfs_list_moments( rtfs_list_ids( $args ) ) ), $args );
 	if ( null !== $count ) {
 		$list['changed']         = $count['changed'];
 		$list['changed_partial'] = $count['partial'];
@@ -428,12 +420,12 @@ function rtfs_list( array $args ): array {
 
 /**
  * "Print everything since 14:00" (0.7.6): the sticker list's records put on
- * Discogs since $args['since'], oldest first, the order of the pile they
- * were listed from (StickerSince). The list's own filters still apply
- * (format, in stock, without a sticker, search). Each row also says when
- * the record went up: listed, ISO 8601 in UTC.
+ * Discogs since $args['since'], the last one first, as the whole list
+ * (before 0.7.7 oldest first; the app still prints them oldest first, the
+ * order of the pile they were listed from). The list's own filters still
+ * apply (format, in stock, without a sticker, search).
  *
- * @return array{items: array, total: int}
+ * @return array{items: array, total: int, next?: int}
  */
 function rtfs_since_list( array $args ): array {
 	$empty = array(
@@ -448,16 +440,15 @@ function rtfs_since_list( array $args ): array {
 	if ( array() === $rows ) {
 		return $empty;
 	}
-	$found = rtfs_list_query(
+	$ids   = rtfs_list_ids(
 		array(
 			'format'          => isset( $args['format'] ) ? (string) $args['format'] : 'LP',
 			'missing_sticker' => ! empty( $args['missing_sticker'] ),
 			'q'               => (string) ( $args['q'] ?? '' ),
 			'in'              => array_column( $rows, 'ID' ),
-			'ids_only'        => true,
 		)
 	);
-	$keep  = array_flip( $found['ids'] );
+	$keep  = array_flip( $ids );
 	$order = StickerSince::order(
 		array_filter(
 			$rows,
@@ -467,19 +458,7 @@ function rtfs_since_list( array $args ): array {
 		),
 		$since
 	);
-	$page     = max( 1, (int) ( $args['page'] ?? 1 ) );
-	$per_page = max( 1, min( 100, (int) ( $args['per_page'] ?? 50 ) ) );
-	$items    = array();
-	foreach ( array_slice( $order, ( $page - 1 ) * $per_page, $per_page, true ) as $id => $moment ) {
-		$product = RTFS_Products::get( (int) $id );
-		if ( $product ) {
-			$items[] = RTFS_Products::list_item( $product ) + array( 'listed' => gmdate( 'Y-m-d\TH:i:s\Z', $moment ) );
-		}
-	}
-	return array(
-		'items' => $items,
-		'total' => count( $order ),
-	);
+	return rtfs_list_page( array_reverse( $order, true ), $args );
 }
 
 /**
@@ -507,8 +486,8 @@ function rtfs_since_rows( int $since ): array {
 }
 
 /**
- * The stickers whose price changed since printing (0.7.3), in the sticker
- * list's order, under the same format filter and search. Only stickers
+ * The stickers whose price changed since printing (0.7.3), under the sticker
+ * list's format filter and search. Only stickers
  * printed with a price can have changed (StickerPrice::changed()), so only
  * those are worked out: the price itself (tax display, Discogs price) is
  * not something a query can compare. None while stickers carry no price.
@@ -553,15 +532,14 @@ function rtfs_changed_price_scan( array $args, ?float $deadline ): array {
 	if ( StickerPrice::NONE === RTFS_Products::price_mode() ) {
 		return $out;
 	}
-	$query = rtfs_list_query(
+	$ids = rtfs_list_ids(
 		array(
-			'format'       => isset( $args['format'] ) ? (string) $args['format'] : 'LP',
-			'q'            => (string) ( $args['q'] ?? '' ),
-			'price_meta'   => true,
-			'ids_only'     => true,
+			'format'     => isset( $args['format'] ) ? (string) $args['format'] : 'LP',
+			'q'          => (string) ( $args['q'] ?? '' ),
+			'price_meta' => true,
 		)
 	);
-	foreach ( array_chunk( $query['ids'], 100 ) as $batch ) {
+	foreach ( array_chunk( $ids, 100 ) as $batch ) {
 		if ( function_exists( '_prime_post_caches' ) ) {
 			_prime_post_caches( $batch, true, true );
 		}
@@ -571,7 +549,7 @@ function rtfs_changed_price_scan( array $args, ?float $deadline ): array {
 				$out['ids'][] = (int) $id;
 			}
 			if ( null !== $deadline && microtime( true ) >= $deadline ) {
-				$out['partial'] = (int) $id !== (int) end( $query['ids'] );
+				$out['partial'] = (int) $id !== (int) end( $ids );
 				return $out;
 			}
 		}
@@ -580,25 +558,22 @@ function rtfs_changed_price_scan( array $args, ?float $deadline ): array {
 }
 
 /**
- * The sticker list's query. ids_only + price_meta (for rtfs_changed_price_ids()):
- * every matching id at once, only stickers printed with a price. in (0.7.6,
- * for rtfs_since_list()): only these ids.
+ * The sticker list's query: the id of every record its filters let through.
+ * price_meta (for rtfs_changed_price_ids()): only stickers printed with a
+ * price. in (0.7.6, for rtfs_since_list()): only these ids. All of them at
+ * once since 0.7.7: when a record went up is text with its own offset, which
+ * a query cannot sort by, so the list is put in order and cut into pages
+ * after this (StickerSince::newest(), rtfs_list_page()).
  *
- * @return array{items: array, total: int}|array{ids: int[]}
+ * @return int[]
  */
-function rtfs_list_query( array $args ): array {
+function rtfs_list_ids( array $args ): array {
 	$in = isset( $args['in'] ) ? array_values( array_map( 'intval', (array) $args['in'] ) ) : null;
 	if ( array() === $in ) {
-		// post__in empty would list everything.
-		return ! empty( $args['ids_only'] ) ? array( 'ids' => array() ) : array(
-			'items' => array(),
-			'total' => 0,
-		);
+		return array(); // post__in empty would list everything
 	}
-	$format   = isset( $args['format'] ) ? (string) $args['format'] : 'LP';
-	$page     = max( 1, (int) ( $args['page'] ?? 1 ) );
-	$per_page = max( 1, min( 100, (int) ( $args['per_page'] ?? 50 ) ) );
-	$meta     = array(
+	$format = isset( $args['format'] ) ? (string) $args['format'] : 'LP';
+	$meta   = array(
 		'relation' => 'AND',
 		array(
 			'key'   => '_manage_stock',
@@ -648,52 +623,99 @@ function rtfs_list_query( array $args ): array {
 	$query_args = array(
 		'post_type'      => 'product',
 		'post_status'    => 'publish',
-		'posts_per_page' => $per_page,
-		'paged'          => $page,
-		'orderby'        => 'title',
-		'order'          => 'ASC',
+		'posts_per_page' => -1,
+		'orderby'        => 'ID',
+		'order'          => 'DESC',
 		'fields'         => 'ids',
 		'meta_query'     => $meta, // phpcs:ignore WordPress.DB.SlowDBQuery
 		'tax_query'      => $tax, // phpcs:ignore WordPress.DB.SlowDBQuery
-		'no_found_rows'  => false,
+		'no_found_rows'  => true,
 	);
 	$q = trim( (string) ( $args['q'] ?? '' ) );
 	if ( '' !== $q ) {
 		// The search picks the records, the filters above still apply (format,
-		// in stock, without a sticker); the order stays the search's.
+		// in stock, without a sticker).
 		$ids = rtfs_search_ids( $q, 1000 ); // more than a sticker sheet ever needs
 		if ( null !== $in ) {
 			$ids = array_values( array_intersect( $ids, $in ) );
 		}
 		if ( array() === $ids ) {
-			return ! empty( $args['ids_only'] ) ? array( 'ids' => array() ) : array(
-				'items' => array(),
-				'total' => 0,
-			);
+			return array();
 		}
 		$query_args['post__in'] = $ids;
-		$query_args['orderby']  = 'post__in';
-		unset( $query_args['order'] );
 	} elseif ( null !== $in ) {
 		$query_args['post__in'] = $in;
 	}
-	if ( ! empty( $args['ids_only'] ) ) {
-		$query_args['posts_per_page'] = -1;
-		$query_args['no_found_rows']  = true;
-		unset( $query_args['paged'] );
-		$query = new WP_Query( $query_args );
-		return array( 'ids' => array_map( 'intval', (array) $query->posts ) );
-	}
 	$query = new WP_Query( $query_args );
+	return array_map( 'intval', (array) $query->posts );
+}
+
+/**
+ * What tells when these records went up, for StickerSince (0.7.7): the
+ * listing's posted value and the product's creation (GMT). One small query
+ * over all of them, before any product is read.
+ *
+ * @param int[] $ids
+ * @return array<int, array{ID: string, posted: ?string, created: string}>
+ */
+function rtfs_list_moments( array $ids ): array {
+	global $wpdb;
+	if ( array() === $ids ) {
+		return array();
+	}
+	$in = implode( ',', array_map( 'intval', $ids ) );
+	// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- $in is whole numbers only; a live list: records come in every few minutes.
+	$rows = $wpdb->get_results(
+		$wpdb->prepare(
+			"SELECT p.ID, posted.meta_value AS posted, p.post_date_gmt AS created FROM {$wpdb->posts} p
+			LEFT JOIN {$wpdb->postmeta} posted ON posted.post_id = p.ID AND posted.meta_key = %s
+			WHERE p.ID IN ($in)",
+			RTFS_Products::POSTED_META
+		),
+		ARRAY_A
+	);
+	// phpcs:enable
+	return is_array( $rows ) ? $rows : array();
+}
+
+/**
+ * One page of the sticker list (0.7.7) out of its whole order (id => when it
+ * went up, newest first). With after it starts below that record, so one
+ * that came in on top, or left, since the page before neither repeats nor
+ * skips a record; without (or when that record is gone from the shop) it
+ * starts at its page number. next: the record to go on after, 0 when this
+ * was all; not said of an empty list.
+ *
+ * @param array<int, int> $order
+ * @return array{items: array, total: int, next?: int}
+ */
+function rtfs_list_page( array $order, array $args ): array {
+	$page     = max( 1, (int) ( $args['page'] ?? 1 ) );
+	$per_page = max( 1, min( 100, (int) ( $args['per_page'] ?? 50 ) ) );
+	$after    = (int) ( $args['after'] ?? 0 );
+	$rest     = null;
+	if ( $after > 0 ) {
+		$moment = isset( $order[ $after ] ) ? null : ( StickerSince::newest( rtfs_list_moments( array( $after ) ) )[ $after ] ?? null );
+		$rest   = StickerSince::after( $order, $after, $moment );
+	}
+	if ( null === $rest ) {
+		$rest = array_slice( $order, ( $page - 1 ) * $per_page, null, true );
+	}
 	$items = array();
-	foreach ( $query->posts as $id ) {
-		$product = RTFS_Products::get( (int) $id );
+	$last  = 0;
+	foreach ( array_slice( $rest, 0, $per_page, true ) as $id => $moment ) {
+		$last    = (int) $id;
+		$product = RTFS_Products::get( $last );
 		if ( $product ) {
-			$items[] = RTFS_Products::list_item( $product );
+			$items[] = RTFS_Products::list_item( $product ) + array( 'listed' => $moment > 0 ? gmdate( 'Y-m-d\TH:i:s\Z', $moment ) : '' );
 		}
 	}
-	return array(
+	$out = array(
 		'items' => $items,
-		'total' => (int) $query->found_posts,
+		'total' => count( $order ),
 	);
+	if ( array() !== $order ) {
+		$out['next'] = count( $rest ) > $per_page ? $last : 0;
+	}
+	return $out;
 }

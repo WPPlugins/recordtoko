@@ -2,14 +2,14 @@
 # This file is distributed under the GPL-2.0-or-later.
 msgid ""
 msgstr ""
-"Project-Id-Version: RecordToko 0.7.6\n"
+"Project-Id-Version: RecordToko 0.7.7\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/recordtoko\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-09T11:36:43+00:00\n"
+"POT-Creation-Date: 2026-12-15T02:07:20+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: recordtoko\n"
@@ -30,19 +30,19 @@ msgstr ""
 msgid "original69"
 msgstr ""
 
-#: includes/bootstrap.php:162
+#: includes/bootstrap.php:165
 msgid "This shop keeps its record stock in step with the seller's Discogs account. No customer data is sent to Discogs."
 msgstr ""
 
-#: includes/bootstrap.php:163
+#: includes/bootstrap.php:166
 msgid "Product pages can show a \"Listen\" tab with videos from YouTube. When that tab is shown, your browser loads preview images from img.youtube.com; a video loads from youtube-nocookie.com (YouTube, Google) only after you click it."
 msgstr ""
 
-#: includes/bootstrap.php:164
+#: includes/bootstrap.php:167
 msgid "The QR sticker on a record leads to an address on this shop that forwards you to the record on discogs.com or to this shop. That address sets no cookie and keeps no record of your scan."
 msgstr ""
 
-#: includes/bootstrap.php:165
+#: includes/bootstrap.php:168
 msgid "For staff who sell records with the scan app: the shop keeps for 30 days which user account registered which sale, so that no sale is counted twice."
 msgstr ""
 
@@ -52,7 +52,7 @@ msgstr ""
 
 #: includes/class-admin.php:57
 #: includes/class-admin.php:58
-#: includes/class-admin.php:124
+#: includes/class-admin.php:125
 msgid "Discogs Sync"
 msgstr ""
 
@@ -76,46 +76,47 @@ msgstr ""
 msgid "%d rows processed. Check a few products in your shop."
 msgstr ""
 
-#: includes/class-admin.php:95
+#: includes/class-admin.php:96
 msgid "You do not have permission to access this page."
 msgstr ""
 
-#: includes/class-admin.php:129
+#: includes/class-admin.php:130
 msgid "No Discogs token is configured. The plugin works without one, but at a reduced rate limit (25 instead of 60 requests per minute). Add a token under Settings."
 msgstr ""
 
-#: includes/class-admin.php:170
+#: includes/class-admin.php:171
 msgid "Settings"
 msgstr ""
 
-#: includes/class-admin.php:171
+#: includes/class-admin.php:172
 msgid "Import"
 msgstr ""
 
-#: includes/class-admin.php:172
+#: includes/class-admin.php:173
 msgid "List on Discogs"
 msgstr ""
 
-#: includes/class-admin.php:173
+#: includes/class-admin.php:174
 msgid "Orders"
 msgstr ""
 
-#: includes/class-admin.php:174
+#: includes/class-admin.php:175
 msgid "Sync"
 msgstr ""
 
-#: includes/class-admin.php:175
+#: includes/class-admin.php:176
 #: includes/class-vat.php:258
 #: includes/class-vat.php:275
 msgid "VAT"
 msgstr ""
 
-#: includes/class-admin.php:219
-#: includes/class-admin.php:465
-#: includes/class-admin.php:507
-#: includes/class-admin.php:523
-#: includes/class-admin.php:581
-#: includes/class-admin.php:639
+#: includes/class-admin.php:220
+#: includes/class-admin.php:469
+#: includes/class-admin.php:511
+#: includes/class-admin.php:527
+#: includes/class-admin.php:585
+#: includes/class-admin.php:643
+#: includes/class-format-backfill.php:281
 #: includes/class-listings-tab.php:82
 #: includes/class-listings-tab.php:102
 #: includes/class-listings-tab.php:163
@@ -132,9 +133,9 @@ msgstr ""
 #: includes/class-restore-points.php:406
 #: includes/class-site-guard.php:236
 #: includes/class-site-guard.php:256
-#: includes/class-sync-tab.php:99
-#: includes/class-sync-tab.php:144
-#: includes/class-sync-tab.php:204
+#: includes/class-sync-tab.php:101
+#: includes/class-sync-tab.php:146
+#: includes/class-sync-tab.php:206
 #: includes/class-vat-tab.php:59
 #: includes/class-vat-tab.php:100
 #: includes/class-vat-tab.php:137
@@ -142,359 +143,360 @@ msgstr ""
 msgid "You do not have permission to do this."
 msgstr ""
 
-#: includes/class-admin.php:239
+#: includes/class-admin.php:240
 msgid "That does not look like a Discogs personal access token (letters and digits only), so the saved token was kept."
 msgstr ""
 
 #. translators: %d: HTTP status code Discogs answered with, e.g. 401
-#: includes/class-admin.php:250
+#: includes/class-admin.php:251
 #, php-format
 msgid "Discogs does not accept this token (HTTP %d), so the saved token was kept. Copy the token again from discogs.com/settings/developers."
 msgstr ""
 
 #. translators: %s: Discogs username
-#: includes/class-admin.php:258
+#: includes/class-admin.php:259
 #, php-format
 msgid "Discogs accepted the token: it belongs to Discogs user %s."
 msgstr ""
 
 #. translators: %s: what went wrong, as Discogs or the connection reported it
-#: includes/class-admin.php:264
+#: includes/class-admin.php:265
 #, php-format
 msgid "The token was saved, but Discogs could not be reached to check it (%s). RecordToko checks it again with the next sync."
 msgstr ""
 
-#: includes/class-admin.php:307
+#: includes/class-admin.php:308
 #: modules/fair-scan/includes/class-rtfs-settings.php:168
 msgid "Settings saved."
 msgstr ""
 
-#: includes/class-admin.php:319
+#: includes/class-admin.php:320
 msgid "Discogs personal access token"
 msgstr ""
 
-#: includes/class-admin.php:322
+#: includes/class-admin.php:323
 msgid "Access token"
 msgstr ""
 
 #. translators: %s: last four characters of the token
-#: includes/class-admin.php:325
+#: includes/class-admin.php:326
 #, php-format
 msgid "Set in wp-config.php (ends in %s). Change or remove it there."
 msgstr ""
 
 #. translators: %s: last four characters of the saved token
-#: includes/class-admin.php:328
+#: includes/class-admin.php:329
 #, php-format
 msgid "Saved (ends in %s) — leave empty to keep it"
 msgstr ""
 
-#: includes/class-admin.php:330
+#: includes/class-admin.php:331
 msgid "Remove the saved token"
 msgstr ""
 
-#: includes/class-admin.php:332
+#: includes/class-admin.php:333
 msgid "Keep this token secret, like a password: it can change your Discogs listings. It is stored in your WordPress database. Safer: put it in wp-config.php instead (see Installation, \"Keeping your token safe\")."
 msgstr ""
 
 #. translators: %s: Discogs username the token belongs to
-#: includes/class-admin.php:335
+#: includes/class-admin.php:336
 #, php-format
 msgid "Discogs account: %s"
 msgstr ""
 
-#: includes/class-admin.php:342
+#: includes/class-admin.php:343
 msgid "How to get your token"
 msgstr ""
 
-#: includes/class-admin.php:344
+#: includes/class-admin.php:345
 msgid "Go to discogs.com/settings/developers."
 msgstr ""
 
-#: includes/class-admin.php:345
+#: includes/class-admin.php:346
 msgid "Click \"Generate new token\"."
 msgstr ""
 
-#: includes/class-admin.php:346
+#: includes/class-admin.php:347
 msgid "Copy the token and paste it into the field above."
 msgstr ""
 
-#: includes/class-admin.php:350
+#: includes/class-admin.php:351
 msgid "Product page"
 msgstr ""
 
-#: includes/class-admin.php:353
+#: includes/class-admin.php:354
 msgid "Listen tab"
 msgstr ""
 
-#: includes/class-admin.php:357
+#: includes/class-admin.php:358
 msgid "Show a \"Listen\" tab with YouTube previews from the Discogs release on product pages"
 msgstr ""
 
-#: includes/class-admin.php:359
+#: includes/class-admin.php:360
 msgid "Videos load only after the visitor clicks a thumbnail (privacy-friendly). Untick to hide the tab everywhere."
 msgstr ""
 
-#: includes/class-admin.php:364
+#: includes/class-admin.php:365
 msgid "Selling at a fair or in a shop"
 msgstr ""
 
-#: includes/class-admin.php:367
+#: includes/class-admin.php:368
 #: modules/fair-scan/includes/class-rtfs-settings.php:26
 #: modules/fair-scan/includes/class-rtfs-settings.php:27
 #: modules/fair-scan/includes/class-rtfs-settings.php:164
 msgid "Fair/Shop Scan"
 msgstr ""
 
-#: includes/class-admin.php:371
+#: includes/class-admin.php:372
 msgid "Sell records by scanning a QR sticker with your phone"
 msgstr ""
 
-#: includes/class-admin.php:373
+#: includes/class-admin.php:374
 msgid "Print small QR stickers for your sleeves. At a fair or in your shop, scan the sticker and tap Sold: the shop stock goes down and RecordToko takes the Discogs listing offline, just like a shop sale. A customer who scans the same sticker sees the record on Discogs. Once switched on, the app and its settings are under WooCommerce → Fair/Shop Scan. Switching it off again keeps the stickers you printed working for customers."
 msgstr ""
 
-#: includes/class-admin.php:378
+#: includes/class-admin.php:379
 msgid "Price rule"
 msgstr ""
 
-#: includes/class-admin.php:382
+#: includes/class-admin.php:383
 msgid "Adjustment type"
 msgstr ""
 
-#: includes/class-admin.php:385
+#: includes/class-admin.php:386
 msgid "Percent"
 msgstr ""
 
-#: includes/class-admin.php:386
+#: includes/class-admin.php:387
 msgid "Fixed amount"
 msgstr ""
 
-#: includes/class-admin.php:391
+#: includes/class-admin.php:392
 msgid "Amount"
 msgstr ""
 
-#: includes/class-admin.php:394
+#: includes/class-admin.php:395
 msgid "May be negative. Percent adjusts the Discogs price by this percentage; fixed adds/subtracts this amount."
 msgstr ""
 
-#: includes/class-admin.php:398
+#: includes/class-admin.php:399
 msgid "Floor price"
 msgstr ""
 
-#: includes/class-admin.php:401
+#: includes/class-admin.php:402
 msgid "Optional. Leave empty for no minimum price."
 msgstr ""
 
-#: includes/class-admin.php:405
+#: includes/class-admin.php:406
 msgid "Exempt below"
 msgstr ""
 
-#: includes/class-admin.php:408
+#: includes/class-admin.php:409
 msgid "Optional. Records whose Discogs price is lower than this amount get no discount and no rounding — the price stays exactly as listed on Discogs. Leave empty to exempt nothing."
 msgstr ""
 
-#: includes/class-admin.php:412
+#: includes/class-admin.php:413
 msgid "Rounding"
 msgstr ""
 
-#: includes/class-admin.php:415
+#: includes/class-admin.php:416
 msgid "None"
 msgstr ""
 
-#: includes/class-admin.php:416
+#: includes/class-admin.php:417
 msgid "Psychological (x.95, always rounds down)"
 msgstr ""
 
-#: includes/class-admin.php:417
+#: includes/class-admin.php:418
 msgid "Round up to x.99"
 msgstr ""
 
-#: includes/class-admin.php:418
+#: includes/class-admin.php:419
 msgid "Round down to x.99"
 msgstr ""
 
-#: includes/class-admin.php:420
+#: includes/class-admin.php:421
 msgid "Psychological rounds down to x.95 and never raises a price. Round up to x.99 rounds up to the next x.99, which can raise the price slightly above the plain discount. Round down to x.99 does the opposite: it rounds down to the nearest x.99 at or below the computed price, so the real discount is always at least as large as the plain percentage."
 msgstr ""
 
-#: includes/class-admin.php:424
+#: includes/class-admin.php:425
 msgid "Save settings"
 msgstr ""
 
-#: includes/class-admin.php:469
+#: includes/class-admin.php:473
 msgid "Please choose a CSV file to upload."
 msgstr ""
 
-#: includes/class-admin.php:476
+#: includes/class-admin.php:480
 msgid "Only .csv files are accepted."
 msgstr ""
 
-#: includes/class-admin.php:479
+#: includes/class-admin.php:483
 msgid "The file is larger than the 10 MB limit."
 msgstr ""
 
-#: includes/class-admin.php:482
+#: includes/class-admin.php:486
 msgid "The uploaded file could not be read. Please try uploading it again."
 msgstr ""
 
-#: includes/class-admin.php:491
-#: includes/class-admin.php:539
+#: includes/class-admin.php:495
+#: includes/class-admin.php:543
 msgid "The CSV could not be processed. Check that it is an unmodified Discogs inventory export."
 msgstr ""
 
-#: includes/class-admin.php:495
+#: includes/class-admin.php:499
 msgid "The CSV contained no data rows (only a header). Nothing to import."
 msgstr ""
 
 #. translators: %d: number of rows parsed from the uploaded CSV
-#: includes/class-admin.php:501
+#: includes/class-admin.php:505
 #, php-format
 msgid "Uploaded and parsed %d rows. Review the dry-run preview below."
 msgstr ""
 
-#: includes/class-admin.php:512
+#: includes/class-admin.php:516
 msgid "Export requested from Discogs. Preparing it can take a few minutes — click \"Download prepared export\" below once it is ready."
 msgstr ""
 
-#: includes/class-admin.php:543
+#: includes/class-admin.php:547
 msgid "The export contained no data rows. Nothing to import."
 msgstr ""
 
 #. translators: %d: number of rows parsed from the downloaded export
-#: includes/class-admin.php:549
+#: includes/class-admin.php:553
 #, php-format
 msgid "Downloaded and parsed %d rows. Review the dry-run preview below."
 msgstr ""
 
 #. translators: %d: number of rows read from the export
-#: includes/class-admin.php:572
+#: includes/class-admin.php:576
 #, php-format
 msgid "The %d rows were read but could not be saved in the database, probably because the export is too large for it. Nothing was imported. Split the export into smaller CSV files (keep the header line in each) and upload them one after the other."
 msgstr ""
 
-#: includes/class-admin.php:592
+#: includes/class-admin.php:596
 msgid "Stale import state (older than 1 hour) was cleared automatically."
 msgstr ""
 
-#: includes/class-admin.php:594
+#: includes/class-admin.php:598
 msgid "An import is already running. Wait for it to finish before starting another one."
 msgstr ""
 
-#: includes/class-admin.php:602
+#: includes/class-admin.php:606
 msgid "There is nothing to import — upload a CSV or fetch an export first."
 msgstr ""
 
-#: includes/class-admin.php:605
+#: includes/class-admin.php:609
 msgid "Action Scheduler is unavailable (it ships with WooCommerce) — the import cannot be queued."
 msgstr ""
 
 #. translators: 1: number of batches queued, 2: number of rows
-#: includes/class-admin.php:633
+#: includes/class-admin.php:637
 #, php-format
 msgid "Import queued: %1$d batch(es) for %2$d rows. See progress below."
 msgstr ""
 
-#: includes/class-admin.php:644
+#: includes/class-admin.php:648
 msgid "Import state cleared. You can start a new import."
 msgstr ""
 
 #. translators: %d: batch offset that could not find its pending rows
-#: includes/class-admin.php:725
+#: includes/class-admin.php:729
 #, php-format
 msgid "batch %d: no pending rows found — possible premature cleanup"
 msgstr ""
 
-#: includes/class-admin.php:785
+#: includes/class-admin.php:792
 msgid "Step 1: choose a source"
 msgstr ""
 
-#: includes/class-admin.php:788
+#: includes/class-admin.php:795
 msgid "Upload a Discogs inventory-export CSV"
 msgstr ""
 
-#: includes/class-admin.php:792
+#: includes/class-admin.php:799
 msgid "Upload and preview"
 msgstr ""
 
-#: includes/class-admin.php:793
+#: includes/class-admin.php:800
 msgid "Only .csv files up to 10 MB are accepted."
 msgstr ""
 
-#: includes/class-admin.php:798
+#: includes/class-admin.php:805
 msgid "Fetch from Discogs"
 msgstr ""
 
-#: includes/class-admin.php:800
+#: includes/class-admin.php:807
 msgid "These buttons place an export request directly with Discogs. CSV upload (above) is the recommended way to sync your inventory — only use this if you specifically need a fresh Discogs-generated export."
 msgstr ""
 
-#: includes/class-admin.php:804
+#: includes/class-admin.php:811
 msgid "Request export from Discogs"
 msgstr ""
 
-#: includes/class-admin.php:808
+#: includes/class-admin.php:815
 msgid "Download prepared export"
 msgstr ""
 
-#: includes/class-admin.php:810
+#: includes/class-admin.php:817
 msgid "Discogs prepares the export asynchronously. Request it first, wait a few minutes, then download it."
 msgstr ""
 
-#: includes/class-admin.php:853
+#: includes/class-admin.php:860
 msgid "Step 2: preview (dry run)"
 msgstr ""
 
 #. translators: 1: create count, 2: update count, 3: rows left alone, 4: rows checked on Discogs first
-#: includes/class-admin.php:858
+#: includes/class-admin.php:865
 #, php-format
 msgid "To create: %1$d — To update: %2$d — Left alone: %3$d — Checked on Discogs first (they left the shop before): %4$d"
 msgstr ""
 
-#: includes/class-admin.php:869
-#: includes/class-sync-tab.php:864
+#: includes/class-admin.php:876
+#: includes/class-sync-tab.php:866
 msgid "Action"
 msgstr ""
 
-#: includes/class-admin.php:870
+#: includes/class-admin.php:877
 #: includes/class-listings-tab.php:932
-#: includes/class-sync-tab.php:863
+#: includes/class-sync-tab.php:865
 msgid "SKU"
 msgstr ""
 
-#: includes/class-admin.php:871
+#: includes/class-admin.php:878
 msgid "Name"
 msgstr ""
 
 #. translators: 1: preview limit, 2: total number of rows
-#: includes/class-admin.php:889
+#: includes/class-admin.php:896
 #, php-format
 msgid "Preview shows the first %1$d of %2$d rows; totals are based on a catalogue-free check. Full enrichment happens during the real import."
 msgstr ""
 
-#: includes/class-admin.php:901
+#: includes/class-admin.php:908
 msgid "Step 3: confirm"
 msgstr ""
 
-#: includes/class-admin.php:904
+#: includes/class-admin.php:911
 msgid "Run import for real"
 msgstr ""
 
-#: includes/class-admin.php:911
+#: includes/class-admin.php:918
 msgid "Import in progress"
 msgstr ""
 
 #. translators: %d: total number of rows queued for import
-#: includes/class-admin.php:920
+#: includes/class-admin.php:927
 #, php-format
 msgid "0 of %d rows processed"
 msgstr ""
 
-#: includes/class-admin.php:929
+#: includes/class-admin.php:936
 msgid "Reset stuck import"
 msgstr ""
 
-#: includes/class-admin.php:941
+#: includes/class-admin.php:948
+#: includes/class-format-backfill.php:263
 msgid "Permission denied."
 msgstr ""
 
@@ -518,6 +520,132 @@ msgstr ""
 
 #: includes/class-fair-scan-module.php:188
 msgid "Fair/Shop Scan is switched on in RecordToko, but the separate plugin \"RecordToko Fair Scan\" is still active, so that plugin keeps running. Deactivate it under Plugins to use the built-in Fair/Shop Scan; your stickers, settings and scan history carry over."
+msgstr ""
+
+#: includes/class-format-backfill.php:285
+#: includes/class-format-backfill.php:380
+msgid "Nothing filled: your shop has no format attribute."
+msgstr ""
+
+#. translators: %d: number of records
+#: includes/class-format-backfill.php:288
+#, php-format
+msgid "Format filled for %d record."
+msgid_plural "Format filled for %d records."
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %d: number of records
+#: includes/class-format-backfill.php:291
+#, php-format
+msgid "%d record could not be saved."
+msgid_plural "%d records could not be saved."
+msgstr[0] ""
+msgstr[1] ""
+
+#: includes/class-format-backfill.php:294
+msgid "All records are checked."
+msgstr ""
+
+#. translators: 1: records checked so far, 2: all records
+#: includes/class-format-backfill.php:297
+#, php-format
+msgid "%1$d of %2$d records checked. Press the button again to go on."
+msgstr ""
+
+#. translators: %d: number of records
+#: includes/class-format-backfill.php:309
+#, php-format
+msgid "%d record can get a format"
+msgid_plural "%d records can get a format"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %d: number of records
+#: includes/class-format-backfill.php:311
+#, php-format
+msgid "%d already has one"
+msgid_plural "%d already have one"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %d: number of records whose title does not name a format
+#: includes/class-format-backfill.php:313
+#, php-format
+msgid "%d: the title does not say"
+msgstr ""
+
+#. translators: %d: number of records whose format (e.g. 10") has no term in the shop's format attribute
+#: includes/class-format-backfill.php:317
+#, php-format
+msgid "%d: your shop has no term for their format"
+msgstr ""
+
+#: includes/class-format-backfill.php:326
+msgid "Record format"
+msgstr ""
+
+#: includes/class-format-backfill.php:327
+msgid "An import gives each record your shop's format attribute: LP, 12\", 10\" or 7\". Records imported before RecordToko 0.7.7 can get theirs here, read from the title RecordToko gave them. A format you set yourself is kept. Nothing is sent to Discogs, and price, stock and status stay as they are."
+msgstr ""
+
+#: includes/class-format-backfill.php:331
+msgid "Your shop has no product attribute \"Format\" (or \"Formaat\"). Add one under Products → Attributes with the terms lp, 7-inch, 10-inch and 12-inch (the slugs), then come back here."
+msgstr ""
+
+#: includes/class-format-backfill.php:338
+msgid "Nothing to fill."
+msgstr ""
+
+#. translators: 1: records checked, 2: all records
+#: includes/class-format-backfill.php:345
+#, php-format
+msgid "A run was stopped after %1$d of %2$d records."
+msgstr ""
+
+#: includes/class-format-backfill.php:349
+#: includes/class-format-backfill.php:377
+msgid "Continue"
+msgstr ""
+
+#. translators: %d: number of records
+#: includes/class-format-backfill.php:349
+#, php-format
+msgid "Fill the format of %d record"
+msgid_plural "Fill the format of %d records"
+msgstr[0] ""
+msgstr[1] ""
+
+#: includes/class-format-backfill.php:351
+msgid "Stop"
+msgstr ""
+
+#. translators: 1: records checked so far, 2: all records, 3: formats filled in this run
+#: includes/class-format-backfill.php:374
+#, php-format
+msgid "%1$d of %2$d records checked · formats filled: %3$d"
+msgstr ""
+
+#: includes/class-format-backfill.php:375
+msgid "Stopping after this portion…"
+msgstr ""
+
+#: includes/class-format-backfill.php:376
+msgid "Stopped. Press Continue to go on from here."
+msgstr ""
+
+#. translators: %d: formats filled in this run
+#: includes/class-format-backfill.php:379
+#, php-format
+msgid "Done. Formats filled: %d."
+msgstr ""
+
+#: includes/class-format-backfill.php:381
+msgid "The server did not answer. Press Continue to try again."
+msgstr ""
+
+#: includes/class-format-backfill.php:382
+msgid "Your session has expired. Reload the page and press the button again."
 msgstr ""
 
 #: includes/class-listings-tab.php:87
@@ -676,7 +804,7 @@ msgstr ""
 
 #: includes/class-listings-tab.php:701
 #: includes/class-orders-tab.php:214
-#: includes/class-sync-tab.php:304
+#: includes/class-sync-tab.php:306
 msgid "Add one on the Settings tab."
 msgstr ""
 
@@ -729,8 +857,8 @@ msgstr ""
 #: includes/class-listings-tab.php:931
 #: includes/class-listings-tab.php:1174
 #: includes/class-orders-tab.php:633
-#: includes/class-sync-tab.php:598
-#: includes/class-sync-tab.php:742
+#: includes/class-sync-tab.php:600
+#: includes/class-sync-tab.php:744
 msgid "Record"
 msgstr ""
 
@@ -830,8 +958,8 @@ msgstr ""
 
 #: includes/class-listings-tab.php:1175
 #: includes/class-product-ui.php:77
-#: includes/class-sync-tab.php:597
-#: includes/class-sync-tab.php:743
+#: includes/class-sync-tab.php:599
+#: includes/class-sync-tab.php:745
 msgid "Discogs listing"
 msgstr ""
 
@@ -866,68 +994,165 @@ msgstr ""
 msgid "sold in the shop and on Discogs (listing %d is Sold there too) — first paid wins; cancel one of the orders"
 msgstr ""
 
-#. translators: 1: Discogs listing number, 2: the quantity it still has, 3: the quantity to set by hand
+#. translators: 1: Discogs listing number, 2: Discogs order number, 3: date and time. "Item Unavailable" is the reason Discogs offers when a seller cancels an order; keep it in English.
 #: includes/class-log-text.php:54
+#, php-format
+msgid "scan app: sold while Discogs listing %1$d is sold (order %2$s, %3$s UTC, not yet taken off in the shop) — first paid wins: take the record back and undo the scan, or cancel Discogs order %2$s (Item Unavailable)"
+msgstr ""
+
+#. translators: 1: Discogs listing number, 2: Discogs order number, 3: date and time. "Item Unavailable" is the reason Discogs offers when a seller cancels an order; keep it in English.
+#: includes/class-log-text.php:59
+#, php-format
+msgid "scan app: sold while Discogs listing %1$d is sold (order %2$s, %3$s UTC, not yet taken off in the shop) (confirmed on the card) — cancel Discogs order %2$s (Item Unavailable)"
+msgstr ""
+
+#. translators: %d: Discogs listing number. "Item Unavailable" is the reason Discogs offers when a seller cancels an order; keep it in English.
+#: includes/class-log-text.php:64
+#, php-format
+msgid "scan app: sold while Discogs listing %d is sold (not yet taken off in the shop) — first paid wins: take the record back and undo the scan, or cancel the Discogs order (Item Unavailable)"
+msgstr ""
+
+#. translators: %d: Discogs listing number. "Item Unavailable" is the reason Discogs offers when a seller cancels an order; keep it in English.
+#: includes/class-log-text.php:69
+#, php-format
+msgid "scan app: sold while Discogs listing %d is sold (not yet taken off in the shop) (confirmed on the card) — cancel the Discogs order (Item Unavailable)"
+msgstr ""
+
+#. translators: 1: webshop order number, 2: paid, being paid or unpaid
+#: includes/class-log-text.php:74
+#, php-format
+msgid "scan app: sold while webshop order %1$s holds this record (%2$s) — check that order and cancel or refund it"
+msgstr ""
+
+#: includes/class-log-text.php:78
+msgid "scan app: sold while a webshop customer is paying for this record — check the webshop orders and cancel or refund that one"
+msgstr ""
+
+#. translators: 1: date and time, 2: the other sale, for example "webshop order 1234, 2026-12-10 14:00 UTC"
+#: includes/class-log-text.php:83
+#, php-format
+msgid "scan app: sale scanned %1$s UTC not booked: already sold (%2$s) — the record was handed over; cancel or refund the other sale"
+msgstr ""
+
+#. translators: 1 and 2: dates and times
+#: includes/class-log-text.php:88
+#, php-format
+msgid "scan app: sale scanned %1$s UTC not booked: already sold by scan at %2$s UTC — count the copies of this record"
+msgstr ""
+
+#. translators: %s: date and time
+#: includes/class-log-text.php:93
+#, php-format
+msgid "scan app: sale scanned %s UTC not booked: the shop had none left — the record was handed over; check the stock and the orders"
+msgstr ""
+
+#. translators: 1: order number, 2: date and time
+#: includes/class-log-text.php:98
+#, php-format
+msgid "webshop order %1$s, %2$s UTC"
+msgstr ""
+
+#. translators: 1: order number, 2: date and time
+#: includes/class-log-text.php:103
+#, php-format
+msgid "Discogs order %1$s, %2$s UTC"
+msgstr ""
+
+#. translators: %s: date and time
+#: includes/class-log-text.php:108
+#, php-format
+msgid "Discogs, %s UTC"
+msgstr ""
+
+#. translators: of a webshop order
+#: includes/class-log-text.php:113
+msgid "paid"
+msgstr ""
+
+#. translators: of a webshop order
+#: includes/class-log-text.php:118
+msgid "being paid"
+msgstr ""
+
+#. translators: of a webshop order
+#: includes/class-log-text.php:123
+msgid "unpaid"
+msgstr ""
+
+#. translators: %s: an error message
+#: includes/class-log-text.php:128
+#, php-format
+msgid "scan app: the webshop orders could not be checked (%s)"
+msgstr ""
+
+#. translators: %s: an error message
+#: includes/class-log-text.php:133
+#, php-format
+msgid "scan app: the Discogs price could not be brought up to date (%s)"
+msgstr ""
+
+#. translators: 1: Discogs listing number, 2: the quantity it still has, 3: the quantity to set by hand
+#: includes/class-log-text.php:139
 #, php-format
 msgid "Discogs did not accept a quantity change for listing %1$d (still %2$d) — lower it to %3$d by hand"
 msgstr ""
 
 #. translators: 1: Discogs listing number, 2: the fields that changed, with their old and new values
-#: includes/class-log-text.php:59
+#: includes/class-log-text.php:144
 #, php-format
 msgid "Discogs changed your own fields of listing %1$d with this edit — put them back by hand: %2$s"
 msgstr ""
 
 #. translators: 1: Discogs listing number, 2: copies for sale in the shop
-#: includes/class-log-text.php:64
+#: includes/class-log-text.php:149
 #, php-format
 msgid "listing %1$d left as it is: RecordToko has not read its quantity on Discogs yet, the shop has %2$d for sale now — if it is offline on Discogs, put it back by hand with the right quantity"
 msgstr ""
 
 #. translators: 1: Discogs listing number, 2: copies the listing held, 3: copies for sale in the shop
-#: includes/class-log-text.php:69
+#: includes/class-log-text.php:154
 #, php-format
 msgid "listing %1$d not put back on sale automatically: it held %2$d copies on Discogs, the shop has %3$d for sale now — if it is offline on Discogs, put it back by hand with the right quantity"
 msgstr ""
 
 #. translators: 1: copies in the shop, 2: copies on Discogs, 3: copies the shop keeps, 4: an optional note in English, or nothing
-#: includes/class-log-text.php:74
+#: includes/class-log-text.php:159
 #, php-format
 msgid "listed from the shop with %1$d copies, Discogs holds %2$d — raise the quantity on Discogs; the shop keeps %3$d until then%4$s"
 msgstr ""
 
 #. translators: 1: Discogs listing number, 2: HTTP status code Discogs answered with, e.g. 401
-#: includes/class-log-text.php:79
+#: includes/class-log-text.php:164
 #, php-format
 msgid "listing %1$d: Discogs refuses your access token (HTTP %2$d), so the shop sale is not sent again — replace the token, then take the listing offline or lower its quantity on Discogs by hand"
 msgstr ""
 
 #. translators: 1: Discogs listing number, 2: the shop product: its name and, in English, its id ("product 77"). "List tab" and "Import tab" are RecordToko's own tabs: use the same names as there.
-#: includes/class-log-text.php:85
+#: includes/class-log-text.php:170
 #, php-format
 msgid "Discogs listing %1$d carries the id of shop product %2$s as its reference, so it looks made from that product, which is not linked to it (after a database restore, for example) — not added to the shop, so the record is not offered twice. Sell it in one place: take the listing offline on Discogs and list the product again from the List tab, or delete the product and import the listing on the Import tab. If that reference is your own number and only happens to equal the product id, import the listing on the Import tab and keep the product"
 msgstr ""
 
 #. translators: %d: copies on Discogs
-#: includes/class-log-text.php:90
+#: includes/class-log-text.php:175
 #, php-format
 msgid "stock is not managed in WooCommerce for this record, so the shop cannot follow Discogs (%d) — turn on stock management on the product"
 msgstr ""
 
 #. translators: 1: Discogs listing number, 2: the reason, in English
-#: includes/class-log-text.php:95
+#: includes/class-log-text.php:180
 #, php-format
 msgid "listing %1$d is for sale on Discogs again (a cancelled order?), but %2$s — not linked back automatically; check the record and the listing"
 msgstr ""
 
 #. translators: 1: records missing, 2: percentage of the linked records (keep the %% sign), 3: linked records, 4: what the check of a few of them found, in English (e.g. "listing 123 is still on Discogs")
-#: includes/class-log-text.php:100
+#: includes/class-log-text.php:185
 #, php-format
 msgid "%1$d linked records are missing from the Discogs inventory (%2$d%% of %3$d) and %4$s — looks like an API problem, left them untouched; will retry tomorrow"
 msgstr ""
 
 #. translators: 1: number of copies, 2: shop stock now
-#: includes/class-log-text.php:106
+#: includes/class-log-text.php:191
 #, php-format
 msgid "%1$d copy left the shop without an order (stock written by another plugin, such as a till; now %2$d) — booked like a hand edit"
 msgid_plural "%1$d copies left the shop without an order (stock written by another plugin, such as a till; now %2$d) — booked like a hand edit"
@@ -935,7 +1160,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: 1: number of copies, 2: shop stock now
-#: includes/class-log-text.php:116
+#: includes/class-log-text.php:201
 #, php-format
 msgid "%1$d copy came back in the shop without an order (stock written by another plugin, such as a till; now %2$d) — booked like a hand edit"
 msgid_plural "%1$d copies came back in the shop without an order (stock written by another plugin, such as a till; now %2$d) — booked like a hand edit"
@@ -943,27 +1168,27 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: 1: copies on Discogs then, 2: copies in the shop then, 3: removals recorded, 4: the reason (one of the sentences that follow), 5: removals kept open
-#: includes/class-log-text.php:127
+#: includes/class-log-text.php:212
 #, php-format
 msgid "check by hand: the first read under 0.5.0/0.5.1 (Discogs %1$d, shop %2$d) recorded %3$d shop-side removals, which may include removals that never happened (versions up to 0.4 always put 1 copy in the shop). %4$s, so the plugin cannot tell phantom from real sales and kept %5$d open. Count the copies you have and set the shop stock by hand."
 msgstr ""
 
 #. translators: %d: copies in the shop
-#: includes/class-log-text.php:132
+#: includes/class-log-text.php:217
 #, php-format
 msgid "That first read saw %d copies in the shop, so the stock was managed by hand and those removals may be real"
 msgstr ""
 
-#: includes/class-log-text.php:136
+#: includes/class-log-text.php:221
 msgid "The product is not published or does not manage its stock, so its empty shop proves nothing either way"
 msgstr ""
 
-#: includes/class-log-text.php:140
+#: includes/class-log-text.php:225
 msgid "Something happened to this record since then (see its log lines)"
 msgstr ""
 
 #. translators: 1: copies on Discogs now, 2: copies in the shop now
-#: includes/class-log-text.php:145
+#: includes/class-log-text.php:230
 #, php-format
 msgid "The record changed since then (now Discogs %1$d, shop %2$d)"
 msgstr ""
@@ -1118,7 +1343,7 @@ msgid "Total"
 msgstr ""
 
 #: includes/class-orders-tab.php:252
-#: includes/class-sync-tab.php:388
+#: includes/class-sync-tab.php:390
 msgid "Status"
 msgstr ""
 
@@ -1376,421 +1601,421 @@ msgstr ""
 msgid "Keep practice mode on this copy"
 msgstr ""
 
-#: includes/class-sync-scheduler.php:364
+#: includes/class-sync-scheduler.php:531
 msgid "RecordToko is paused: your Discogs token belongs to another Discogs account than the one your records are linked to. Confirm the change on the Sync tab, or put the old token back on the Settings tab."
 msgstr ""
 
-#: includes/class-sync-scheduler.php:436
+#: includes/class-sync-scheduler.php:603
 msgid "Discogs did not say which user the token belongs to"
 msgstr ""
 
-#: includes/class-sync-tab.php:78
+#: includes/class-sync-tab.php:80
 msgid "Order check queued — refresh in a moment to see the log."
 msgstr ""
 
-#: includes/class-sync-tab.php:81
+#: includes/class-sync-tab.php:83
 msgid "Full reconcile queued — refresh in a moment to see the log."
 msgstr ""
 
-#: includes/class-sync-tab.php:128
+#: includes/class-sync-tab.php:130
 msgid "Sync settings saved."
 msgstr ""
 
-#: includes/class-sync-tab.php:149
+#: includes/class-sync-tab.php:151
 msgid "Nothing linked: the record or the listing is missing from the request."
 msgstr ""
 
 #. translators: %s: error message
-#: includes/class-sync-tab.php:156
+#: includes/class-sync-tab.php:158
 #, php-format
 msgid "Nothing linked: %s"
 msgstr ""
 
 #. translators: 1: Discogs listing number, 2: copies for sale on Discogs, 3: shop stock
-#: includes/class-sync-tab.php:163
+#: includes/class-sync-tab.php:165
 #, php-format
 msgid "Listing %1$d is linked to the record again — Discogs %2$d, shop stock %3$d."
 msgstr ""
 
 #. translators: %d: number of copies
-#: includes/class-sync-tab.php:167
+#: includes/class-sync-tab.php:169
 #, php-format
 msgid "%d copy is still for sale on Discogs that the shop no longer holds: see Unreflected shop sales."
 msgid_plural "%d copies are still for sale on Discogs that the shop no longer holds: see Unreflected shop sales."
 msgstr[0] ""
 msgstr[1] ""
 
-#: includes/class-sync-tab.php:171
+#: includes/class-sync-tab.php:173
 msgid "Nothing linked: the record or the listing is linked already."
 msgstr ""
 
-#: includes/class-sync-tab.php:174
+#: includes/class-sync-tab.php:176
 msgid "Nothing linked: the record does not manage its stock in WooCommerce. Turn on stock management for it first."
 msgstr ""
 
 #. translators: %s: the listing's status on Discogs, e.g. Sold or Draft
-#: includes/class-sync-tab.php:178
+#: includes/class-sync-tab.php:180
 #, php-format
 msgid "Nothing linked: the listing is not for sale on Discogs now (%s)."
 msgstr ""
 
-#: includes/class-sync-tab.php:181
+#: includes/class-sync-tab.php:183
 msgid "Nothing linked: the listing no longer exists on Discogs."
 msgstr ""
 
 #. translators: %s: error message from Discogs
-#: includes/class-sync-tab.php:185
+#: includes/class-sync-tab.php:187
 #, php-format
 msgid "Nothing linked: Discogs could not be reached (%s). Try again later."
 msgstr ""
 
-#: includes/class-sync-tab.php:187
+#: includes/class-sync-tab.php:189
 msgid "Nothing linked: this listing is no longer waiting to be linked back to this record. Reload the page."
 msgstr ""
 
-#: includes/class-sync-tab.php:211
-#: includes/class-sync-tab.php:310
+#: includes/class-sync-tab.php:213
+#: includes/class-sync-tab.php:312
 msgid "WooCommerce's background scheduler is unavailable."
 msgstr ""
 
-#: includes/class-sync-tab.php:260
+#: includes/class-sync-tab.php:262
 msgid "Not running: no Discogs access token (Settings tab)."
 msgstr ""
 
-#: includes/class-sync-tab.php:266
+#: includes/class-sync-tab.php:268
 msgid "Live in both directions."
 msgstr ""
 
-#: includes/class-sync-tab.php:275
+#: includes/class-sync-tab.php:277
 msgid "Shop stock is in practice mode — Discogs sales are NOT applied to your stock."
 msgstr ""
 
-#: includes/class-sync-tab.php:284
+#: includes/class-sync-tab.php:286
 msgid "Discogs writes are in practice mode (nothing is sent to Discogs)."
 msgstr ""
 
-#: includes/class-sync-tab.php:302
+#: includes/class-sync-tab.php:304
 msgid "Sync needs a Discogs access token to talk to Discogs."
 msgstr ""
 
-#: includes/class-sync-tab.php:320
+#: includes/class-sync-tab.php:322
 msgid "not run yet — new listings are checked with every order check"
 msgstr ""
 
-#: includes/class-sync-tab.php:323
+#: includes/class-sync-tab.php:325
 msgid "waiting for a first import on the Import tab"
 msgstr ""
 
 #. translators: %d: number of new Discogs listings that would have been added to the shop
-#: includes/class-sync-tab.php:327
+#: includes/class-sync-tab.php:329
 #, php-format
 msgid "%d would be added (practice mode: nothing was added)"
 msgstr ""
 
 #. translators: 1: new listings added to the shop, 2: listings that failed (tried again next run), 3: listings waiting for the next run
-#: includes/class-sync-tab.php:331
+#: includes/class-sync-tab.php:333
 #, php-format
 msgid "%1$d added, %2$d failed, %3$d waiting for the next run"
 msgstr ""
 
-#: includes/class-sync-tab.php:338
+#: includes/class-sync-tab.php:340
 msgid "stopped early: Discogs asked for a pause"
 msgstr ""
 
-#: includes/class-sync-tab.php:339
+#: includes/class-sync-tab.php:341
 msgid "stopped early after repeated failures"
 msgstr ""
 
-#: includes/class-sync-tab.php:342
+#: includes/class-sync-tab.php:344
 msgid "see \"auto-import\" in the activity log for the reasons"
 msgstr ""
 
-#: includes/class-sync-tab.php:363
+#: includes/class-sync-tab.php:365
 msgid "Discogs user"
 msgstr ""
 
-#: includes/class-sync-tab.php:364
+#: includes/class-sync-tab.php:366
 msgid "Next order check"
 msgstr ""
 
-#: includes/class-sync-tab.php:365
+#: includes/class-sync-tab.php:367
 msgid "Next reconcile"
 msgstr ""
 
-#: includes/class-sync-tab.php:366
+#: includes/class-sync-tab.php:368
 msgid "Last processed order"
 msgstr ""
 
-#: includes/class-sync-tab.php:366
+#: includes/class-sync-tab.php:368
 msgid "no orders processed yet"
 msgstr ""
 
-#: includes/class-sync-tab.php:367
+#: includes/class-sync-tab.php:369
 msgid "Last reconcile"
 msgstr ""
 
-#: includes/class-sync-tab.php:373
+#: includes/class-sync-tab.php:375
 msgid "Listings deleted on Discogs (last reconcile)"
 msgstr ""
 
-#: includes/class-sync-tab.php:381
+#: includes/class-sync-tab.php:383
 msgid "New Discogs listings (last run that found any)"
 msgstr ""
 
-#: includes/class-sync-tab.php:384
+#: includes/class-sync-tab.php:386
 msgid "not running: 'Follow Discogs sales in the shop' is off"
 msgstr ""
 
-#: includes/class-sync-tab.php:394
+#: includes/class-sync-tab.php:396
 msgid "The last reconciliation hit the safety brake: unusually many records were missing from your Discogs inventory and Discogs did not confirm they were deleted, so they were left untouched. The daily run checks again; once Discogs confirms the deletions, those records are processed a portion at a time. See the log below."
 msgstr ""
 
-#: includes/class-sync-tab.php:416
+#: includes/class-sync-tab.php:418
 msgid "running now"
 msgstr ""
 
-#: includes/class-sync-tab.php:419
+#: includes/class-sync-tab.php:421
 msgid "not scheduled"
 msgstr ""
 
-#: includes/class-sync-tab.php:445
+#: includes/class-sync-tab.php:447
 msgid "Sync settings"
 msgstr ""
 
-#: includes/class-sync-tab.php:450
+#: includes/class-sync-tab.php:452
 msgid "Practice mode — Discogs"
 msgstr ""
 
-#: includes/class-sync-tab.php:454
+#: includes/class-sync-tab.php:456
 msgid "Never write to Discogs: no listing changes, no quantity changes, no drafts. Everything that would happen is logged."
 msgstr ""
 
-#: includes/class-sync-tab.php:459
+#: includes/class-sync-tab.php:461
 msgid "Practice mode — shop stock"
 msgstr ""
 
-#: includes/class-sync-tab.php:463
+#: includes/class-sync-tab.php:465
 msgid "Do not change shop stock from Discogs sales or the daily reconciliation; only log what would happen."
 msgstr ""
 
-#: includes/class-sync-tab.php:465
+#: includes/class-sync-tab.php:467
 msgid "Both are on after installation. Switch off 'shop stock' first — that is the safe direction (it only touches your own shop). Keep 'Discogs' on until you have reviewed the log."
 msgstr ""
 
-#: includes/class-sync-tab.php:469
+#: includes/class-sync-tab.php:471
 msgid "Discogs → shop"
 msgstr ""
 
-#: includes/class-sync-tab.php:473
+#: includes/class-sync-tab.php:475
 msgid "Follow Discogs sales in the shop"
 msgstr ""
 
-#: includes/class-sync-tab.php:475
+#: includes/class-sync-tab.php:477
 msgid "A sale on Discogs lowers the shop stock by one copy within minutes; a daily check repairs any drift and never restocks a record you sold or took off sale yourself."
 msgstr ""
 
-#: includes/class-sync-tab.php:479
+#: includes/class-sync-tab.php:481
 msgid "Shop → Discogs"
 msgstr ""
 
-#: includes/class-sync-tab.php:483
+#: includes/class-sync-tab.php:485
 msgid "Follow shop sales on Discogs"
 msgstr ""
 
-#: includes/class-sync-tab.php:485
+#: includes/class-sync-tab.php:487
 msgid "A paid shop order lowers the Discogs quantity by one copy where Discogs accepts it (otherwise you get a reminder); a single-copy listing is set to Draft — reversible."
 msgstr ""
 
-#: includes/class-sync-tab.php:489
+#: includes/class-sync-tab.php:491
 msgid "Price changes"
 msgstr ""
 
-#: includes/class-sync-tab.php:493
+#: includes/class-sync-tab.php:495
 msgid "Also push shop price changes to Discogs"
 msgstr ""
 
-#: includes/class-sync-tab.php:495
+#: includes/class-sync-tab.php:497
 msgid "Off by default. Normally your price rules lead: Discogs is the source and the shop price is derived from it. Only enable this if you deliberately edit prices in the shop and want Discogs to follow."
 msgstr ""
 
-#: includes/class-sync-tab.php:498
+#: includes/class-sync-tab.php:500
 msgid "Let the shop price follow a changed Discogs price"
 msgstr ""
 
-#: includes/class-sync-tab.php:500
+#: includes/class-sync-tab.php:502
 msgid "Off by default: then a shop price follows Discogs only when you import the record again. When on, the daily reconciliation applies your price rule to a Discogs price that changed since the last run. Prices you set by hand and records listed from the shop are left alone. Nothing is sent to Discogs."
 msgstr ""
 
-#: includes/class-sync-tab.php:504
+#: includes/class-sync-tab.php:506
 msgid "Sold-out handling"
 msgstr ""
 
-#: includes/class-sync-tab.php:508
+#: includes/class-sync-tab.php:510
 msgid "Delete the Discogs listing instead of setting it to Draft"
 msgstr ""
 
-#: includes/class-sync-tab.php:510
+#: includes/class-sync-tab.php:512
 msgid "Warning: deleting a listing is permanent — cannot be undone. Leave this off to keep the reversible Draft behaviour."
 msgstr ""
 
-#: includes/class-sync-tab.php:514
+#: includes/class-sync-tab.php:516
 msgid "Offline on Discogs"
 msgstr ""
 
-#: includes/class-sync-tab.php:518
+#: includes/class-sync-tab.php:520
 msgid "Treat Draft/Expired listings as sold out"
 msgstr ""
 
-#: includes/class-sync-tab.php:520
+#: includes/class-sync-tab.php:522
 msgid "When you set a listing to Draft on Discogs (or it expires), the record goes out of stock in the shop too. Off by default: Draft can be temporary. Note: deleted listings are always treated as sold out."
 msgstr ""
 
-#: includes/class-sync-tab.php:524
+#: includes/class-sync-tab.php:526
 msgid "New Discogs listings"
 msgstr ""
 
-#: includes/class-sync-tab.php:528
+#: includes/class-sync-tab.php:530
 msgid "Add new Discogs listings to the shop automatically"
 msgstr ""
 
-#: includes/class-sync-tab.php:530
+#: includes/class-sync-tab.php:532
 msgid "Records you put up for sale on Discogs after your last import are added to the shop at the next order check (see the check interval below), just like an import does it: price rules, photo, track list and the number of copies. Each check looks at your newest Discogs listings and adds up to 10, so with the 5-minute interval a big batch is in within the hour; the daily reconciliation catches anything the quick check missed. Records you delete from the shop are never added again. Needs one import on the Import tab first."
 msgstr ""
 
-#: includes/class-sync-tab.php:530
+#: includes/class-sync-tab.php:532
 msgid "Works only while 'Follow Discogs sales in the shop' is on."
 msgstr ""
 
-#: includes/class-sync-tab.php:534
+#: includes/class-sync-tab.php:536
 msgid "Check interval"
 msgstr ""
 
 #. translators: %d: number of minutes between order checks
-#: includes/class-sync-tab.php:542
+#: includes/class-sync-tab.php:544
 #, php-format
 msgid "%d minutes"
 msgstr ""
 
-#: includes/class-sync-tab.php:549
+#: includes/class-sync-tab.php:551
 msgid "How often RecordToko checks Discogs for new orders."
 msgstr ""
 
-#: includes/class-sync-tab.php:553
+#: includes/class-sync-tab.php:555
 msgid "Save sync settings"
 msgstr ""
 
-#: includes/class-sync-tab.php:561
+#: includes/class-sync-tab.php:563
 msgid "Run manually"
 msgstr ""
 
-#: includes/class-sync-tab.php:564
+#: includes/class-sync-tab.php:566
 msgid "Run order check now"
 msgstr ""
 
-#: includes/class-sync-tab.php:568
+#: includes/class-sync-tab.php:570
 msgid "Run full reconcile now"
 msgstr ""
 
-#: includes/class-sync-tab.php:589
+#: includes/class-sync-tab.php:591
 msgid "Sold records back for sale on Discogs"
 msgstr ""
 
-#: includes/class-sync-tab.php:591
+#: includes/class-sync-tab.php:593
 msgid "Discogs put these sold listings up for sale again (a cancelled order?), but RecordToko could not tell on its own which record they belong to. Until they are linked, a sale on one side does not reach the other. Check the record and the listing; if they belong together, link them back. The shop stock is kept: copies on Discogs that the shop no longer holds show up under Unreflected shop sales."
 msgstr ""
 
-#: includes/class-sync-tab.php:599
-#: includes/class-sync-tab.php:745
+#: includes/class-sync-tab.php:601
+#: includes/class-sync-tab.php:747
 msgid "Shop stock"
 msgstr ""
 
-#: includes/class-sync-tab.php:600
+#: includes/class-sync-tab.php:602
 msgid "Not linked because"
 msgstr ""
 
 #. translators: %d: Discogs listing number
-#: includes/class-sync-tab.php:631
+#: includes/class-sync-tab.php:633
 #, php-format
 msgid "Linked to listing %d"
 msgstr ""
 
-#: includes/class-sync-tab.php:638
+#: includes/class-sync-tab.php:640
 msgid "Link back"
 msgstr ""
 
 #. translators: %s: the listing status on Discogs, such as Draft or Expired
-#: includes/class-sync-tab.php:672
+#: includes/class-sync-tab.php:674
 #, php-format
 msgid "already offline on Discogs (%s) — nothing to do; do not put it back on sale"
 msgstr ""
 
 #. translators: 1: the listing status on Discogs, such as Draft or Expired, 2: the Discogs quantity the seller should set
-#: includes/class-sync-tab.php:678
+#: includes/class-sync-tab.php:680
 #, php-format
 msgid "offline on Discogs (%1$s) — lower the quantity to %2$d before putting it back on sale"
 msgstr ""
 
-#: includes/class-sync-tab.php:684
+#: includes/class-sync-tab.php:686
 msgid "take the listing offline on Discogs"
 msgstr ""
 
 #. translators: %d: the Discogs quantity the seller should set
-#: includes/class-sync-tab.php:688
+#: includes/class-sync-tab.php:690
 #, php-format
 msgid "lower the Discogs quantity to %d"
 msgstr ""
 
-#: includes/class-sync-tab.php:696
+#: includes/class-sync-tab.php:698
 msgid "not run yet"
 msgstr ""
 
-#: includes/class-sync-tab.php:719
+#: includes/class-sync-tab.php:721
 msgid "Unreflected shop sales"
 msgstr ""
 
 #. translators: 1: number of open shop sales counted at the last reconcile, 2: date/time of the last reconcile
-#: includes/class-sync-tab.php:724
+#: includes/class-sync-tab.php:726
 #, php-format
 msgid "Open at last reconcile: %1$d — last reconcile: %2$s."
 msgstr ""
 
-#: includes/class-sync-tab.php:733
+#: includes/class-sync-tab.php:735
 msgid "None — Discogs reflects every shop sale."
 msgstr ""
 
-#: includes/class-sync-tab.php:744
+#: includes/class-sync-tab.php:746
 msgid "Discogs quantity"
 msgstr ""
 
-#: includes/class-sync-tab.php:746
+#: includes/class-sync-tab.php:748
 msgid "Open"
 msgstr ""
 
-#: includes/class-sync-tab.php:747
+#: includes/class-sync-tab.php:749
 msgid "Advice"
 msgstr ""
 
-#: includes/class-sync-tab.php:804
+#: includes/class-sync-tab.php:806
 msgid "Conflicts"
 msgstr ""
 
-#: includes/class-sync-tab.php:808
+#: includes/class-sync-tab.php:810
 msgid "No conflicts — good."
 msgstr ""
 
-#: includes/class-sync-tab.php:850
+#: includes/class-sync-tab.php:852
 msgid "Recent sync activity"
 msgstr ""
 
-#: includes/class-sync-tab.php:854
+#: includes/class-sync-tab.php:856
 msgid "No sync activity yet."
 msgstr ""
 
-#: includes/class-sync-tab.php:862
+#: includes/class-sync-tab.php:864
 msgid "Time"
 msgstr ""
 
-#: includes/class-sync-tab.php:865
+#: includes/class-sync-tab.php:867
 msgid "Detail"
 msgstr ""
 
@@ -2289,57 +2514,58 @@ msgstr ""
 msgid "Play video"
 msgstr ""
 
-#: modules/fair-scan/includes/bootstrap.php:41
+#: modules/fair-scan/includes/bootstrap.php:48
 msgid "RecordToko Fair/Shop Scan needs WooCommerce and its QR and PDF libraries. Reinstall RecordToko from wordpress.org."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-app.php:276
+#: modules/fair-scan/includes/class-rtfs-app.php:278
 msgid "Only shop managers, and users who were given the right to scan, can use this app."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-app.php:360
-#: modules/fair-scan/includes/class-rtfs-app.php:361
+#: modules/fair-scan/includes/class-rtfs-app.php:363
+#: modules/fair-scan/includes/class-rtfs-app.php:364
 #: modules/fair-scan/includes/class-rtfs-strings.php:14
 msgid "Scanner"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-rest.php:97
+#: modules/fair-scan/includes/class-rtfs-rest.php:99
 msgid "Too many scans in a minute; the app sends the rest a little later."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-rest.php:317
+#: modules/fair-scan/includes/class-rtfs-rest.php:377
+#: modules/fair-scan/includes/class-rtfs-rest.php:394
 msgid "Not found."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-rest.php:330
+#: modules/fair-scan/includes/class-rtfs-rest.php:414
 msgid "Give a date and time."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-rest.php:358
+#: modules/fair-scan/includes/class-rtfs-rest.php:443
 msgid "Give a product code or id."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-rest.php:443
+#: modules/fair-scan/includes/class-rtfs-rest.php:589
 msgid "None of these products exist."
 msgstr ""
 
 #. translators: %d: maximum number of stickers per PDF
 #. translators: %d: maximum number of stickers per print
-#: modules/fair-scan/includes/class-rtfs-rest.php:451
-#: modules/fair-scan/includes/class-rtfs-strings.php:161
+#: modules/fair-scan/includes/class-rtfs-rest.php:597
+#: modules/fair-scan/includes/class-rtfs-strings.php:165
 #, php-format
 msgid "At most %d stickers at a time."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-rest.php:468
+#: modules/fair-scan/includes/class-rtfs-rest.php:614
 msgid "Some of these records are no longer in the shop."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-sales.php:216
+#: modules/fair-scan/includes/class-rtfs-sales.php:391
 msgid "Fair sale undone."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-sales.php:355
+#: modules/fair-scan/includes/class-rtfs-sales.php:549
 msgid "Fair sale"
 msgstr ""
 
@@ -2368,7 +2594,7 @@ msgid "RecordToko is set to Draft: nothing is deleted on Discogs."
 msgstr ""
 
 #: modules/fair-scan/includes/class-rtfs-settings.php:183
-#: modules/fair-scan/includes/class-rtfs-strings.php:114
+#: modules/fair-scan/includes/class-rtfs-strings.php:118
 msgid "Careful: RecordToko deletes the Discogs listing on a sale instead of setting it to Draft (setting)."
 msgstr ""
 
@@ -2445,22 +2671,22 @@ msgid "Shop managers and administrators. To let someone else scan (a helper at t
 msgstr ""
 
 #: modules/fair-scan/includes/class-rtfs-settings.php:255
-#: modules/fair-scan/includes/class-rtfs-strings.php:110
+#: modules/fair-scan/includes/class-rtfs-strings.php:114
 msgid "RecordToko is not active: Discogs is not updated."
 msgstr ""
 
 #: modules/fair-scan/includes/class-rtfs-settings.php:257
-#: modules/fair-scan/includes/class-rtfs-strings.php:111
+#: modules/fair-scan/includes/class-rtfs-strings.php:115
 msgid "RecordToko is in practice mode: Discogs is not updated."
 msgstr ""
 
 #: modules/fair-scan/includes/class-rtfs-settings.php:259
-#: modules/fair-scan/includes/class-rtfs-strings.php:113
+#: modules/fair-scan/includes/class-rtfs-strings.php:117
 msgid "RecordToko has no Discogs token: Discogs is not updated."
 msgstr ""
 
 #: modules/fair-scan/includes/class-rtfs-settings.php:261
-#: modules/fair-scan/includes/class-rtfs-strings.php:112
+#: modules/fair-scan/includes/class-rtfs-strings.php:116
 msgid "RecordToko does not send shop sales to Discogs (setting off): Discogs is not updated."
 msgstr ""
 
@@ -2469,7 +2695,7 @@ msgid "Scan"
 msgstr ""
 
 #: modules/fair-scan/includes/class-rtfs-strings.php:16
-#: modules/fair-scan/includes/class-rtfs-strings.php:167
+#: modules/fair-scan/includes/class-rtfs-strings.php:171
 msgid "Today"
 msgstr ""
 
@@ -2652,326 +2878,342 @@ msgstr ""
 msgid "The order of this sale was already cancelled or refunded in WooCommerce, so the stock was left as it is. Check it in the shop."
 msgstr ""
 
+#: modules/fair-scan/includes/class-rtfs-strings.php:75
+msgid "Sale undone, the record stays off sale"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:76
+msgid "It was sold on Discogs too, so this copy is for the buyer there."
+msgstr ""
+
 #: modules/fair-scan/includes/class-rtfs-strings.php:77
+msgid "Its Discogs order was cancelled since, so nobody is waiting for this copy: put it back on sale yourself, in the shop and on Discogs."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:80
 msgid "No scans today."
 msgstr ""
 
 #. translators: %s: time of day
-#: modules/fair-scan/includes/class-rtfs-strings.php:79
+#: modules/fair-scan/includes/class-rtfs-strings.php:82
 #, php-format
 msgid "Customer at %s"
 msgstr ""
 
 #. translators: %d: number of records
-#: modules/fair-scan/includes/class-rtfs-strings.php:81
-#: modules/fair-scan/includes/class-rtfs-strings.php:83
+#: modules/fair-scan/includes/class-rtfs-strings.php:84
+#: modules/fair-scan/includes/class-rtfs-strings.php:86
 #, php-format
 msgid "%d record"
 msgid_plural "%d records"
 msgstr[0] ""
 msgstr[1] ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:84
+#: modules/fair-scan/includes/class-rtfs-strings.php:87
 msgid "Undo whole sale"
 msgstr ""
 
 #. translators: %d: number of records
-#: modules/fair-scan/includes/class-rtfs-strings.php:86
+#: modules/fair-scan/includes/class-rtfs-strings.php:89
 #, php-format
 msgid "Put %d record(s) of this customer back on sale?"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:87
+#: modules/fair-scan/includes/class-rtfs-strings.php:90
 msgid "Undo"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:88
+#: modules/fair-scan/includes/class-rtfs-strings.php:91
 msgid "Put this record back on sale?"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:89
-msgid "waiting for connection"
-msgstr ""
-
-#: modules/fair-scan/includes/class-rtfs-strings.php:90
-msgid "processed"
-msgstr ""
-
-#: modules/fair-scan/includes/class-rtfs-strings.php:91
-msgid "not sold"
-msgstr ""
-
 #: modules/fair-scan/includes/class-rtfs-strings.php:92
-msgid "failed"
+msgid "Did the customer bring it back? Then it is for the buyer on Discogs."
 msgstr ""
 
 #: modules/fair-scan/includes/class-rtfs-strings.php:93
-msgid "undo waiting for connection"
+msgid "waiting for connection"
 msgstr ""
 
 #: modules/fair-scan/includes/class-rtfs-strings.php:94
-msgid "undone"
+msgid "processed"
 msgstr ""
 
 #: modules/fair-scan/includes/class-rtfs-strings.php:95
+msgid "not sold"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:96
+msgid "failed"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:97
+msgid "undo waiting for connection"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:98
+msgid "undone"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:99
 msgid "undo failed"
 msgstr ""
 
 #. translators: %d: number of scans not yet sent
-#: modules/fair-scan/includes/class-rtfs-strings.php:97
+#: modules/fair-scan/includes/class-rtfs-strings.php:101
 #, php-format
 msgid "%d waiting for a connection"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:98
+#: modules/fair-scan/includes/class-rtfs-strings.php:102
 msgid "Send now"
 msgstr ""
 
 #. translators: %d: number of scans that failed
-#: modules/fair-scan/includes/class-rtfs-strings.php:100
+#: modules/fair-scan/includes/class-rtfs-strings.php:104
 #, php-format
 msgid "%d failed — see Today"
 msgstr ""
 
 #. translators: %d: number of scans sent later that the shop did not book as sold
-#: modules/fair-scan/includes/class-rtfs-strings.php:102
+#: modules/fair-scan/includes/class-rtfs-strings.php:106
 #, php-format
 msgid "%d not sold — see Today"
 msgstr ""
 
 #. translators: %d: number of scans sent later that the shop did not book as sold
-#: modules/fair-scan/includes/class-rtfs-strings.php:104
+#: modules/fair-scan/includes/class-rtfs-strings.php:108
 #, php-format
 msgid "Sent, but not sold (%d): already offline or sold"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:105
+#: modules/fair-scan/includes/class-rtfs-strings.php:109
 msgid "The record was handed over, but the shop did not book the sale. Check your shop orders and Discogs: it may be sold twice."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:106
+#: modules/fair-scan/includes/class-rtfs-strings.php:110
 msgid "Checked"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:107
+#: modules/fair-scan/includes/class-rtfs-strings.php:111
 msgid "Try again"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:108
+#: modules/fair-scan/includes/class-rtfs-strings.php:112
 msgid "You are logged out. Your scans are kept; log in to send them."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:109
+#: modules/fair-scan/includes/class-rtfs-strings.php:113
 msgid "Log in"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:115
+#: modules/fair-scan/includes/class-rtfs-strings.php:119
 msgid "Could not save on this phone. Close the app completely and open it again, then repeat this."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:116
+#: modules/fair-scan/includes/class-rtfs-strings.php:120
 msgid "This browser does not keep your scans: keep the app open until everything is sent."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:117
+#: modules/fair-scan/includes/class-rtfs-strings.php:121
 msgid "Camera not allowed. Allow the camera for this site in the browser settings, then tap Start camera."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:118
+#: modules/fair-scan/includes/class-rtfs-strings.php:122
 msgid "The shop blocks the camera (Permissions-Policy camera=()). Set it to camera=(self) in the server settings."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:119
+#: modules/fair-scan/includes/class-rtfs-strings.php:123
 msgid "Each scan is recorded as an order (setting)."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:120
+#: modules/fair-scan/includes/class-rtfs-strings.php:124
 msgid "Offline"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:121
+#: modules/fair-scan/includes/class-rtfs-strings.php:125
 msgid "Language"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:124
+#: modules/fair-scan/includes/class-rtfs-strings.php:128
 msgid "Artist, title, cat. no., SKU or Discogs number"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:125
+#: modules/fair-scan/includes/class-rtfs-strings.php:129
 msgid "Type at least 2 characters."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:126
+#: modules/fair-scan/includes/class-rtfs-strings.php:130
 msgid "Clear search"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:127
+#: modules/fair-scan/includes/class-rtfs-strings.php:131
 msgid "No results."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:128
+#: modules/fair-scan/includes/class-rtfs-strings.php:132
 msgid "Print sticker"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:129
+#: modules/fair-scan/includes/class-rtfs-strings.php:133
 msgid "This needs a connection."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:132
+#: modules/fair-scan/includes/class-rtfs-strings.php:136
 msgid "LP"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:133
+#: modules/fair-scan/includes/class-rtfs-strings.php:137
 msgid "Singles"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:134
+#: modules/fair-scan/includes/class-rtfs-strings.php:138
 msgid "Other"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:135
+#: modules/fair-scan/includes/class-rtfs-strings.php:139
 msgid "All"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:136
+#: modules/fair-scan/includes/class-rtfs-strings.php:140
 msgid "Only without a sticker"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:137
+#: modules/fair-scan/includes/class-rtfs-strings.php:141
 msgid "Only with a changed price"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:138
+#: modules/fair-scan/includes/class-rtfs-strings.php:142
 msgid "Select all"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:139
+#: modules/fair-scan/includes/class-rtfs-strings.php:143
 msgid "Select none"
 msgstr ""
 
 #. translators: %d: number of selected stickers
-#: modules/fair-scan/includes/class-rtfs-strings.php:141
+#: modules/fair-scan/includes/class-rtfs-strings.php:145
 #, php-format
 msgid "Print (%d)"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:142
+#: modules/fair-scan/includes/class-rtfs-strings.php:146
 msgid "Load more"
 msgstr ""
 
 #. translators: 1: shown, 2: total
-#: modules/fair-scan/includes/class-rtfs-strings.php:144
+#: modules/fair-scan/includes/class-rtfs-strings.php:148
 #, php-format
 msgid "%1$d of %2$d"
 msgstr ""
 
 #. translators: %s: date the sticker was printed
-#: modules/fair-scan/includes/class-rtfs-strings.php:146
+#: modules/fair-scan/includes/class-rtfs-strings.php:150
 #, php-format
 msgid "sticker %s"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:147
+#: modules/fair-scan/includes/class-rtfs-strings.php:151
 msgid "Discogs price unknown: shop price on the sticker"
 msgstr ""
 
 #. translators: %s: the price as the shop shows it, e.g. "€17,99"
-#: modules/fair-scan/includes/class-rtfs-strings.php:149
+#: modules/fair-scan/includes/class-rtfs-strings.php:153
 #, php-format
 msgid "Shop %s"
 msgstr ""
 
 #. translators: %s: the Discogs price of the record, e.g. "€19,95"
-#: modules/fair-scan/includes/class-rtfs-strings.php:151
+#: modules/fair-scan/includes/class-rtfs-strings.php:155
 #, php-format
 msgid "Discogs %s"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:152
+#: modules/fair-scan/includes/class-rtfs-strings.php:156
 msgid "This price goes on the sticker"
 msgstr ""
 
 #. translators: %s: the price printed on the sticker, for example "€ 17,50"
-#: modules/fair-scan/includes/class-rtfs-strings.php:154
+#: modules/fair-scan/includes/class-rtfs-strings.php:158
 #, php-format
 msgid "Price changed since printing (sticker: %s)"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:155
+#: modules/fair-scan/includes/class-rtfs-strings.php:159
 msgid "Did the stickers come out right? Then they are marked as printed."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:156
+#: modules/fair-scan/includes/class-rtfs-strings.php:160
 msgid "Marked as printed"
 msgstr ""
 
 #. translators: %s: error
-#: modules/fair-scan/includes/class-rtfs-strings.php:158
+#: modules/fair-scan/includes/class-rtfs-strings.php:162
 #, php-format
 msgid "Printing failed: %s"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:159
+#: modules/fair-scan/includes/class-rtfs-strings.php:163
 msgid "Nothing to show with these filters."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:164
+#: modules/fair-scan/includes/class-rtfs-strings.php:168
 msgid "Listed on Discogs"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:165
+#: modules/fair-scan/includes/class-rtfs-strings.php:169
 msgid "Any time"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:166
+#: modules/fair-scan/includes/class-rtfs-strings.php:170
 msgid "Last hour"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:168
+#: modules/fair-scan/includes/class-rtfs-strings.php:172
 msgid "From…"
 msgstr ""
 
 #. translators: %s: a time ("14:00"), or a date and time
-#: modules/fair-scan/includes/class-rtfs-strings.php:170
+#: modules/fair-scan/includes/class-rtfs-strings.php:174
 #, php-format
-msgid "Since %s, oldest first."
+msgid "Since %s: newest on top, printed oldest first."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:171
+#: modules/fair-scan/includes/class-rtfs-strings.php:175
 msgid "With automatic import on, new Discogs listings reach the shop within about 5 minutes: the last few may not be here yet."
 msgstr ""
 
 #. translators: %s: when the record was put on Discogs, a time ("14:03") or a date and time
-#: modules/fair-scan/includes/class-rtfs-strings.php:173
+#: modules/fair-scan/includes/class-rtfs-strings.php:177
 #, php-format
 msgid "listed %s"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:174
+#: modules/fair-scan/includes/class-rtfs-strings.php:178
 msgid "Stickers per record"
 msgstr ""
 
 #. translators: a choice under "Stickers per record": one sticker for each record
-#: modules/fair-scan/includes/class-rtfs-strings.php:176
+#: modules/fair-scan/includes/class-rtfs-strings.php:180
 msgid "1"
 msgstr ""
 
 #. translators: a choice under "Stickers per record": a sticker for every copy in stock
-#: modules/fair-scan/includes/class-rtfs-strings.php:178
+#: modules/fair-scan/includes/class-rtfs-strings.php:182
 msgid "All copies"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:179
+#: modules/fair-scan/includes/class-rtfs-strings.php:183
 msgid "One sticker less"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:180
+#: modules/fair-scan/includes/class-rtfs-strings.php:184
 msgid "One sticker more"
 msgstr ""
 
 #. translators: %d: number of stickers
-#: modules/fair-scan/includes/class-rtfs-strings.php:182
-#: modules/fair-scan/includes/class-rtfs-strings.php:184
+#: modules/fair-scan/includes/class-rtfs-strings.php:186
+#: modules/fair-scan/includes/class-rtfs-strings.php:188
 #, php-format
 msgid "%d sticker"
 msgid_plural "%d stickers"
@@ -2979,165 +3221,592 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %d: number of stickers
-#: modules/fair-scan/includes/class-rtfs-strings.php:186
+#: modules/fair-scan/includes/class-rtfs-strings.php:190
 #, php-format
 msgid "Print all %d"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:189
+#: modules/fair-scan/includes/class-rtfs-strings.php:193
 msgid "Sticker queue"
 msgstr ""
 
 #. translators: %s: number of stickers, for example "5 stickers"
-#: modules/fair-scan/includes/class-rtfs-strings.php:191
+#: modules/fair-scan/includes/class-rtfs-strings.php:195
 #, php-format
 msgid "Queue: %s"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:192
+#: modules/fair-scan/includes/class-rtfs-strings.php:196
 msgid "View"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:193
+#: modules/fair-scan/includes/class-rtfs-strings.php:197
 msgid "Print"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:194
+#: modules/fair-scan/includes/class-rtfs-strings.php:198
 msgid "Clear"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:195
+#: modules/fair-scan/includes/class-rtfs-strings.php:199
 msgid "Remove"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:196
+#: modules/fair-scan/includes/class-rtfs-strings.php:200
 msgid "The queue is empty. Tick records in the list, or add one from its card in Search."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:197
+#: modules/fair-scan/includes/class-rtfs-strings.php:201
 msgid "Empty the queue"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:198
+#: modules/fair-scan/includes/class-rtfs-strings.php:202
 msgid "Empty the sticker queue?"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:199
+#: modules/fair-scan/includes/class-rtfs-strings.php:203
 msgid "Sticker queue emptied"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:200
+#: modules/fair-scan/includes/class-rtfs-strings.php:204
 msgid "This browser does not keep the sticker queue: print it before you close the app."
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:201
+#: modules/fair-scan/includes/class-rtfs-strings.php:205
 msgid "Add to sticker queue"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:202
+#: modules/fair-scan/includes/class-rtfs-strings.php:206
 msgid "Remove from sticker queue"
 msgstr ""
 
 #. translators: %s: number of stickers in the queue, for example "5 stickers"
-#: modules/fair-scan/includes/class-rtfs-strings.php:204
+#: modules/fair-scan/includes/class-rtfs-strings.php:208
 #, php-format
 msgid "In the sticker queue (%s)"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:205
+#: modules/fair-scan/includes/class-rtfs-strings.php:209
 msgid "Removed from the sticker queue"
 msgstr ""
 
 #. translators: %s: number of stickers, for example "45 stickers"
-#: modules/fair-scan/includes/class-rtfs-strings.php:209
+#: modules/fair-scan/includes/class-rtfs-strings.php:213
 #, php-format
 msgid "Print job: %s"
 msgstr ""
 
 #. translators: 1: when the print job was made, 2: stickers that came out right, 3: all stickers of the job
-#: modules/fair-scan/includes/class-rtfs-strings.php:211
+#: modules/fair-scan/includes/class-rtfs-strings.php:215
 #, php-format
 msgid "Print job %1$s: %2$d of %3$d printed fine"
 msgstr ""
 
 #. translators: 1: when the print job was made, 2: all stickers of the job
-#: modules/fair-scan/includes/class-rtfs-strings.php:213
+#: modules/fair-scan/includes/class-rtfs-strings.php:217
 #, php-format
 msgid "Print job %1$s: all %2$d printed fine"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:214
+#: modules/fair-scan/includes/class-rtfs-strings.php:218
 msgid "Paper or ink ran out? Tap the last sticker that came out right."
 msgstr ""
 
 #. translators: 1: stickers that came out right, 2: all stickers of the job
-#: modules/fair-scan/includes/class-rtfs-strings.php:216
+#: modules/fair-scan/includes/class-rtfs-strings.php:220
 #, php-format
 msgid "%1$d of %2$d printed fine."
 msgstr ""
 
 #. translators: %s: number of stickers, for example "45 stickers"
-#: modules/fair-scan/includes/class-rtfs-strings.php:218
+#: modules/fair-scan/includes/class-rtfs-strings.php:222
 #, php-format
 msgid "Everything printed fine (%s)."
 msgstr ""
 
 #. translators: 1: first sticker number, 2: last sticker number of this print
-#: modules/fair-scan/includes/class-rtfs-strings.php:220
+#: modules/fair-scan/includes/class-rtfs-strings.php:224
 #, php-format
 msgid "Print no. %1$d–%2$d"
 msgstr ""
 
 #. translators: 1: the sticker number printing goes on from, 2: number of stickers, for example "22 stickers"
-#: modules/fair-scan/includes/class-rtfs-strings.php:222
+#: modules/fair-scan/includes/class-rtfs-strings.php:226
 #, php-format
 msgid "Continue printing from no. %1$d (%2$s)"
 msgstr ""
 
 #. translators: %d: a sticker number in the print job
-#: modules/fair-scan/includes/class-rtfs-strings.php:224
+#: modules/fair-scan/includes/class-rtfs-strings.php:228
 #, php-format
 msgid "Everything up to no. %d printed fine"
 msgstr ""
 
 #. translators: %d: maximum number of stickers per print
-#: modules/fair-scan/includes/class-rtfs-strings.php:226
+#: modules/fair-scan/includes/class-rtfs-strings.php:230
 #, php-format
 msgid "At most %d stickers per print: the rest follows in the next one."
 msgstr ""
 
 #. translators: 1: first sticker number, 2: last sticker number of this print
-#: modules/fair-scan/includes/class-rtfs-strings.php:228
+#: modules/fair-scan/includes/class-rtfs-strings.php:232
 #, php-format
 msgid "Did stickers %1$d–%2$d come out right? Then they are marked as printed."
 msgstr ""
 
 #. translators: %d: a sticker number in the print job
-#: modules/fair-scan/includes/class-rtfs-strings.php:230
+#: modules/fair-scan/includes/class-rtfs-strings.php:234
 #, php-format
 msgid "Marked as printed up to no. %d"
 msgstr ""
 
 #. translators: %s: number of records, for example "2 records"
-#: modules/fair-scan/includes/class-rtfs-strings.php:232
+#: modules/fair-scan/includes/class-rtfs-strings.php:236
 #, php-format
 msgid "No longer in the shop, left out: %s"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:233
+#: modules/fair-scan/includes/class-rtfs-strings.php:237
 msgid "Remove print job"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:234
+#: modules/fair-scan/includes/class-rtfs-strings.php:238
 msgid "Remove this print job? It is not finished."
 msgstr ""
 
 #. translators: 1: stickers of the last print job that came out right, 2: all its stickers
-#: modules/fair-scan/includes/class-rtfs-strings.php:236
+#: modules/fair-scan/includes/class-rtfs-strings.php:240
 #, php-format
 msgid "The last print job is not finished (%1$d of %2$d printed fine). Start a new one?"
 msgstr ""
 
-#: modules/fair-scan/includes/class-rtfs-strings.php:237
+#: modules/fair-scan/includes/class-rtfs-strings.php:241
 msgid "Something went wrong."
+msgstr ""
+
+#. translators: a button: gets the records you just put on Discogs into the shop right now
+#: modules/fair-scan/includes/class-rtfs-strings.php:245
+msgid "Fetch now"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:246
+msgid "Fetching…"
+msgstr ""
+
+#. translators: %d: number of records
+#: modules/fair-scan/includes/class-rtfs-strings.php:248
+#: modules/fair-scan/includes/class-rtfs-strings.php:250
+#, php-format
+msgid "%d new record fetched"
+msgid_plural "%d new records fetched"
+msgstr[0] ""
+msgstr[1] ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:251
+msgid "No new records"
+msgstr ""
+
+#. translators: %d: number of records still on Discogs only
+#: modules/fair-scan/includes/class-rtfs-strings.php:253
+#, php-format
+msgid "%d still to come: fetch again."
+msgstr ""
+
+#. translators: %d: number of records. "Sync tab" is RecordToko's own tab: use the same name as there.
+#: modules/fair-scan/includes/class-rtfs-strings.php:255
+#, php-format
+msgid "%d did not work: the log on the Sync tab says why."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:256
+msgid "What you just put on Discogs follows in 2 minutes: fetch again then."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:257
+msgid "A record that just sold on Discogs waits until that sale is settled."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:258
+msgid "Discogs is not answering. Try again later."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:259
+msgid "Discogs asks us to slow down. Try again in a few minutes."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:260
+msgid "The shop is already checking Discogs. Try again in a moment."
+msgstr ""
+
+#. translators: %d: number of seconds
+#: modules/fair-scan/includes/class-rtfs-strings.php:262
+#, php-format
+msgid "You can fetch again in %d seconds."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:263
+msgid "This takes longer than usual. Look again in a few minutes."
+msgstr ""
+
+#. translators: "Settings tab" is RecordToko's own tab: use the same name as there.
+#: modules/fair-scan/includes/class-rtfs-strings.php:265
+msgid "Discogs refuses the access token: see RecordToko's Settings tab."
+msgstr ""
+
+#. translators: "Settings tab" is RecordToko's own tab: use the same name as there.
+#: modules/fair-scan/includes/class-rtfs-strings.php:267
+msgid "No Discogs access token yet: add one on RecordToko's Settings tab."
+msgstr ""
+
+#. translators: the name of the setting and "Sync tab" are RecordToko's own: use the same names as there.
+#: modules/fair-scan/includes/class-rtfs-strings.php:269
+msgid "'Follow Discogs sales in the shop' is off: switch it on in RecordToko (Sync tab) first."
+msgstr ""
+
+#. translators: "Sync tab" is RecordToko's own tab: use the same name as there.
+#: modules/fair-scan/includes/class-rtfs-strings.php:271
+msgid "The Discogs token belongs to another account: decide on RecordToko's Sync tab first."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:272
+msgid "Practice mode for shop stock is on: no records are added to the shop."
+msgstr ""
+
+#. translators: "Import tab" is RecordToko's own tab: use the same name as there.
+#: modules/fair-scan/includes/class-rtfs-strings.php:274
+msgid "Do one import on RecordToko's Import tab first."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:275
+msgid "An import is running. Try again when it is done."
+msgstr ""
+
+#. translators: "Sync tab" is RecordToko's own tab: use the same name as there.
+#: modules/fair-scan/includes/class-rtfs-strings.php:277
+msgid "The last reconciliation hit the safety brake: look at RecordToko's Sync tab first."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:280
+msgid "Checking Discogs and the webshop…"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:281
+msgid "Still for sale on Discogs and in the webshop"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:282
+msgid "Still for sale in the webshop"
+msgstr ""
+
+#. translators: 1: time of day, 2: Discogs order number
+#: modules/fair-scan/includes/class-rtfs-strings.php:284
+#, php-format
+msgid "Sold on Discogs at %1$s (order %2$s) — do not hand it over yet"
+msgstr ""
+
+#. translators: %s: time of day
+#: modules/fair-scan/includes/class-rtfs-strings.php:286
+#, php-format
+msgid "Sold on Discogs at %s — do not hand it over yet"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:287
+msgid "Sold on Discogs — do not hand it over yet"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:288
+msgid "The shop has not caught up yet: it reads new Discogs orders every few minutes."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:289
+msgid "The shop does not take Discogs sales off by itself."
+msgstr ""
+
+#. translators: %d: copies left to sell
+#: modules/fair-scan/includes/class-rtfs-strings.php:291
+#, php-format
+msgid "A copy was just sold on Discogs: keep one aside for that order. %d left to sell."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:292
+msgid "Sold on Discogs, already taken off here."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:293
+msgid "One copy sold on Discogs, already taken off here; the other copies are on a new Discogs listing that RecordToko is linking."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:294
+msgid "Sold on Discogs (no recent order found) — check the stock before you hand it over."
+msgstr ""
+
+#. translators: 1: copies for sale on Discogs, 2: copies in stock in the shop
+#: modules/fair-scan/includes/class-rtfs-strings.php:296
+#, php-format
+msgid "On Discogs %1$d, in the shop %2$d"
+msgstr ""
+
+#. translators: %s: the status on Discogs, for example "Draft"
+#: modules/fair-scan/includes/class-rtfs-strings.php:298
+#, php-format
+msgid "Offline on Discogs (%s) — not sold there"
+msgstr ""
+
+#. translators: %s: the status on Discogs, for example "Draft"
+#: modules/fair-scan/includes/class-rtfs-strings.php:300
+#, php-format
+msgid "Offline on Discogs (%s); your setting counts that as sold out — the daily check takes it out of the shop"
+msgstr ""
+
+#. translators: %s: the status on Discogs, for example "Suspended"
+#: modules/fair-scan/includes/class-rtfs-strings.php:302
+#, php-format
+msgid "Not buyable on Discogs (%s)"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:303
+msgid "No longer on Discogs — it may have sold elsewhere; check before you hand it over"
+msgstr ""
+
+#. translators: %s: the reason between brackets, for example "(no answer)"
+#: modules/fair-scan/includes/class-rtfs-strings.php:305
+#, php-format
+msgid "Discogs could not be checked %s. You can still sell; it is checked again when you tap Sold."
+msgstr ""
+
+#. translators: why Discogs could not be checked
+#: modules/fair-scan/includes/class-rtfs-strings.php:307
+msgid "(no connection)"
+msgstr ""
+
+#. translators: why Discogs could not be checked
+#: modules/fair-scan/includes/class-rtfs-strings.php:309
+msgid "(no answer)"
+msgstr ""
+
+#. translators: why Discogs could not be checked
+#: modules/fair-scan/includes/class-rtfs-strings.php:311
+msgid "(busy, try again in a minute)"
+msgstr ""
+
+#. translators: why Discogs could not be checked
+#: modules/fair-scan/includes/class-rtfs-strings.php:313
+msgid "(token refused, see Settings)"
+msgstr ""
+
+#. translators: why Discogs could not be checked
+#: modules/fair-scan/includes/class-rtfs-strings.php:315
+msgid "(RecordToko is paused)"
+msgstr ""
+
+#. translators: why Discogs could not be checked
+#: modules/fair-scan/includes/class-rtfs-strings.php:317
+msgid "(no token)"
+msgstr ""
+
+#. translators: why Discogs could not be checked
+#: modules/fair-scan/includes/class-rtfs-strings.php:319
+msgid "(switched off)"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:320
+msgid "A webshop customer is paying for this right now"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:321
+msgid "Paid in the webshop, stock not updated yet"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:322
+msgid "In an unpaid webshop order"
+msgstr ""
+
+#. translators: 1: order number, 2: time of day or date
+#: modules/fair-scan/includes/class-rtfs-strings.php:324
+#, php-format
+msgid "Order %1$s · %2$s"
+msgstr ""
+
+#. translators: %s: time of day or date
+#: modules/fair-scan/includes/class-rtfs-strings.php:326
+#, php-format
+msgid "Since %s"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:327
+msgid "Wait a few minutes, or choose who gets the record."
+msgstr ""
+
+#. translators: 1: copies being paid for, 2: copies in stock
+#: modules/fair-scan/includes/class-rtfs-strings.php:329
+#, php-format
+msgid "%1$d of %2$d copies are in a webshop checkout right now"
+msgstr ""
+
+#. translators: 1: time of day, 2: order number
+#: modules/fair-scan/includes/class-rtfs-strings.php:331
+#, php-format
+msgid "Sold in the webshop at %1$s (order %2$s)"
+msgstr ""
+
+#. translators: %s: time of day
+#: modules/fair-scan/includes/class-rtfs-strings.php:333
+#, php-format
+msgid "Sold in the webshop at %s"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:334
+msgid "Webshop could not be checked"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:335
+msgid "Not checked on Discogs or in the webshop. If it was sold elsewhere meanwhile, Today shows it once sent."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:338
+msgid "Stop — not booked"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:339
+msgid "Who gets the record?"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:340
+msgid "Sell online"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:341
+msgid "Sell to this customer"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:342
+msgid "Not booked: the record is for the buyer online. Keep it aside."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:343
+msgid "Booked. Still to do by hand:"
+msgstr ""
+
+#. translators: %s: Discogs order number. "Item Unavailable" is the reason Discogs offers when a seller cancels an order; keep it in English.
+#: modules/fair-scan/includes/class-rtfs-strings.php:345
+#, php-format
+msgid "Cancel Discogs order %s (Item Unavailable)"
+msgstr ""
+
+#. translators: "Item Unavailable" is the reason Discogs offers when a seller cancels an order; keep it in English.
+#: modules/fair-scan/includes/class-rtfs-strings.php:347
+msgid "Cancel the Discogs order of this record (Item Unavailable)"
+msgstr ""
+
+#. translators: %s: order number
+#: modules/fair-scan/includes/class-rtfs-strings.php:349
+#, php-format
+msgid "Cancel or refund webshop order %s in WooCommerce"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:350
+msgid "Cancel or refund the webshop order of this record in WooCommerce"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:351
+msgid "Pass this on to whoever manages the shop."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:354
+msgid "Booked, but sold twice"
+msgstr ""
+
+#. translators: %s: Discogs order number. "Item Unavailable" is the reason Discogs offers when a seller cancels an order; keep it in English.
+#: modules/fair-scan/includes/class-rtfs-strings.php:356
+#, php-format
+msgid "Also sold on Discogs (order %s): cancel that order (Item Unavailable) and tell the buyer — or undo this sale if the record is still here."
+msgstr ""
+
+#. translators: "Item Unavailable" is the reason Discogs offers when a seller cancels an order; keep it in English.
+#: modules/fair-scan/includes/class-rtfs-strings.php:358
+msgid "Also sold on Discogs: cancel that order (Item Unavailable) and tell the buyer — or undo this sale if the record is still here."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:359
+msgid "A webshop customer is buying it too: check that order and cancel or refund it."
+msgstr ""
+
+#. translators: %s: order number
+#: modules/fair-scan/includes/class-rtfs-strings.php:361
+#, php-format
+msgid "A webshop customer is buying it too (order %s): check that order and cancel or refund it."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:362
+msgid "Discogs not checked"
+msgstr ""
+
+#. translators: %d: copies left to sell
+#: modules/fair-scan/includes/class-rtfs-strings.php:364
+#, php-format
+msgid "%d left (one sold on Discogs)"
+msgstr ""
+
+#. translators: %s: the record
+#: modules/fair-scan/includes/class-rtfs-strings.php:366
+#, php-format
+msgid "Not booked: %s was just sold elsewhere — decide under Today"
+msgstr ""
+
+#. translators: %d: number of records
+#: modules/fair-scan/includes/class-rtfs-strings.php:368
+#, php-format
+msgid "Sent, but sold twice (%d) — see Today"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:369
+msgid "not booked · sold elsewhere"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:370
+msgid "not booked · for the buyer online"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:371
+msgid "sold twice"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:372
+msgid "Who gets the record? The buyer online: nothing is booked here. The customer here: the sale is booked, and you cancel the other order."
+msgstr ""
+
+#. translators: %d: number of records
+#: modules/fair-scan/includes/class-rtfs-strings.php:374
+#, php-format
+msgid "%d to decide — see Today"
+msgstr ""
+
+#. translators: %d: number of records
+#: modules/fair-scan/includes/class-rtfs-strings.php:376
+#, php-format
+msgid "%d sold twice — see Today"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:377
+msgid "Handled"
+msgstr ""
+
+#. translators: %s: time of day
+#: modules/fair-scan/includes/class-rtfs-strings.php:379
+#, php-format
+msgid "This sale was first (%s)."
+msgstr ""
+
+#. translators: %s: time of day
+#: modules/fair-scan/includes/class-rtfs-strings.php:381
+#, php-format
+msgid "Already sold in the webshop at %s, before this sale — sold twice"
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:382
+msgid "Sold on Discogs meanwhile."
+msgstr ""
+
+#: modules/fair-scan/includes/class-rtfs-strings.php:383
+msgid "Already sold with another phone."
 msgstr ""

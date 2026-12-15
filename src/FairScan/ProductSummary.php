@@ -9,10 +9,11 @@ final class ProductSummary {
 	/**
 	 * @param array $p keys: id, name, sku, stock, manage_stock, image, permalink,
 	 *                 listing_id, release_id, media_condition, sleeve_condition,
-	 *                 formats (string[]), catno, description, location (the
-	 *                 seller's own Discogs location, 0.7.6). Other keys are ignored.
-	 *                 Conditions and catno missing from the meta are read from the
-	 *                 imported description (most records only have them there).
+	 *                 formats (string[]), catno, label (0.7.7), description,
+	 *                 location (the seller's own Discogs location, 0.7.6). Other
+	 *                 keys are ignored. Conditions, catno and label missing from
+	 *                 the meta are read from the imported description (most
+	 *                 records only have them there).
 	 */
 	public static function from( array $p ): array {
 		$id         = (int) ( $p['id'] ?? 0 );
@@ -26,7 +27,13 @@ final class ProductSummary {
 		$media      = trim( (string) ( $p['media_condition'] ?? '' ) );
 		$sleeve     = trim( (string) ( $p['sleeve_condition'] ?? '' ) );
 		$catno      = trim( (string) ( $p['catno'] ?? '' ) );
+		$label      = self::labelName( (string) ( $p['label'] ?? '' ) );
 		if ( '' !== $desc ) {
+			// The daily reconciliation fills in the catno of every linked record that misses it (0.7.0):
+			// one without has none. Of a record no longer linked it may just not be known (imports before
+			// 0.7.0 kept it in the description only).
+			$known  = '' !== $catno || '' !== $listing_id ? $catno : null;
+			$label  = '' !== $label ? $label : self::labelFromDescription( $desc, $known );
 			$media  = '' !== $media ? $media : self::conditionFromDescription( $desc, 'Media' );
 			$sleeve = '' !== $sleeve ? $sleeve : self::conditionFromDescription( $desc, 'Sleeve' );
 			$catno  = '' !== $catno ? $catno : self::catnoFromDescription( $desc );
@@ -50,6 +57,7 @@ final class ProductSummary {
 			'grade'            => self::gradeLine( $media, $sleeve ),
 			'formats'          => $formats,
 			'catno'            => $catno,
+			'label'            => $label,
 			'location'         => trim( (string) ( $p['location'] ?? '' ) ),
 			'on_discogs'       => '' !== $listing_id,
 			'kind'             => self::kind( $sku, $formats ),
@@ -125,6 +133,62 @@ final class ProductSummary {
 			return ''; // "-", "?", "none"
 		}
 		return $catno;
+	}
+
+	/** Longest label name shown from a description: beyond it, it is a text rather than a name. */
+	private const LABEL_MAX = 60;
+
+	/**
+	 * The label from RecordToko's own import line "Label: <label>[ (<catno>)]"
+	 * (0.7.7): the line without its catno group — or without a placeholder
+	 * group ("(-)", "(none)") where the catno would be — and without the
+	 * number Discogs adds to label names that share a name ("(5)"); '' when
+	 * there is no such line (a text the seller wrote is none), or when what
+	 * is left is too long for a name.
+	 *
+	 * @param string|null $catno the record's catalogue number as Discogs gave
+	 *                           it, '' when it is known to have none: exactly
+	 *                           that is taken off the line. null, or another
+	 *                           one than in the line: the last group is the
+	 *                           catno when it looks like one.
+	 */
+	public static function labelFromDescription( string $html, ?string $catno = null ): string {
+		// The start of the line as NotesLine knows it: a paragraph or line of its own.
+		if ( ! preg_match( '~(?:(?<=<p>|<P>)|(?<=\n)|^)[ \t]*(?i:<strong>Label:</strong>)[ \t]*([^<\r\n]{1,240})~u', $html, $line ) ) {
+			return '';
+		}
+		$value = trim( html_entity_decode( $line[1], ENT_QUOTES, 'UTF-8' ) );
+		$label = self::withoutCatno( $value, (string) $catno );
+		if ( null === $label && preg_match( '/^(.*?)\s*(\((?:[^()]++|(?2))*+\))$/u', $value, $m ) ) {
+			$group = trim( substr( $m[2], 1, -1 ) );
+			if ( ! preg_match( '/[\p{L}\p{N}]/u', $group ) || 0 === strcasecmp( 'none', $group )
+				|| ( '' !== $catno && self::looksLikeCatno( $group, $line[0] ) ) ) {
+				$label = $m[1];
+			}
+		}
+		$label = self::labelName( $label ?? $value );
+		return preg_match( '/^.{1,' . self::LABEL_MAX . '}$/us', $label ) ? $label : '';
+	}
+
+	/** "Studio One (SO 1 (A))" without the catno "SO 1 (A)"; null when it does not end with it. A record can have several ("X 9, SO 1 (A)"). */
+	private static function withoutCatno( string $value, string $catno ): ?string {
+		foreach ( array_merge( array( $catno ), explode( ',', $catno ) ) as $one ) {
+			$end = '(' . trim( $one ) . ')';
+			if ( '()' !== $end && strlen( $value ) > strlen( $end ) && substr( $value, -strlen( $end ) ) === $end ) {
+				return trim( substr( $value, 0, -strlen( $end ) ) );
+			}
+		}
+		return null;
+	}
+
+	/** The last group of an import line: the catno as catnoFromDescription() reads it, or one with brackets of its own (no label name ends so, but "Not On Label (X (2) Self-released)"). */
+	private static function looksLikeCatno( string $group, string $line ): bool {
+		return false !== strpos( $group, '(' ) ? ! preg_match( '/self-released$/i', $group ) : $group === self::catnoFromDescription( $line );
+	}
+
+	/** A Discogs label name without the number Discogs adds to names that share one ("Thunderbird (2)" → "Thunderbird"). */
+	public static function labelName( string $name ): string {
+		return trim( (string) preg_replace( '/\s*\(\d{1,2}\)$/u', '', trim( $name ) ) );
 	}
 
 	private static function kind( string $sku, array $formats ): string {

@@ -30,6 +30,8 @@ final class RTFS_App {
 			'scan-parse.js'    => array( 'assets/js/scan-parse.js', 'text/javascript' ),
 			'product-info.js'  => array( 'assets/js/product-info.js', 'text/javascript' ),
 			'sticker-queue.js' => array( 'assets/js/sticker-queue.js', 'text/javascript' ),
+			'fetch-now.js'     => array( 'assets/js/fetch-now.js', 'text/javascript' ),
+			'availability.js'  => array( 'assets/js/availability.js', 'text/javascript' ),
 			'idb-store.js'     => array( 'assets/js/idb-store.js', 'text/javascript' ),
 			'scanner.js'       => array( 'assets/js/scanner.js', 'text/javascript' ),
 			'jsQR.js'          => array( 'assets/vendor/jsQR.js', 'text/javascript' ),
@@ -309,6 +311,7 @@ final class RTFS_App {
 			'orderMode'  => RTFS_Sales::order_mode(),
 			'recordToko' => defined( 'RECORDTOKO_VERSION' ),
 			'rtk'        => self::recordtoko_state(),
+			'canFetch'   => RTFS_Rest::can_fetch(), // the button "Fetch now" (0.7.7)
 			'locale'     => $locale,
 			'locales'    => $locales,
 			'i18n'       => RTFS_Strings::all(),

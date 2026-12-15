@@ -22,6 +22,7 @@
   --bad: #d70015;
   --bad-soft: rgba(215, 0, 21, 0.12);
   --info: #0071e3;
+  --on-info: #ffffff;
   --info-soft: rgba(0, 113, 227, 0.12);
   --glass: rgba(255, 255, 255, 0.66);
   --glass-edge: rgba(255, 255, 255, 0.85);
@@ -52,6 +53,7 @@
     --bad: #ff5a52;
     --bad-soft: rgba(255, 90, 82, 0.16);
     --info: #4ea1ff;
+    --on-info: #001226;
     --info-soft: rgba(78, 161, 255, 0.16);
     --glass: rgba(36, 36, 38, 0.58);
     --glass-edge: rgba(255, 255, 255, 0.14);
@@ -490,7 +492,7 @@ label.row { cursor: pointer; }
 .state-pending .row-sub, .state-undo_pending .row-sub { color: var(--warn); }
 .state-sold .row-sub { color: var(--tint); }
 .state-failed .row-sub, .state-undo_failed .row-sub { color: var(--bad); }
-.state-undone .row-title, .state-not_sold .row-title { text-decoration: line-through; color: var(--label-2); }
+.state-undone .row-title, .state-not_sold .row-title, .state-kept .row-title { text-decoration: line-through; color: var(--label-2); }
 /* A sale sent later that the shop did not book, not seen yet (0.7.6): it must stand out. */
 .row.attention { background: var(--bad-soft); }
 .row.attention .row-sub, .row.attention .row-hint { color: var(--bad); }
@@ -511,6 +513,10 @@ label.row { cursor: pointer; }
 
 /* ----------------------------------------------------------- stickers */
 
+/* The title with "Fetch now" beside it (0.7.7); on a narrow phone it goes below. */
+.title-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; margin-bottom: 12px; }
+.title-row .large-title { margin-bottom: 0; }
+.title-row .btn { min-height: 40px; }
 .sticker-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 18px 4px 0; }
 .sticker-tools .btn { min-height: 34px; padding: 0; background: transparent; color: var(--tint); font-size: 17px; }
 #load-more { margin-top: 12px; }
@@ -655,7 +661,7 @@ label.row + .row-actions { padding-left: 116px; }
 .grabber { width: 36px; height: 5px; margin: 0 auto 14px; border-radius: 999px; background: var(--label-3); }
 .card-img {
   display: block;
-  width: min(68%, 260px);
+  width: min(52%, 200px); /* leaves room for the line above the buttons (0.7.7) */
   aspect-ratio: 1;
   margin: 6px auto 16px;
   object-fit: cover;
@@ -684,11 +690,50 @@ label.row + .row-actions { padding-left: 116px; }
 /* A fact without a label (stock) reads as one line across the group. */
 .facts dt:empty { display: none; }
 .facts dt:empty + dd { grid-column: 1 / -1; text-align: left; color: var(--label-2); border-top: 0.5px solid var(--sep); }
+@media (max-height: 720px) {
+  /* A small phone: the Sold button comes before the sleeve. */
+  .card-img { width: 96px; margin-bottom: 10px; }
+  .facts dt, .facts dd { padding: 5px 0; }
+  #sheet-body:has(.btn-online) .facts { display: none; }
+}
 .note { padding: 12px 14px; border-radius: 14px; margin: 8px 0; font-weight: 600; font-size: 15px; }
 .note-warn { background: var(--warn-soft); color: var(--label); }
 .note-info { background: var(--info-soft); color: var(--label); }
 .actions { display: grid; gap: 10px; margin-top: 14px; }
 .actions .btn:not(.btn-primary) { background: var(--fill); }
+
+/* Is the record still free (0.7.7): one line right above the buttons it is about. */
+.live { min-height: 44px; margin: 8px 0; padding: 12px 14px; border-radius: 14px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.live-title, .live-detail { display: block; }
+.live-detail { margin-top: 3px; font-weight: 500; color: var(--label-2); }
+.live-checking, .live-muted { color: var(--label-2); }
+.live-ok { color: var(--tint); }
+.live-unknown { background: var(--fill); }
+.live-note, .live-warn { background: var(--warn-soft); }
+.live-bad { background: var(--bad-soft); }
+.live-bad .live-title { color: var(--bad); }
+.live-checking, .live-ok, .live-muted { text-align: center; }
+.live-checking .live-title::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 8px;
+  vertical-align: -1px;
+  border: 2px solid var(--label-3);
+  border-top-color: transparent;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .live-checking .live-title::before { animation: live-spin 0.9s linear infinite; }
+}
+@keyframes live-spin { to { transform: rotate(360deg); } }
+/* Who gets the record: the buyer online or the customer here, two buttons that weigh
+   the same. They must be in sight without scrolling, so the sleeve makes room. */
+#sheet-body:has(.btn-online) .card-img { display: none; }
+.who-gets { margin: 4px 0 0; font-size: 17px; font-weight: 700; text-align: center; }
+.actions .btn.btn-online { background: var(--info); color: var(--on-info); }
+.actions .btn.btn-customer { background: var(--tint); color: var(--on-tint); }
 
 /* -------------------------------------------------------------- toast */
 

@@ -82,3 +82,13 @@
 	white-space: pre-wrap;
 	margin: 0 0 4px;
 }
+
+/* "Fill the format" on the Import tab (0.7.7): its script shows and hides
+   these; .button and the inline form would show them all the same. */
+.recordtoko-wrap [hidden] {
+	display: none !important;
+}
+
+.recordtoko-wrap #recordtoko-format-stop {
+	vertical-align: top;
+}

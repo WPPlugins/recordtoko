@@ -4,11 +4,11 @@
  * through the queue, online or not; the server dedupes by scan id.
  */
 import { parseScan, codeToId } from './scan-parse.js';
-import { createQueue, groupBySale, saleView, saleNumbers, currentSaleNumber, requestBody, needsAttention } from './queue.js';
+import { createQueue, groupBySale, saleView, saleNumbers, currentSaleNumber, requestBody, undecided, leftForDiscogs } from './queue.js';
 import { openStores } from './idb-store.js';
 import { createScanner } from './scanner.js';
-import { fetchWithTimeout } from './net.js';
-import { searchLines, cardPriceLine, stickerLine, stickerListLine, jobLine } from './product-info.js';
+import { fetchWithTimeout, fetchedAhead } from './net.js';
+import { searchLines, cardPriceLine, stickerLine, stickerListLine, jobLine, newPrices } from './product-info.js';
 import {
   MAX_PER_PDF,
   MAX_COUNT,
@@ -42,14 +42,23 @@ import {
   markedRow,
   nextPage,
   addPage,
+  hasMore,
+  printOrder,
+  addAllToQueue,
 } from './sticker-queue.js';
+import { followFetch, fetchMessage } from './fetch-now.js';
+import { afterCheck, attentionCounts, attentionToast, conflictText, liveView, needsCheck, saleNote, stopText, tapGuard, toastSaysAll, todoText, undoKeptOff, undoNotes, undoneText, withoutOrders } from './availability.js';
 
 const C = window.RTFS;
 const S = C.i18n || {};
 const KEEP_MS = 7 * 86400000;
 const SAME_CODE_MS = 3000;
 const API_TIMEOUT_MS = 10000;
+const LIVE_TIMEOUT_MS = 8000;
 const PDF_TIMEOUT_MS = 60000;
+// The live check (0.7.7) speaks the shell's language: a shell this phone saved
+// before 0.7.7 has no words for it, and then the app sells as it did then.
+const LIVE = 'chkChecking' in S;
 
 let nonce = C.nonce;
 let stores;
@@ -62,8 +71,11 @@ let lastCode = '';
 let lastCodeAt = 0;
 let loggedOut = false;
 let toastTimer = 0;
-let cardId = null; // the product whose card is open
-let sheetKind = null; // what the open sheet shows: 'card', 'queue', 'job' or 'print'
+let card = null; // the open card, see showCard()
+let sheetKind = null; // what the open sheet shows: 'card', 'queue', 'job', 'print', 'decide' or 'todo'
+let opening = 0; // a scanned product is on its way to its card
+const guard = tapGuard(); // buttons that just changed under the finger
+const ownSales = new Set(); // sales whose outcome is being shown by finishSale()
 
 // ---------------------------------------------------------------- helpers
 
@@ -157,7 +169,7 @@ function apiUrl(path, params = {}) {
 }
 
 /** One request; throws on network failure, resolves {status, body} otherwise. */
-async function api(method, path, { params, body } = {}) {
+async function api(method, path, { params, body, timeout = API_TIMEOUT_MS } = {}) {
   const headers = { 'X-WP-Nonce': nonce, Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const res = await fetchWithTimeout(apiUrl(path, params), {
@@ -166,7 +178,7 @@ async function api(method, path, { params, body } = {}) {
     cache: 'no-store',
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
-  }, API_TIMEOUT_MS);
+  }, timeout);
   let data = null;
   try {
     data = await res.json();
@@ -208,23 +220,32 @@ async function send(item) {
     C.orderMode = res.body.order_mode;
     renderBanner();
   }
+  if (!LIVE && res.body && typeof res.body === 'object') {
+    delete res.body.live;
+    delete res.body.conflict;
+  }
   return res;
 }
 
 /**
  * Sends what waits. own: the item whose result the caller shows itself
- * (sell(), retryItem()); any other sale the shop did not book is said here
- * (0.7.6): the record was handed over, so the seller must know.
+ * (finishSale(), retryItem()); any other sale the shop did not book is said
+ * here (0.7.6): the record was handed over, so the seller must know. Also
+ * one that was sold twice, or waits for the seller to decide (0.7.7).
  */
 async function sync(own = null) {
   const res = await queue.replay(send, refreshNonce);
   if (res.needsLogin) setLoggedOut(true);
   else if (!res.stopped) setLoggedOut(false);
-  const others = (res.notSold || []).filter((i) => i.id !== own);
-  if (others.length) toast(t('notSoldToast', others.length), 'bad', others.map((i) => displayName(i.summary, i.code)).join(', '));
+  sayAttention((res.attention || []).filter((i) => i.id !== own && !ownSales.has(i.id)));
   await refreshCounts();
   if (view === 'today') await renderToday();
   return res;
+}
+
+function sayAttention(items) {
+  const said = attentionToast(items, t, (i) => displayName(i.summary, i.code));
+  if (said) toast(said.main, said.tone, said.sub);
 }
 
 // ---------------------------------------------------------------- banners
@@ -265,11 +286,17 @@ async function refreshCounts() {
   pill.hidden = pending === 0;
   pill.textContent = t('pendingBanner', pending);
   const failed = items.filter((i) => i.status === 'failed').length;
-  // Sales sent later that the shop did not book, until the seller has seen them on Today (0.7.6).
-  const notSold = needsAttention(items);
+  // Sales sent later that the shop did not book, until the seller has seen them on Today (0.7.6);
+  // the ones to decide about and the ones sold twice as well (0.7.7).
+  const { notSold, decide, double } = attentionCounts(items);
   const bad = $('#failed');
-  bad.hidden = failed === 0 && notSold === 0;
-  bad.textContent = [failed ? t('failedBanner', failed) : '', notSold ? t('notSoldBanner', notSold) : ''].filter(Boolean).join(' · ');
+  bad.textContent = [
+    decide ? t('decideBanner', decide) : '',
+    double ? t('doubleBanner', double) : '',
+    failed ? t('failedBanner', failed) : '',
+    notSold ? t('notSoldBanner', notSold) : '',
+  ].filter(Boolean).join(' · ');
+  bad.hidden = bad.textContent === '';
   const own = items.filter((i) => i.saleId === sale.id);
   const n = saleView(own).filter((r) => r.state === 'sold' || r.state === 'pending' || r.state === 'undo_failed').length;
   $('#sale-count').replaceChildren(
@@ -390,11 +417,14 @@ async function onScan(text) {
 
 async function openProduct(code) {
   let summary = null;
+  let live = null;
   let offline = false;
+  opening++; // no other sheet may come up in the meantime: this card would replace it
   try {
     const res = await apiAuth('GET', `product/${encodeURIComponent(code)}`);
     if (res.status === 200 && res.body) {
-      summary = res.body;
+      // The live check (0.7.7) is about this moment: it is not kept with the record.
+      ({ live = null, ...summary } = res.body);
       stores.products.put(summary);
     } else if (res.status === 404) {
       toast(t('notFound'), 'bad');
@@ -411,11 +441,107 @@ async function openProduct(code) {
   } catch (e) {
     offline = true;
     summary = await stores.products.get(code);
+  } finally {
+    opening--;
   }
-  showCard(code, summary || null, offline, false);
+  showCard(code, summary || null, offline, false, live);
 }
 
-function showCard(code, s, offline, fromSearch) {
+/**
+ * The card of one record. live: the shop's live check when it came with the
+ * record (0.7.7); when Discogs still has to be read, or nothing is known yet
+ * (a card from Search), the shop is asked beside the card, which never waits
+ * for it.
+ */
+function showCard(code, s, offline, fromSearch, live = null) {
+  card = {
+    code,
+    s,
+    offline,
+    fromSearch,
+    live: LIVE ? live : null,
+    waiting: false, // the check is on its way
+    check: null, // that check: resolves to whether its answer changed what the card offers
+    holding: false, // a tap on Sold waits for it (afterCheck())
+    reason: '', // why it did not come
+    sell: 'normal', // which buttons the card has (liveView())
+    done: false, // sold, or left to the buyer online: the buttons do nothing more
+    // One scan id per card: a double tap sends the same id twice, which the
+    // queue and the server count once. The buttons also go off at once.
+    scanId: uuid(),
+  };
+  if (LIVE && !offline && s && s.manage_stock && (live || fromSearch) && needsCheck(live)) {
+    card.waiting = true;
+    card.check = checkCard(card);
+  }
+  drawCard();
+}
+
+/**
+ * Asks the shop to look on Discogs and in the webshop, and puts the answer on
+ * that card if it is still open. Resolves to whether that changed what the
+ * card offers: another price, or other buttons.
+ */
+async function checkCard(mine) {
+  let live = null;
+  let prices = null;
+  let reason = '';
+  try {
+    const res = await apiAuth('GET', `check/${encodeURIComponent(mine.code)}`, { timeout: LIVE_TIMEOUT_MS });
+    if (res.status === 200 && res.body && res.body.live) ({ live, prices } = res.body);
+    else if (res.status >= 500 || res.status === 429) reason = 'no_answer';
+    // Anything else: logged out (the banner says so), or a shop without the live check.
+  } catch (e) {
+    reason = navigator.onLine ? 'no_answer' : 'no_connection';
+  }
+  if (mine !== card || mine.done) return false; // closed, sold, or another record by now
+  mine.waiting = false;
+  mine.reason = reason;
+  if (live) mine.live = live;
+  const priced = showNewPrices(mine, newPrices(mine.s, prices));
+  const v = cardView(mine);
+  fillLive($('#card-check'), v);
+  if (v.sell === mine.sell) return priced;
+  mine.sell = v.sell;
+  guard.arm();
+  $('#card-actions').replaceWith(cardActions(mine));
+  return true;
+}
+
+/** The shop's price moved with the one on Discogs (0.7.7): the card shows what the sale will be booked at. Whether it did. */
+function showNewPrices({ s, fromSearch }, changed) {
+  if (!changed) return false;
+  Object.assign(s, changed);
+  const el = $('#card-prices');
+  if (el) el.replaceChildren(h('strong', null, cardPriceLine(s, t)));
+  guard.arm();
+  if (!fromSearch) return true;
+  pdfReady.drop((key) => key === pdfKey([s.id])); // the sticker fetched ahead may have the old one
+  prefetchPdf([s.id]);
+  return true;
+}
+
+function cardView({ s, live, offline, waiting, reason }) {
+  if (!LIVE && offline) return liveView(null, null, {}, t, whenText);
+  return liveView(s, live, { offline, waiting, reason }, t, whenText);
+}
+
+/** The line of the live check (liveView(), stopText()) in its element. */
+function fillLive(el, { tone, title, detail }) {
+  el.className = `live live-${tone}`;
+  el.hidden = !title;
+  el.replaceChildren(h('span', { class: 'live-title' }, title), detail ? h('span', { class: 'live-detail' }, detail) : '');
+}
+
+function liveLine(v, props) {
+  const el = h('div', props);
+  fillLive(el, v);
+  return el;
+}
+
+/** Puts the open card on the screen, again after a change. */
+function drawCard() {
+  const { code, s, offline, fromSearch } = card;
   const body = [];
   if (s && s.image) {
     const img = h('img', { class: 'card-img', src: s.image, alt: '' });
@@ -436,40 +562,42 @@ function showCard(code, s, offline, fromSearch) {
     fact(t('sleeve'), s.sleeve_condition);
     fact(t('location'), s.location);
     // Lines without a label: stock with both prices (0.7.6), and from Search whether the sticker is printed.
-    const line = (value) => value && facts.push(h('dt', null, ''), h('dd', null, value));
-    line(cardPriceLine(s, t));
+    const line = (value, props = null) => value && facts.push(h('dt', null, ''), h('dd', props, value));
+    line(cardPriceLine(s, t), { id: 'card-prices' });
     if (fromSearch && !offline) line(stickerLine(s, t, C.locale));
     if (facts.length) body.push(h('dl', { class: 'facts' }, facts));
   } else {
     body.push(h('h2', { class: 'card-title', id: 'sheet-title' }, t('codeOnly', code)));
   }
   if (offline) body.push(h('p', { class: 'note note-info' }, t('offlineCard')));
-
-  const actions = [];
-  const close = h('button', { class: 'btn', type: 'button', onclick: closeSheet }, t('cancel'));
-  if (!offline && s && !s.manage_stock) {
-    body.push(h('p', { class: 'note note-warn' }, t('resUnmanaged')));
-  } else if (!offline && s && !(s.stock > 0)) {
-    body.push(h('p', { class: 'note note-warn' }, t('resAlready')));
-  } else {
-    // One scan id per card: a double tap sends the same id twice, which the
-    // queue and the server count once. The button also goes off at once.
-    const scanId = uuid();
-    actions.push(
-      h('button', {
-        class: 'btn btn-primary btn-huge',
-        type: 'button',
-        onclick: (e) => {
-          e.currentTarget.disabled = true;
-          sell(code, s, scanId);
-        },
-      }, t('sold'))
-    );
-  }
   if (fromSearch && s && !offline) {
     prefetchPdf([s.id]); // ready before the tap, so iOS opens its print sheet at once
     // Discogs price chosen but unknown for this record: say so, as the Stickers list does.
     if (s.sticker_price_fallback) body.push(h('p', { class: 'note note-info' }, t('shopPriceUsed')));
+  }
+  // Is the record still free (0.7.7), or why there is no Sold button; right above the buttons it is about.
+  const v = cardView(card);
+  card.sell = v.sell;
+  body.push(liveLine(v, { id: 'card-check', 'aria-live': 'polite' }));
+  body.push(cardActions(card));
+  openSheet(body);
+}
+
+/** The card's buttons: Sold, or who gets a record that was sold elsewhere, or none of those. */
+function cardActions(mine) {
+  const { s, offline, fromSearch } = mine;
+  const actions = [];
+  if (mine.sell === 'anyway') {
+    actions.push(
+      ...whoGets(
+        () => once(mine, () => leaveOnline(mine)),
+        () => once(mine, () => sell(mine, true))
+      )
+    );
+  } else if (mine.sell === 'normal') {
+    actions.push(h('button', { class: 'btn btn-primary btn-huge', type: 'button', onclick: () => soldTap(mine) }, t('sold')));
+  }
+  if (fromSearch && s && !offline) {
     actions.push(h('button', { class: 'btn', type: 'button', onclick: () => printPdf([s.id]) }, t('printSticker')));
     // Print it later with others (0.7.6): the queue in the Stickers tab.
     const queued = inQueue(stickerQueue, s.id);
@@ -478,15 +606,77 @@ function showCard(code, s, offline, fromSearch) {
     const printed = !!s.sticker_printed;
     actions.push(h('button', { class: 'btn', type: 'button', onclick: (e) => markCardSticker(s, !printed, e.currentTarget) }, printed ? t('noStickerAfterAll') : t('hasSticker')));
   }
-  actions.push(close);
-  body.push(h('div', { class: 'actions' }, actions));
-  openSheet(body);
-  cardId = s ? s.id : null;
+  actions.push(h('button', { class: 'btn', type: 'button', onclick: closeSheet }, t('cancel')));
+  return h('div', { class: 'actions', id: 'card-actions' }, actions);
+}
+
+/**
+ * Who gets a record that was sold elsewhere (0.7.7): the buyer online
+ * (nothing is booked here) or the customer here (booked all the same). Two
+ * buttons of the same weight.
+ */
+function whoGets(online, customer) {
+  return [
+    h('p', { class: 'who-gets' }, t('whoGets')),
+    h('button', { class: 'btn btn-huge btn-online', type: 'button', onclick: online }, t('keepIt')),
+    h('button', { class: 'btn btn-huge btn-customer', type: 'button', onclick: customer }, t('sellAnyway')),
+  ];
+}
+
+/** A card is sold, or not, once: whatever is tapped after that does nothing. */
+function once(mine, act) {
+  if (mine !== card || mine.done) return;
+  mine.done = true;
+  cardButtons(false);
+  act();
+}
+
+function cardButtons(on) {
+  for (const b of document.querySelectorAll('#card-actions .btn')) b.disabled = !on;
+}
+
+/**
+ * Sold. While the card's check is still on its way (0.7.7) the tap waits for
+ * it a moment: an answer that changes the price or the buttons books nothing,
+ * the card shows it for a new tap. No answer in time, or no connection: the
+ * sale goes on as always (afterCheck()).
+ */
+async function soldTap(mine) {
+  if (mine !== card || mine.done || mine.holding) return;
+  if (mine.waiting) {
+    mine.holding = true;
+    cardButtons(false);
+    const next = await afterCheck(mine.check);
+    mine.holding = false;
+    if (next === 'look' && mine === card && !mine.done) {
+      cardButtons(true);
+      return;
+    }
+  }
+  once(mine, () => sell(mine));
+}
+
+/** The buyer online gets the record: nothing to book, nothing to send. */
+async function leaveOnline({ code, s }) {
+  closeSheet();
+  toast(t('keptToast'), 'info');
+  const asked = undecided(await queue.all(), sale.id, productOf(code, s));
+  if (asked) await keepSale(asked.id);
+}
+
+function productOf(code, s) {
+  return (s && s.id) || codeToId(code);
+}
+
+/** Is this record's own card on the screen? */
+function onCard(id) {
+  return sheetOpen && sheetKind === 'card' && !!(card && card.s && card.s.id === id);
 }
 
 function openSheet(nodes, kind = 'card') {
   sheetOpen = true;
   sheetKind = kind;
+  if (kind !== 'card') card = null;
   $('#sheet-body').replaceChildren(...nodes);
   $('#sheet').hidden = false;
 }
@@ -494,7 +684,7 @@ function openSheet(nodes, kind = 'card') {
 function closeSheet() {
   sheetOpen = false;
   sheetKind = null;
-  cardId = null;
+  card = null;
   lastCodeAt = Date.now(); // the sleeve is usually still in front of the camera
   $('#sheet').hidden = true;
   $('#sheet-body').replaceChildren();
@@ -510,28 +700,146 @@ function storageFailed(e) {
   toast(t('storageLost'), 'bad', String((e && (e.message || e.name)) || e));
 }
 
-async function sell(code, s, scanId) {
-  let item;
+/**
+ * Sells the record of a card. A tap with the customer standing there asks
+ * the shop to look once more (0.7.7): sold elsewhere, then nothing is booked
+ * and the seller decides. force: the seller has decided.
+ */
+async function sell({ code, s, scanId, offline }, force = false) {
+  const item = {
+    type: 'sell',
+    scanId,
+    code,
+    productId: productOf(code, s),
+    saleId: sale.id,
+    summary: slim(s),
+  };
+  if (force) item.force = true;
+  else if (LIVE && !offline) item.ask = true; // without a connection it is always booked
+  let id;
   try {
-    item = await queue.enqueue({
-      type: 'sell',
-      scanId,
-      code,
-      productId: (s && s.id) || codeToId(code),
-      saleId: sale.id,
-      summary: slim(s),
-    });
+    const asked = undecided(await queue.all(), item.saleId, item.productId);
+    if (asked) {
+      // Asked before and not answered: this is the answer.
+      id = asked.id;
+      await queue.force(id);
+    } else ({ id } = await queue.enqueue(item));
   } catch (e) {
     closeSheet();
     storageFailed(e);
     return;
   }
   closeSheet();
-  await sync(item.id);
-  const fresh = (await queue.all()).find((i) => i.id === item.id) || item;
-  showSellResult(fresh);
-  await seen(fresh); // its toast just said it
+  await finishSale(id);
+}
+
+/** Sends a sale and shows what came of it. */
+async function finishSale(id) {
+  ownSales.add(id);
+  try {
+    await sync(id);
+    const item = (await queue.all()).find((i) => i.id === id);
+    if (!item) return;
+    if (item.decide) openDecision(item);
+    else showSellResult(item);
+    if (toastSaysAll(item)) await seen(item); // its toast just said it
+  } finally {
+    ownSales.delete(id);
+  }
   if (view === 'search') doSearch($('#search-q').value); // show the new stock
+}
+
+/** A sheet that comes up by itself: not in place of another one, or of a card on its way. */
+function canPopUp() {
+  return !sheetOpen && !opening;
+}
+
+function popUp(nodes, kind) {
+  if (scanner.running) scanner.pause(); // as under a card
+  guard.arm(); // whatever the finger was on its way to, it was not this
+  openSheet(nodes, kind);
+}
+
+/** The shop did not book a sale: sold elsewhere since the card opened. The seller decides now, or under Today. */
+function openDecision(item) {
+  if (!canPopUp()) {
+    sayAttention([item]);
+    return;
+  }
+  const body = answerOf(item);
+  let decided = false;
+  const decide = (act) => () => {
+    if (decided) return;
+    decided = true;
+    closeSheet();
+    act(item.id);
+  };
+  popUp(
+    [
+      h('h2', { class: 'card-title', id: 'sheet-title' }, t('stopTitle')),
+      h('p', { class: 'card-artist' }, displayName(body.summary || item.summary, t('codeOnly', item.code))),
+      liveLine(stopText(body, t, whenText)),
+      h('div', { class: 'actions' }, whoGets(decide(keepSale), decide(forceSale))),
+    ],
+    'decide'
+  );
+}
+
+/** The buyer online gets the record: nothing is booked here. */
+async function keepSale(id) {
+  try {
+    if (!(await queue.keep(id))) return;
+  } catch (e) {
+    storageFailed(e);
+    return;
+  }
+  toast(t('keptToast'), 'info');
+  await refreshCounts();
+  if (view === 'today') await renderToday();
+}
+
+/** The customer here gets the record: the same scan again, booked all the same. */
+async function forceSale(id) {
+  try {
+    if (!(await queue.force(id))) return;
+  } catch (e) {
+    storageFailed(e);
+    return;
+  }
+  await finishSale(id);
+}
+
+/** The customer here got the record: what the seller has to cancel by hand. It stays under Today until that is done. */
+function showTodo(item, todo) {
+  const booked = item.result !== 'already_offline'; // else the shop had taken the copy off for the other buyer
+  const name = displayName(answerOf(item).summary || item.summary, t('codeOnly', item.code));
+  if (!canPopUp()) {
+    toast(booked ? t('resDouble') : t('resAlready'), 'warn', `${name} · ${todo}`);
+    return;
+  }
+  const handled = async () => {
+    closeSheet();
+    await seen(item);
+  };
+  popUp(
+    [
+      h('h2', { class: 'card-title', id: 'sheet-title' }, booked ? t('todoTitle') : t('resAlready')),
+      h('p', { class: 'card-artist' }, name),
+      liveLine({ tone: 'warn', title: todo, detail: C.canFetch === false ? t('todoTell') : '' }),
+      h(
+        'div',
+        { class: 'actions' },
+        h('button', { class: 'btn btn-primary btn-huge', type: 'button', onclick: closeSheet }, t('close')),
+        h('button', { class: 'btn', type: 'button', onclick: handled }, t('handled'))
+      ),
+    ],
+    'todo'
+  );
+}
+
+/** What the shop answered to a sale. */
+function answerOf(item) {
+  return (item.response && item.response.body) || {};
 }
 
 function showSellResult(item) {
@@ -543,17 +851,33 @@ function showSellResult(item) {
     toast(t('resFailed'), 'bad', displayName(item.summary, item.code));
     return;
   }
-  const body = (item.response && item.response.body) || {};
+  const todo = todoText(item, t);
+  if (todo) {
+    showTodo(item, todo);
+    return;
+  }
+  const body = answerOf(item);
   const name = displayName(body.summary || item.summary, item.code);
+  const withName = (...parts) => [name, ...parts].filter(Boolean).join(' · ');
+  if (item.double) {
+    // Booked, and sold elsewhere as well (0.7.7). Nobody paid for an unpaid order yet.
+    toast(t('resDouble'), body.conflict && body.conflict.kind === 'unpaid' ? 'warn' : 'bad', withName(conflictText(item, t, whenText)));
+    return;
+  }
   switch (item.result) {
-    case 'sell':
-      toast(body.stock > 0 ? `${t('resSold')} — ${t('resLeft', body.stock)}` : t('resSold'), 'good', name);
+    case 'sell': {
+      const note = saleNote(body, t);
+      toast(note.left ? `${t('resSold')} — ${note.left}` : t('resSold'), 'good', withName(note.sub));
       break;
+    }
     case 'already_offline':
-      toast(t('resAlready'), 'warn', name);
+      toast(t('resAlready'), 'warn', withName(conflictText(item, t, whenText)));
       break;
     case 'duplicate':
       toast(t('resDuplicate'), 'info', name);
+      break;
+    case 'conflict':
+      sayAttention([item]); // decided under Today
       break;
     case 'unmanaged':
       toast(t('resUnmanaged'), 'warn', name);
@@ -573,9 +897,15 @@ function stateText(r) {
     case 'pending':
       return t('stPending');
     case 'sold': {
-      const stock = r.sell.response && r.sell.response.body ? r.sell.response.body.stock : null;
-      return stock > 0 ? `${t('stSold')} · ${t('resLeft', stock)}` : t('stSold');
+      if (r.double) return `${t('stSold')} · ${t('stDouble')}`;
+      const body = answerOf(r.sell);
+      const left = r.sell.result === 'sell' ? saleNote(body, t).left : body.stock > 0 ? t('resLeft', body.stock) : '';
+      return left ? `${t('stSold')} · ${left}` : t('stSold');
     }
+    case 'decide':
+      return t('stDecide');
+    case 'kept':
+      return t('stKept');
     case 'not_sold':
       return `${t('stNotSold')} · ${r.sell.result === 'unmanaged' ? t('resUnmanaged') : r.sell.result === 'not_found' ? t('notFound') : t('resAlready')}`;
     case 'failed':
@@ -583,20 +913,42 @@ function stateText(r) {
     case 'undo_pending':
       return t('stUndoPending');
     case 'undone':
-      return r.undo.result === 'nothing' ? `${t('stUndone')} · ${t('resNothing')}` : t('stUndone');
+      return undoneText(r.undo, t);
     case 'undo_failed':
-      return t('stUndoFailed');
+      return r.double ? `${t('stUndoFailed')} · ${t('stDouble')}` : t('stUndoFailed');
     default:
       return '';
   }
 }
 
 const UNDOABLE = new Set(['sold', 'pending', 'undo_failed']);
+/** A row with an Undo button: a sale that stands, or a record that left for the Discogs buyer's copy and may come back (0.7.7). */
+const canUndo = (r) => UNDOABLE.has(r.state) || (r.state === 'not_sold' && leftForDiscogs(r.sell));
+
+/** What a row under Today tells the seller to do about a sale that needs a look. */
+function attentionHints(r) {
+  if (r.state === 'decide') return [stopText(answerOf(r.sell), t, whenText).title, t('decideHint')];
+  return [conflictText(r.sell, t, whenText) || (r.state === 'not_sold' ? t('notSoldCheck') : '')].filter(Boolean);
+}
+
+/** The buttons under those words. */
+function attentionTools(r) {
+  const button = (label, act) => h('button', { class: 'btn btn-small', type: 'button', onclick: act }, label);
+  if (r.state !== 'decide') return button(r.double ? t('handled') : t('checked'), () => seen(r.sell));
+  // One choice: the first tap puts both buttons off.
+  const decide = (act) => (e) => {
+    for (const b of e.currentTarget.parentNode.children) b.disabled = true;
+    act(r.sell.id);
+  };
+  return [button(t('keepIt'), decide(keepSale)), button(t('sellAnyway'), decide(forceSale))];
+}
 
 async function renderToday() {
-  // Today's scans, plus older ones that still wait or failed: those must stay in sight.
-  const all = await queue.all();
-  const openSales = new Set(all.filter((i) => i.status === 'pending' || i.status === 'failed' || i.attention).map((i) => i.saleId));
+  // Today's scans, plus older ones that still wait, failed or need a look: those must stay in sight.
+  let all = await queue.all();
+  if (C.canFetch === false) all = all.map(withoutOrders);
+  const openSales = new Set(all.filter((i) => i.status === 'pending' || i.status === 'failed').map((i) => i.saleId));
+  for (const r of saleView(all)) if (r.attention) openSales.add(r.sell.saleId);
   const items = all.filter((i) => sameDay(i.createdAt, Date.now()) || openSales.has(i.saleId));
   const list = $('#today-list');
   const sections = [];
@@ -604,7 +956,7 @@ async function renderToday() {
   for (const g of groupBySale(items)) {
     const rows = saleView(g.items);
     if (!rows.length) continue;
-    const open = rows.filter((r) => UNDOABLE.has(r.state)).length;
+    const open = rows.filter(canUndo).length;
     const head = h(
       'div',
       { class: 'sale-head' },
@@ -616,10 +968,8 @@ async function renderToday() {
     for (const r of rows) {
       const undoBody = (r.undo && r.undo.response && r.undo.response.body) || {};
       const hints = [];
-      if (r.state === 'undone' && undoBody.hint === 'raise_discogs_qty') hints.push(t('raiseDiscogs'));
-      if (r.state === 'undone' && undoBody.hint === 'order_closed') hints.push(t('orderClosed'));
-      if (r.state === 'undone' && undoBody.message) hints.push(undoBody.message);
-      if (r.attention) hints.push(t('notSoldCheck'));
+      if (r.state === 'undone') hints.push(...undoNotes(undoBody, t));
+      if (r.attention) hints.push(...attentionHints(r));
       ul.append(
         h(
           'li',
@@ -630,13 +980,13 @@ async function renderToday() {
             { class: 'row-main' },
             h('div', { class: 'row-title' }, displayName(r.sell.summary, t('codeOnly', r.sell.code || r.sell.productId))),
             h('div', { class: 'row-sub' }, `${clock(r.sell.createdAt)} · ${stateText(r)}`),
-            hints.map((x) => h('div', { class: 'row-hint' }, x))
+            hints.map((x) => h('div', { class: 'row-hint' }, x)),
+            r.attention ? h('div', { class: 'row-tools' }, attentionTools(r)) : null
           ),
           r.state === 'failed' || r.state === 'undo_failed'
             ? h('button', { class: 'btn btn-small', type: 'button', onclick: () => retryItem(r.state === 'failed' ? r.sell.id : r.undo.id) }, t('retry'))
             : null,
-          UNDOABLE.has(r.state) ? h('button', { class: 'btn btn-small', type: 'button', onclick: () => undoOne(r.sell.scanId) }, t('undo')) : null,
-          r.attention ? h('button', { class: 'btn btn-small', type: 'button', onclick: () => seen(r.sell) }, t('checked')) : null
+          canUndo(r) ? h('button', { class: 'btn btn-small', type: 'button', onclick: () => undoOne(r.sell.scanId, r.state === 'not_sold') }, t('undo')) : null
         )
       );
     }
@@ -647,15 +997,16 @@ async function renderToday() {
 
 async function retryItem(id) {
   if (!(await queue.retry(id))) return;
+  if (id.startsWith('sell:')) {
+    await finishSale(id);
+    return;
+  }
   await sync(id);
   const item = (await queue.all()).find((i) => i.id === id);
-  if (item && item.type === 'sell') {
-    showSellResult(item);
-    await seen(item);
-  } else if (item) showUndoResult([item]);
+  if (item) showUndoResult([item]);
 }
 
-/** The seller has seen a sale the shop did not book: out of the red pill. */
+/** The seller has seen a sale the shop did not book, or sorted out one sold twice: out of the red pill. */
 async function seen(item) {
   if (!item || !item.attention) return;
   try {
@@ -667,8 +1018,9 @@ async function seen(item) {
   if (view === 'today') await renderToday();
 }
 
-async function undoOne(scanId) {
-  if (!window.confirm(t('undoAsk'))) return;
+/** back: the record left for the Discogs buyer's copy and came back; it stays off sale, for that buyer. */
+async function undoOne(scanId, back = false) {
+  if (!window.confirm(t(back ? 'undoBackAsk' : 'undoAsk'))) return;
   try {
     if (!(await queue.undoItem(scanId))) return;
   } catch (e) {
@@ -704,15 +1056,10 @@ function showUndoResult(undos) {
     toast(t('stUndoFailed'), 'bad');
     return;
   }
-  const notes = [];
-  for (const u of undos) {
-    const b = (u.response && u.response.body) || {};
-    if (b.hint === 'raise_discogs_qty') notes.push(t('raiseDiscogs'));
-    if (b.hint === 'order_closed') notes.push(t('orderClosed'));
-    if (b.message) notes.push(b.message);
-  }
+  const notes = undos.flatMap((u) => undoNotes(answerOf(u), t));
   const restored = undos.filter((u) => u.result === 'restore').length;
-  toast(restored ? `${t('resRestored')} (${restored})` : t('resNothing'), notes.length ? 'warn' : 'good', [...new Set(notes)].join(' '));
+  const kept = undos.some((u) => undoKeptOff(answerOf(u)));
+  toast(restored ? `${t('resRestored')} (${restored})` : kept ? t('undoneKept') : t('resNothing'), notes.length ? 'warn' : 'good', [...new Set(notes)].join(' '));
 }
 
 // ------------------------------------------------------------------ search
@@ -721,9 +1068,9 @@ let searchTimer = 0;
 let searchSeq = 0;
 
 /**
- * A search result: catno · format · stock · shop price, then grading, Discogs
- * price and location, then whether the sticker is printed (0.7.6), so two
- * copies of the same record can be told apart.
+ * A search result: label / location · format · stock · shop price (0.7.7),
+ * then grading and Discogs price, then whether the sticker is printed
+ * (0.7.6), so two copies of the same record can be told apart.
  */
 function productRow(s, onclick) {
   return h(
@@ -772,11 +1119,12 @@ async function doSearch(q) {
 // ---------------------------------------------------------------- stickers
 
 // changed: only stickers whose price changed since printing (0.7.3); changedCount: how many, from the server.
-// since (0.7.6): { preset: 'hour'|'today'|'at', from: ms }, the records put on Discogs since then, oldest
-// first; perRecord: 'one' or 'all' copies per record then; counts: the −/+ of a record on top of that.
+// since (0.7.6): { preset: 'hour'|'today'|'at', from: ms }, only the records put on Discogs since then;
+// perRecord: 'one' or 'all' copies per record then; counts: the −/+ of a record on top of that.
 // changedPartial (0.7.6): the server stopped counting after its time budget, so there may be more ("12+").
 // dropped (0.7.6): rows that left the list in place since its last page (afterRowMark(), nextPage()).
-const stickers = { loaded: false, busy: false, format: 'LP', missing: true, changed: false, changedCount: 0, changedPartial: false, q: '', page: 0, items: [], total: 0, dropped: 0, since: null, perRecord: 'all', counts: new Map() };
+// next (0.7.7): the record "Load more" goes on after, 0 when that was all (addPage(), hasMore()).
+const stickers = { loaded: false, busy: false, format: 'LP', missing: true, changed: false, changedCount: 0, changedPartial: false, q: '', page: 0, items: [], total: 0, dropped: 0, next: null, since: null, perRecord: 'all', counts: new Map() };
 let stickerTimer = 0;
 let stickerSeq = 0;
 let countSeq = 0;
@@ -835,6 +1183,7 @@ async function loadStickers(reset) {
     stickers.items = [];
     stickers.total = 0;
     stickers.dropped = 0;
+    stickers.next = null;
   }
   stickers.loaded = true;
   stickers.busy = true;
@@ -843,6 +1192,7 @@ async function loadStickers(reset) {
   try {
     const page = nextPage(stickers, 100);
     const params = { format: stickers.format, missing_sticker: stickers.missing ? '1' : '0', page, per_page: 100 };
+    if (stickers.next > 0) params.after = stickers.next;
     if (stickers.since) params.since = new Date(stickers.since.from).toISOString();
     else if (stickers.changed) params.price_changed = '1';
     if (stickers.q.length >= 2) params.q = stickers.q;
@@ -862,7 +1212,7 @@ async function loadStickers(reset) {
       stickerQueue = refreshSnaps(stickerQueue, res.body.items);
       saveQueue();
     }
-    const more = !!stickers.since && stickers.items.length < stickers.total && stickers.page < SINCE_PAGES;
+    const more = !!stickers.since && hasMore(stickers) && stickers.page < SINCE_PAGES;
     stickers.busy = more;
     renderStickers();
     if (more) loadStickers(false);
@@ -933,12 +1283,12 @@ function renderStickers() {
     const queued = new Set(stickerQueue.map((e) => e.id));
     ul.replaceChildren(...stickers.items.map((s) => (since ? sinceRow(s) : tickRow(s, queued.has(s.id)))));
   }
-  $('#load-more').hidden = stickers.items.length >= stickers.total || stickers.busy;
+  $('#load-more').hidden = !hasMore(stickers) || stickers.busy;
   renderStickerCount();
   renderJobRow();
 }
 
-/** Title, the Stickers line (catno · format · grading · location), both prices and the hints of a record. */
+/** Title, the Stickers line (label / location · format · grading), both prices and the hints of a record. */
 function stickerMain(s, extra) {
   const sub = [stickerListLine(s, t, C.locale), extra].filter(Boolean).join(' · ');
   const hints = [s.sticker_price_fallback ? t('shopPriceUsed') : '', s.sticker_price_changed ? t('priceChanged', s.sticker_price_printed) : ''].filter(Boolean);
@@ -1122,13 +1472,13 @@ function allChosen() {
   return stickers.items.length > 0 && stickers.items.every((s) => inQueue(stickerQueue, s.id));
 }
 
-/** Select all: every record shown into the queue; select none: every record shown out of it. */
+/** Select all: every record shown into the queue, oldest first; select none: every record shown out of it. */
 function toggleAll() {
   if (allChosen()) {
     const shown = new Set(stickers.items.map((s) => s.id));
     stickerQueue = stickerQueue.filter((e) => !shown.has(e.id));
   } else {
-    for (const s of stickers.items) stickerQueue = addToQueue(stickerQueue, snapshot(s));
+    stickerQueue = addAllToQueue(stickerQueue, stickers.items);
   }
   saveQueue();
   renderStickers();
@@ -1257,12 +1607,12 @@ function cardQueue(s, on) {
   saveQueue();
   if (view === 'stickers') renderStickers();
   toast(on ? t('addedToQueue', stickersText(totalStickers(stickerQueue))) : t('removedFromQueue'), 'good');
-  if (sheetOpen && cardId === s.id) showCard(s.code, s, false, true);
+  if (onCard(s.id)) drawCard();
 }
 
-/** A numbered print job out of the queue or the since list; it replaces the last one. */
+/** A numbered print job out of the queue (in its order) or the since list (oldest first); it replaces the last one. */
 function startJob(source) {
-  const entries = source === 'since' ? stickers.items.map((s) => ({ id: s.id, count: sinceCount(s), snap: snapshot(s) })) : stickerQueue;
+  const entries = source === 'since' ? printOrder(stickers.items).map((s) => ({ id: s.id, count: sinceCount(s), snap: snapshot(s) })) : stickerQueue;
   const job = createJob(entries, { source });
   if (!job.ids.length) return;
   if (printJob && !jobFinished(printJob) && !window.confirm(t('jobReplaceAsk', printJob.done, printJob.ids.length))) return;
@@ -1453,7 +1803,7 @@ function removeJob() {
  * per record: fewer AirPrint jobs that can hang.
  * Desktop: open the PDF in a new tab and print from there.
  */
-const pdfReady = new Map(); // pdfKey() -> { blob }: fetched ahead for the share sheet
+const pdfReady = fetchedAhead(60_000); // by pdfKey(): fetched ahead for the share sheet
 let prefetchTimer = 0;
 
 function usesShare() {
@@ -1495,11 +1845,8 @@ function prefetchPdf(ids, repeats = false) {
   const key = pdfKey(ids, repeats);
   if (!usesShare() || !navigator.onLine || pdfReady.has(key)) return;
   // One print job's PDF ahead at a time: each is up to 200 pages.
-  if (repeats) for (const k of [...pdfReady.keys()]) if (k.startsWith('r:')) pdfReady.delete(k);
-  const entry = { blob: null, promise: null };
-  entry.promise = fetchPdf(ids, repeats).then((b) => (entry.blob = b));
-  entry.promise.catch(() => pdfReady.delete(key));
-  pdfReady.set(key, entry);
+  if (repeats) pdfReady.drop((k) => k.startsWith('r:'));
+  pdfReady.put(key, fetchPdf(ids, repeats));
 }
 
 /** A tapped number's PDF ahead, once the taps settle: one PDF per choice, not per tap. */
@@ -1551,9 +1898,7 @@ async function printPdf(ids, { repeats = false, title = '', after = askPrinted, 
     after(ids);
     return;
   }
-  const key = pdfKey(ids, repeats);
-  const ahead = pdfReady.get(key);
-  pdfReady.delete(key); // used once: a later print fetches fresh data
+  const ahead = pdfReady.take(pdfKey(ids, repeats)); // used once: a later print fetches fresh data
   let blob = ahead ? ahead.blob : null;
   if (!blob) {
     try {
@@ -1615,6 +1960,38 @@ function stickersChanged() {
 }
 
 /**
+ * "Fetch now" (0.7.7): the shop gets the new Discogs listings right now
+ * (fetch-now.js follows it), and the list shows them. Going to another tab
+ * meanwhile is fine: the toast says it there too.
+ */
+async function fetchNow() {
+  const button = $('#fetch-now');
+  if (button.disabled) return; // one at a time
+  if (!navigator.onLine) {
+    toast(t('needOnline'), 'warn');
+    return;
+  }
+  button.disabled = true;
+  button.textContent = t('fetching');
+  try {
+    const outcome = await followFetch({
+      press: uuid(),
+      send: (press) => apiAuth('POST', 'fetch-now', { body: { press } }),
+      ask: () => apiAuth('GET', 'fetch-now'),
+      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      now: Date.now,
+    });
+    const m = fetchMessage(outcome, t);
+    toast(m.text, m.tone, m.sub);
+    // Nothing new is worth a look too: the order check may have added records since the list was read.
+    if (outcome.result === 'done' || outcome.result === 'lost') stickersChanged();
+  } finally {
+    button.disabled = false;
+    button.textContent = t('fetchNow');
+  }
+}
+
+/**
  * "Has a sticker" / "No sticker after all" (0.7.6): the same mark as a
  * confirmed print (date, and the price on the sticker), or that mark taken
  * away. Resolves to { ids, printed } for what the server marked, or null
@@ -1654,7 +2031,9 @@ async function markCardSticker(s, printed, button) {
   }
   const fresh = { ...s, sticker_printed: done.printed };
   stores.products.put(fresh);
-  if (sheetOpen && cardId === s.id) showCard(fresh.code, fresh, false, true);
+  if (!onCard(s.id)) return;
+  card.s = fresh;
+  drawCard();
 }
 
 // -------------------------------------------------------------------- init
@@ -1671,8 +2050,14 @@ function bind() {
   $('#to-search').addEventListener('click', () => setView('search'));
   $('#pending').addEventListener('click', () => sync());
   $('#failed').addEventListener('click', () => setView('today'));
+  // Before any button gets it: a tap meant for the buttons that were here a moment ago.
   $('#sheet').addEventListener('click', (e) => {
-    if (e.target === $('#sheet')) closeSheet();
+    if (!guard.blocked()) return;
+    e.stopPropagation();
+    e.preventDefault();
+  }, true);
+  $('#sheet').addEventListener('click', (e) => {
+    if (e.target === $('#sheet') && !(card && card.holding)) closeSheet(); // a tap on Sold waits for its check
   });
   // The × in a search field (0.7.4): empty it, keep the keyboard up and run the field's own search.
   for (const clear of document.querySelectorAll('.search-clear')) {
@@ -1731,6 +2116,8 @@ function bind() {
   });
   $('#select-all').addEventListener('click', toggleAll);
   $('#load-more').addEventListener('click', () => loadStickers(false));
+  const fetchButton = $('#fetch-now');
+  if (fetchButton) fetchButton.addEventListener('click', fetchNow);
   $('#queue-view').addEventListener('click', openQueue);
   $('#queue-print').addEventListener('click', () => startJob('queue'));
   const searchPrint = $('#search-queue-print');

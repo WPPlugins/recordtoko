@@ -13,6 +13,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+use RecordToko\FairScan\ConflictLog;
+use RecordToko\FairScan\DiscogsVerdict;
 use RecordToko\FairScan\LockToken;
 use RecordToko\FairScan\ModeLog;
 use RecordToko\FairScan\SaleDecision;
@@ -43,11 +45,18 @@ final class RTFS_Sales {
 	 * booked in the mode the shop was in at that moment (ModeLog), and in
 	 * Shop mode its order gets that date.
 	 *
-	 * @return array{result: string, stock: ?int, summary: ?array, order_mode: bool}
-	 *         result: sell|duplicate|unmanaged|already_offline|not_found|busy;
-	 *         order_mode: the mode the shop is in now, for the app's banner
+	 * $opts (0.7.7, the live check): discogs, a DiscogsVerdict read before
+	 * the lock; ask, somebody is there to answer: a last copy that just sold
+	 * elsewhere is not booked but asked about (result conflict); force, the
+	 * answer was to sell it here.
+	 *
+	 * @return array{result: string, stock: ?int, summary: ?array, order_mode: bool, conflict: ?array, live: ?array}
+	 *         result: sell|duplicate|unmanaged|already_offline|not_found|busy|conflict;
+	 *         order_mode: the mode the shop is in now, for the app's banner;
+	 *         conflict (0.7.7): the other sale of this copy, see SaleDecision;
+	 *         live (0.7.7): see RTFS_Live, as it was just before this sale
 	 */
-	public static function sell( int $product_id, string $scan_id, ?int $scanned_at = null ): array {
+	public static function sell( int $product_id, string $scan_id, ?int $scanned_at = null, array $opts = array() ): array {
 		$lock = self::lock();
 		if ( null === $lock ) {
 			return array(
@@ -55,33 +64,64 @@ final class RTFS_Sales {
 				'stock'      => null,
 				'summary'    => null,
 				'order_mode' => self::order_mode(),
+				'conflict'   => null,
+				'live'       => null,
 			);
 		}
 		$order_id  = 0;
 		$new_stock = null;
+		$facts     = null; // what the live check found
 		try {
-			$product  = RTFS_Products::get( $product_id );
+			$product  = self::fresh( $product_id );
 			$log      = self::load_log();
 			$stock    = $product && $product->managing_stock() ? $product->get_stock_quantity() : null;
 			$entry    = $log->get( $scan_id );
 			$done     = self::sale_done( $entry, $scan_id, $product, null === $stock ? null : (int) $stock );
+			if ( $product && ! $done && class_exists( 'RTFS_Live', false ) ) {
+				// Read again inside the lock: a customer may have started paying since the card was opened.
+				$facts = RTFS_Live::facts( $product, $opts['discogs'] ?? DiscogsVerdict::none(), null !== $entry && 'intent' === $entry['action'] ? (int) $entry['order'] : 0, $scanned_at );
+			}
 			$decision = SaleDecision::decide(
 				null !== $product,
 				$product ? (bool) $product->managing_stock() : false,
 				null === $stock ? null : (int) $stock,
-				$done
+				$done,
+				$facts,
+				! empty( $opts['ask'] ),
+				! empty( $opts['force'] )
 			);
+			$conflict = $done ? ScanLog::conflict( $entry ) : self::conflict( $decision, $facts, $scanned_at );
 			if ( $done && 'intent' === $entry['action'] ) {
 				// The earlier request wrote the stock but died before logging it.
 				$log->add( $scan_id, 'sell', $product_id, (int) $entry['time'], $entry );
 				self::save_log( $log );
+				self::log_conflict( $product, $conflict );
+			}
+			$handed_over = ! empty( $opts['force'] ) || ( null !== $scanned_at && $scanned_at < time() - 60 );
+			if ( 'already_offline' === $decision['action'] && null !== $conflict && null === $entry && $handed_over ) {
+				// It waited on a phone, or the seller chose the customer here. Kept with the scan, so a request sent again logs nothing.
+				$log->add(
+					$scan_id,
+					'already_offline',
+					$product_id,
+					time(),
+					array(
+						'user'     => get_current_user_id(),
+						'conflict' => ScanLog::conflictText( $conflict ),
+						'listing'  => 'discogs' === $conflict['source'] ? (int) $product->get_meta( '_recordtoko_listing_id' ) : 0, // see left_the_shop()
+					)
+				);
+				self::save_log( $log );
+				self::log_line( $product, 'sync-conflict', ConflictLog::notBooked( $conflict, $scanned_at ?? time() ) );
+				self::left_the_shop( $product, 'discogs' === $conflict['source'] );
 			}
 			if ( 'sell' === $decision['action'] ) {
 				$copies = max( 0, (int) get_post_meta( $product_id, '_recordtoko_last_qty', true ) );
 				$extra  = array(
-					'copies' => $copies,
-					'target' => (int) $decision['new_stock'],
-					'user'   => get_current_user_id(),
+					'copies'   => $copies,
+					'target'   => (int) $decision['new_stock'],
+					'user'     => get_current_user_id(),
+					'conflict' => ScanLog::conflictText( $conflict ),
 				);
 				// An order an earlier try of this scan made but never got the stock
 				// lowered for: that one is completed now, not a second one made.
@@ -112,9 +152,15 @@ final class RTFS_Sales {
 					}
 				}
 				$new_stock = $product ? (int) $product->get_stock_quantity() : (int) $decision['new_stock'];
+				if ( null === $conflict && null !== $facts && $product ) {
+					// A webshop customer who came in between the check and the sale.
+					$conflict          = self::conflict( array( 'conflict' => SaleDecision::afterWrite( $new_stock, RTFS_Webshop::claims( $product, $order_id ) ?? array() ) ), null, $scanned_at );
+					$extra['conflict'] = ScanLog::conflictText( $conflict );
+				}
 				$log->add( $scan_id, 'sell', $product_id, time(), $extra + array( 'order' => $order_id ) );
 				$log->prune( time() );
 				self::save_log( $log );
+				self::log_conflict( $product, $conflict );
 			}
 		} finally {
 			self::unlock( $lock );
@@ -129,12 +175,59 @@ final class RTFS_Sales {
 			 */
 			do_action( 'rtfs_after_sell', $product_id, (int) $new_stock, $order_id );
 		}
+		$live = class_exists( 'RTFS_Live', false );
+		if ( $live && $product && null === $facts ) {
+			$facts = RTFS_Live::facts( $product, $opts['discogs'] ?? DiscogsVerdict::none() ); // a sale already booked
+		}
 		return array(
 			'result'     => $decision['action'],
 			'stock'      => $product && $product->managing_stock() ? (int) $product->get_stock_quantity() : null,
 			'summary'    => $product ? RTFS_Products::summary( $product ) : null,
 			'order_mode' => self::order_mode(),
+			'conflict'   => $live ? RTFS_Live::conflict( $conflict ) : $conflict,
+			'live'       => null === $facts ? null : RTFS_Live::show( $facts ),
 		);
+	}
+
+	/**
+	 * The other sale of this copy (0.7.7), or null. For a record that was out
+	 * of stock already: whatever took its last copy.
+	 *
+	 * @param array      $decision SaleDecision::decide()
+	 * @param array|null $facts    RTFS_Live::facts()
+	 */
+	private static function conflict( array $decision, ?array $facts, ?int $scanned_at ): ?array {
+		if ( 'already_offline' === ( $decision['action'] ?? '' ) ) {
+			return empty( $facts['last_sale'] ) ? null : array(
+				'source'     => $facts['last_sale']['source'],
+				'kind'       => 'sold',
+				'order'      => $facts['last_sale']['order'],
+				'at'         => $facts['last_sale']['at'],
+				'after_scan' => $facts['last_sale']['after_scan'],
+				'acked'      => false,
+			);
+		}
+		$conflict = $decision['conflict'] ?? null;
+		if ( null !== $conflict ) {
+			$conflict['after_scan'] = SaleDecision::firstAtFair( $scanned_at, $conflict['at'] );
+		}
+		return $conflict;
+	}
+
+	/** One line in RecordToko's log (the block Conflicts on the Sync tab) for a sale that was booked all the same. */
+	private static function log_conflict( ?WC_Product $product, ?array $conflict ): void {
+		if ( null !== $conflict && null !== $product ) {
+			self::log_line( $product, 'sync-conflict', ConflictLog::booked( $conflict, (int) $product->get_meta( '_recordtoko_listing_id' ) ) );
+		}
+	}
+
+	private static function log_line( WC_Product $product, string $action, string $detail ): void {
+		if ( ! class_exists( 'RecordToko_WP_Change_Logger' ) ) {
+			return;
+		}
+		$sku     = (string) $product->get_sku();
+		$listing = (string) $product->get_meta( '_recordtoko_listing_id' );
+		( new RecordToko_WP_Change_Logger() )->log( '' !== $sku ? $sku : ( '' !== $listing ? 'RTK-' . $listing : '-' ), $action, $detail );
 	}
 
 	/**
@@ -142,7 +235,11 @@ final class RTFS_Sales {
 	 *         result: restore|nothing|not_found|busy; hint: raise_discogs_qty
 	 *         (raise the Discogs quantity by hand), order_closed (0.7.6: the
 	 *         shop already cancelled or refunded the sale's order, nothing
-	 *         was changed) or ''
+	 *         was changed), discogs_buyer (0.7.7: undone, but the copy is the
+	 *         Discogs buyer's and stays off sale), discogs_cancelled (0.7.7:
+	 *         a record that was not booked because its copy had gone to a
+	 *         Discogs buyer came back, and that Discogs sale no longer stands;
+	 *         the stock stays as it is, the seller puts it back on sale) or ''
 	 */
 	public static function undo( int $product_id, string $scan_id ): array {
 		$lock = self::lock();
@@ -158,7 +255,7 @@ final class RTFS_Sales {
 		}
 		$order_id = 0;
 		try {
-			$product  = RTFS_Products::get( $product_id );
+			$product  = self::fresh( $product_id );
 			$log      = self::load_log();
 			$sold     = $log->get( $scan_id );
 			$undo_key = 'undo:' . $scan_id;
@@ -180,6 +277,10 @@ final class RTFS_Sales {
 			);
 			if ( 'restore' === $decision['action'] ) {
 				$sale_order = self::scan_order( (int) $sold['order'], $scan_id );
+				// A copy sold here and on Discogs: when the order check came and found none
+				// left to take off, the one that comes back now is the Discogs buyer's (0.7.7).
+				$conflict = ScanLog::conflict( $sold );
+				$owed     = null !== $conflict && 'discogs' === $conflict['source'] && class_exists( 'RTFS_Discogs', false ) && RTFS_Discogs::found_none_left( $product, $conflict, (int) $sold['time'] );
 				// An earlier try of this undo died: whether it got as far as its stock
 				// write shows on the order (no longer keeping the stock lowered) or,
 				// in Fair mode, on the product (SCANS_META, written in the same save).
@@ -205,25 +306,51 @@ final class RTFS_Sales {
 						time(),
 						array(
 							'user'   => get_current_user_id(),
-							'target' => (int) $decision['new_stock'],
+							'target' => $owed ? (int) $stock : (int) $decision['new_stock'],
 						)
 					);
 					self::save_log( $log );
 					$order = self::order_for_scan( (int) $sold['order'], $scan_id );
 					if ( $order ) {
 						$order_id = (int) $order->get_id();
-						// Cancelling restores the stock through WooCommerce itself.
-						$order->update_status( 'cancelled', __( 'Fair sale undone.', 'recordtoko' ) );
+						self::cancel( $order, $owed );
 						$product = RTFS_Products::get( $product_id );
 					} else {
-						$product->set_stock_quantity( (int) $decision['new_stock'] );
+						if ( ! $owed ) {
+							$product->set_stock_quantity( (int) $decision['new_stock'] );
+						}
 						$product->update_meta_data( self::SCANS_META, self::with_scan( $product, $undo_key ) );
 						$product->save();
 					}
+					if ( $owed ) {
+						self::taken_by_discogs( $product_id );
+					}
+				}
+				if ( $owed && 'restore' === $decision['action'] ) {
+					$decision = array(
+						'action'    => 'nothing', // to the stock
+						'new_stock' => null,
+						'hint'      => 'discogs_buyer',
+					);
 				}
 				$log->add( $undo_key, 'undo', $product_id, time(), array( 'user' => get_current_user_id() ) );
 				$log->prune( time() );
 				self::save_log( $log );
+			} elseif ( $product && null !== $sold && null === $undo && 'already_offline' === $sold['action'] && (int) $sold['product'] === $product_id && 'discogs' === ( ScanLog::conflict( $sold )['source'] ?? '' ) ) {
+				// Not booked, the record left with the customer all the same, and came back:
+				// it is the Discogs buyer's again (0.7.7). Logged first: never taken back twice.
+				// Unless that Discogs sale no longer stands, as read just before the lock:
+				// then the copy is nobody's, and the seller is told to put it back on sale.
+				$log->add( $undo_key, 'undo', $product_id, time(), array( 'user' => get_current_user_id() ) );
+				$log->prune( time() );
+				self::save_log( $log );
+				$listing = (int) ( $sold['listing'] ?? 0 );
+				self::came_back( $product, $listing );
+				$decision = array(
+					'action'    => 'nothing', // to the stock
+					'new_stock' => null,
+					'hint'      => $listing > 0 && class_exists( 'RTFS_Discogs', false ) && ! RTFS_Discogs::sale_stands( $listing ) ? 'discogs_cancelled' : 'discogs_buyer',
+				);
 			}
 		} finally {
 			self::unlock( $lock );
@@ -250,6 +377,73 @@ final class RTFS_Sales {
 			'summary'    => $product ? RTFS_Products::summary( $product ) : null,
 			'order_mode' => self::order_mode(),
 		);
+	}
+
+	/** Cancels the order of a scan that is undone. WooCommerce puts its copy back in stock, unless $owed: it is somebody else's (0.7.7). */
+	private static function cancel( WC_Order $order, bool $owed ): void {
+		$keep = static function (): bool {
+			return false;
+		};
+		if ( $owed ) {
+			add_filter( 'woocommerce_can_restore_order_stock', $keep, PHP_INT_MAX );
+		}
+		try {
+			$order->update_status( 'cancelled', __( 'Fair sale undone.', 'recordtoko' ) );
+		} finally {
+			remove_filter( 'woocommerce_can_restore_order_stock', $keep, PHP_INT_MAX );
+		}
+	}
+
+	/**
+	 * A record that left with the customer here while its stock was 0
+	 * already (0.7.7). $for_discogs: the shop took its copy off for a Discogs
+	 * buyer, the sale the card showed. That is one shop sale Discogs does not
+	 * show, as a booked sale of it would be: the seller cancels that order,
+	 * and if Discogs then offers the listing for sale again, the stock stays
+	 * at 0. When the daily run has archived the link, the archived link is
+	 * marked as a sale in the shop since (as a stock change would mark it),
+	 * whatever took the last copy: a Discogs sale of more than two days back
+	 * no longer shows as one (RTFS_Webshop::last_sale()). A cancelled order
+	 * on that listing then does not link it back with its stock up on its
+	 * own, the seller is asked to look.
+	 */
+	private static function left_the_shop( WC_Product $product, bool $for_discogs ): void {
+		$product_id = (int) $product->get_id();
+		if ( (int) $product->get_meta( '_recordtoko_listing_id' ) > 0 ) {
+			if ( $for_discogs ) {
+				update_post_meta( $product_id, '_recordtoko_pending', max( 0, (int) get_post_meta( $product_id, '_recordtoko_pending', true ) ) + 1 );
+			}
+		} elseif ( is_callable( array( 'RecordToko_Order_Listener', 'mark_archived_touched' ) ) ) {
+			RecordToko_Order_Listener::mark_archived_touched( $product_id );
+		}
+	}
+
+	/**
+	 * The other way round from left_the_shop(): the record came back before
+	 * the seller cancelled that Discogs order. The shop sale it counted on
+	 * $listing is taken back, while the record is still linked to that
+	 * listing; on a link archived or made since there is nothing to take back.
+	 */
+	private static function came_back( WC_Product $product, int $listing ): void {
+		$product_id = (int) $product->get_id();
+		$pending    = (int) get_post_meta( $product_id, '_recordtoko_pending', true );
+		if ( $listing > 0 && (int) $product->get_meta( '_recordtoko_listing_id' ) === $listing && $pending > 0 ) {
+			update_post_meta( $product_id, '_recordtoko_pending', $pending - 1 );
+		}
+	}
+
+	/**
+	 * The copy a scan took went to the Discogs buyer after all (0.7.7):
+	 * RecordToko's counters say so too, as if the order check had found it.
+	 * The scan no longer stands as a shop sale Discogs has to hear about, so
+	 * a Discogs order that is cancelled brings the copy back.
+	 */
+	private static function taken_by_discogs( int $product_id ): void {
+		$pending = (int) get_post_meta( $product_id, '_recordtoko_pending', true );
+		if ( $pending > 0 ) {
+			update_post_meta( $product_id, '_recordtoko_pending', $pending - 1 );
+		}
+		update_post_meta( $product_id, '_recordtoko_took_since', (int) get_post_meta( $product_id, '_recordtoko_took_since', true ) + 1 );
 	}
 
 	public static function order_mode(): bool {
@@ -442,6 +636,22 @@ final class RTFS_Sales {
 		}
 	}
 
+	/**
+	 * The product as it is now, inside the lock (0.7.7). This request may
+	 * have read it before it waited for Discogs and for the lock, and
+	 * WordPress and WooCommerce would hand out that same stock again: a copy
+	 * that went meanwhile would be sold once more. The stock of a variation
+	 * can be its parent's.
+	 */
+	private static function fresh( int $product_id ): ?WC_Product {
+		clean_post_cache( $product_id );
+		$parent = (int) wp_get_post_parent_id( $product_id );
+		if ( $parent > 0 ) {
+			clean_post_cache( $parent );
+		}
+		return RTFS_Products::get( $product_id );
+	}
+
 	private static function load_log(): ScanLog {
 		wp_cache_delete( self::LOG_OPTION, 'options' ); // fresh copy inside the lock
 		$raw = get_option( self::LOG_OPTION, array() );
@@ -490,8 +700,8 @@ final class RTFS_Sales {
 	}
 }
 
-function rtfs_sell( int $product_id, string $scan_id, ?int $scanned_at = null ): array {
-	return RTFS_Sales::sell( $product_id, $scan_id, $scanned_at );
+function rtfs_sell( int $product_id, string $scan_id, ?int $scanned_at = null, array $opts = array() ): array {
+	return RTFS_Sales::sell( $product_id, $scan_id, $scanned_at, $opts );
 }
 
 function rtfs_undo( int $product_id, string $scan_id ): array {

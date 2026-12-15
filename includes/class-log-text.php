@@ -47,6 +47,91 @@ class RecordToko_Log_Text {
                 /* translators: %d: Discogs listing number */
                 __( 'sold in the shop and on Discogs (listing %d is Sold there too) — first paid wins; cancel one of the orders', 'recordtoko' ),
             ),
+            // Sold by scan and elsewhere too (0.7.7), see ConflictLog; and a check of the scan app that failed.
+            array(
+                'scan app: sold while Discogs listing %1$d is sold (order %2$s, %3$s UTC, not yet taken off in the shop) — first paid wins: take the record back and undo the scan, or cancel Discogs order %2$s (Item Unavailable)',
+                /* translators: 1: Discogs listing number, 2: Discogs order number, 3: date and time. "Item Unavailable" is the reason Discogs offers when a seller cancels an order; keep it in English. */
+                __( 'scan app: sold while Discogs listing %1$d is sold (order %2$s, %3$s UTC, not yet taken off in the shop) — first paid wins: take the record back and undo the scan, or cancel Discogs order %2$s (Item Unavailable)', 'recordtoko' ),
+            ),
+            array(
+                'scan app: sold while Discogs listing %1$d is sold (order %2$s, %3$s UTC, not yet taken off in the shop) (confirmed on the card) — cancel Discogs order %2$s (Item Unavailable)',
+                /* translators: 1: Discogs listing number, 2: Discogs order number, 3: date and time. "Item Unavailable" is the reason Discogs offers when a seller cancels an order; keep it in English. */
+                __( 'scan app: sold while Discogs listing %1$d is sold (order %2$s, %3$s UTC, not yet taken off in the shop) (confirmed on the card) — cancel Discogs order %2$s (Item Unavailable)', 'recordtoko' ),
+            ),
+            array(
+                'scan app: sold while Discogs listing %d is sold (not yet taken off in the shop) — first paid wins: take the record back and undo the scan, or cancel the Discogs order (Item Unavailable)',
+                /* translators: %d: Discogs listing number. "Item Unavailable" is the reason Discogs offers when a seller cancels an order; keep it in English. */
+                __( 'scan app: sold while Discogs listing %d is sold (not yet taken off in the shop) — first paid wins: take the record back and undo the scan, or cancel the Discogs order (Item Unavailable)', 'recordtoko' ),
+            ),
+            array(
+                'scan app: sold while Discogs listing %d is sold (not yet taken off in the shop) (confirmed on the card) — cancel the Discogs order (Item Unavailable)',
+                /* translators: %d: Discogs listing number. "Item Unavailable" is the reason Discogs offers when a seller cancels an order; keep it in English. */
+                __( 'scan app: sold while Discogs listing %d is sold (not yet taken off in the shop) (confirmed on the card) — cancel the Discogs order (Item Unavailable)', 'recordtoko' ),
+            ),
+            array(
+                'scan app: sold while webshop order %1$s holds this record (%2$s) — check that order and cancel or refund it',
+                /* translators: 1: webshop order number, 2: paid, being paid or unpaid */
+                __( 'scan app: sold while webshop order %1$s holds this record (%2$s) — check that order and cancel or refund it', 'recordtoko' ),
+            ),
+            array(
+                'scan app: sold while a webshop customer is paying for this record — check the webshop orders and cancel or refund that one',
+                __( 'scan app: sold while a webshop customer is paying for this record — check the webshop orders and cancel or refund that one', 'recordtoko' ),
+            ),
+            array(
+                'scan app: sale scanned %1$s UTC not booked: already sold (%2$s) — the record was handed over; cancel or refund the other sale',
+                /* translators: 1: date and time, 2: the other sale, for example "webshop order 1234, 2026-12-10 14:00 UTC" */
+                __( 'scan app: sale scanned %1$s UTC not booked: already sold (%2$s) — the record was handed over; cancel or refund the other sale', 'recordtoko' ),
+            ),
+            array(
+                'scan app: sale scanned %1$s UTC not booked: already sold by scan at %2$s UTC — count the copies of this record',
+                /* translators: 1 and 2: dates and times */
+                __( 'scan app: sale scanned %1$s UTC not booked: already sold by scan at %2$s UTC — count the copies of this record', 'recordtoko' ),
+            ),
+            array(
+                'scan app: sale scanned %s UTC not booked: the shop had none left — the record was handed over; check the stock and the orders',
+                /* translators: %s: date and time */
+                __( 'scan app: sale scanned %s UTC not booked: the shop had none left — the record was handed over; check the stock and the orders', 'recordtoko' ),
+            ),
+            array(
+                'webshop order %1$s, %2$s UTC',
+                /* translators: 1: order number, 2: date and time */
+                __( 'webshop order %1$s, %2$s UTC', 'recordtoko' ),
+            ),
+            array(
+                'Discogs order %1$s, %2$s UTC',
+                /* translators: 1: order number, 2: date and time */
+                __( 'Discogs order %1$s, %2$s UTC', 'recordtoko' ),
+            ),
+            array(
+                'Discogs, %s UTC',
+                /* translators: %s: date and time */
+                __( 'Discogs, %s UTC', 'recordtoko' ),
+            ),
+            array(
+                'paid',
+                /* translators: of a webshop order */
+                __( 'paid', 'recordtoko' ),
+            ),
+            array(
+                'being paid',
+                /* translators: of a webshop order */
+                __( 'being paid', 'recordtoko' ),
+            ),
+            array(
+                'unpaid',
+                /* translators: of a webshop order */
+                __( 'unpaid', 'recordtoko' ),
+            ),
+            array(
+                'scan app: the webshop orders could not be checked (%s)',
+                /* translators: %s: an error message */
+                __( 'scan app: the webshop orders could not be checked (%s)', 'recordtoko' ),
+            ),
+            array(
+                'scan app: the Discogs price could not be brought up to date (%s)',
+                /* translators: %s: an error message */
+                __( 'scan app: the Discogs price could not be brought up to date (%s)', 'recordtoko' ),
+            ),
             // Something to do by hand on Discogs.
             array(
                 'Discogs did not accept a quantity change for listing %d (still %d) — lower it to %d by hand',

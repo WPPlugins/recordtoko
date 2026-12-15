@@ -61,6 +61,9 @@ function recordtoko_uninstall_site() {
 		'recordtoko_reconcile_run',
 		'recordtoko_reconcile_lock',
 		'recordtoko_orders_lock',
+		'recordtoko_round_lock',
+		'recordtoko_fetch_now',
+		'recordtoko_format_fill_cursor',
 	);
 	foreach ( $options as $option ) {
 		delete_option( $option );
@@ -93,8 +96,9 @@ function recordtoko_uninstall_site() {
 	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", 'recordtoko\\_reconcile\\_part\\_%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- uninstall context, core options table.
 
 	// Other caches and counters (value and timeout rows): Discogs orders, price
-	// suggestions, release search, the Fair/Shop Scan brake.
-	foreach ( array( 'recordtoko\\_orders\\_cache', 'recordtoko\\_pricesug\\_%', 'recordtoko\\_search\\_%', 'rtfs\\_brake\\_%' ) as $pattern ) {
+	// suggestions, release search, the Fair/Shop Scan brake and its look at Discogs,
+	// the Import tab's count for "Fill the format" (both 0.7.7).
+	foreach ( array( 'recordtoko\\_orders\\_cache', 'recordtoko\\_orders\\_soon', 'recordtoko\\_pricesug\\_%', 'recordtoko\\_search\\_%', 'rtfs\\_brake\\_%', 'rtfs\\_dc\\_%', 'recordtoko\\_format\\_fill\\_count' ) as $pattern ) {
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s", '\\_transient\\_' . $pattern, '\\_transient\\_timeout\\_' . $pattern ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- uninstall context, core options table.
 	}
 

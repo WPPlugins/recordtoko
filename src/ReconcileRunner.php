@@ -81,7 +81,8 @@ namespace RecordToko;
  * That is invisible bookkeeping, so practice mode keeps it current too; a
  * run that hit the safety brake writes none (an inventory that looks wrong
  * is no source), and a Sold listing's price is left out: its link is
- * archived, and that removes the price.
+ * archived, and that removes the price. A listing read live in between
+ * gets the same treatment (0.7.7, followListingPrice()).
  *
  * Notes (0.7.1): the Notes line an import wrote into the description follows
  * the listing's notes on Discogs (NotesStore, NotesLine): only that line is
@@ -148,6 +149,12 @@ class ReconcileRunner {
     private ?array $knownFlags = null;
     /** The price rule when the shop price follows a changed Discogs price (0.7.6, opt-in); null: it does not. */
     private ?PriceEngine $priceFollow;
+    /** Follows a record to the listing Discogs split its copies to (0.7.7); null: a Sold listing is archived as before. */
+    private ?ListingSplitFollower $splits = null;
+    /** The Discogs user of the run in progress ('' outside a run). */
+    private string $user = '';
+    /** @var int[] remainder listings a record followed during this run: not new listings for the import */
+    private array $followed = array();
 
     public function __construct( DiscogsClient $client, ProductStore $store, ChangeLogger $log, bool $practice, bool $offlineMeansSoldOut = false, ?PriceEngine $priceFollow = null ) {
         $this->client              = $client;
@@ -156,6 +163,15 @@ class ReconcileRunner {
         $this->practice            = $practice;
         $this->offlineMeansSoldOut = $offlineMeansSoldOut;
         $this->priceFollow         = $priceFollow;
+    }
+
+    /**
+     * The daily run looks once more for the remainder of a split that the
+     * order check could not settle, before it archives the link of a Sold
+     * listing (0.7.7, see ListingSplitFollower::beforeDetach()).
+     */
+    public function setSplitFollower( ListingSplitFollower $splits ): void {
+        $this->splits = $splits;
     }
 
     /**
@@ -230,6 +246,7 @@ class ReconcileRunner {
             'leave'   => array_values( array_unique( array_map( 'intval', $leaveAlone ) ) ),
             'seen'    => array(),     // listing ids the inventory returned so far
             'flags'   => array(),     // RelinkFlagStore flags of this run so far
+            'followed' => array(),    // remainder listings followed so far (0.7.7)
             'parts'   => 0,           // parts kept so far (one per inventory page, see keepPart())
             'part'    => 0,           // the part the follow-up does next
             'budget'  => self::PORTION,
@@ -268,6 +285,8 @@ class ReconcileRunner {
         }
         $sum               = (array) $cursor['sum'];
         $this->flags       = (array) $cursor['flags'];
+        $this->user        = (string) $cursor['user'];
+        $this->followed    = array_map( 'intval', (array) ( $cursor['followed'] ?? array() ) );
         $this->knownFlags  = 'inventory' === $cursor['phase'] && $this->store instanceof RelinkFlagStore ? $this->store->relinkFlags() : null;
         $this->toFollowUp  = array();
         $this->newListings = array();
@@ -284,9 +303,11 @@ class ReconcileRunner {
             }
         } while ( ! $stop() );
         $this->keepPart( $cursor, $cursors );
-        $this->knownFlags = null;
-        $cursor['sum']    = $sum;
-        $cursor['flags']  = $this->flags;
+        $this->knownFlags   = null;
+        $cursor['sum']      = $sum;
+        $cursor['flags']    = $this->flags;
+        $cursor['followed'] = $this->followed;
+        $this->user         = '';
         $cursors->storeCursor( $cursor );
         return null;
     }
@@ -404,11 +425,17 @@ class ReconcileRunner {
     /** The end of the run: the new listings of every page for the import, the summary line, the place forgotten. */
     private function finish( array $cursor, ReconcileCursorStore $cursors, array $sum ): array {
         $this->newListings = array();
+        $followed          = array_flip( $this->followed );
         for ( $n = 0; $n < (int) $cursor['parts']; $n++ ) {
             foreach ( (array) ( $cursors->part( $n )['new'] ?? array() ) as $listing ) {
+                if ( isset( $followed[ (int) ( $listing['id'] ?? 0 ) ] ) ) {
+                    continue; // read before its record followed it: the record holds those copies
+                }
                 $this->newListings[] = $listing;
             }
         }
+        $this->user     = '';
+        $this->followed = array();
         $cursors->storeCursor( null );
         $this->log->log( '-', 'reconcile', $this->summaryLine( $sum ) );
         return $sum;
@@ -485,25 +512,7 @@ class ReconcileRunner {
     private function followUp( array $items, array &$sum, int &$budget ): void {
         foreach ( $items as $productId => $item ) {
             $productId = (int) $productId;
-            // Bookkeeping first, for every product in every run: two meta values, no product
-            // save, so it never waits for a portion (a sticker needs the Discogs price now).
-            $price  = $this->priceToStore( $productId, $item['price'] );
-            $follow = $this->shopPriceToFollow( $productId, $item['price'], null !== $price );
-            if ( null !== $follow && $budget <= 0 ) {
-                // Past the portion (a product save each): the Discogs price is not stored
-                // yet either, so the next run sees the change again and follows it then.
-                $sum['prices_left'] = (int) ( $sum['prices_left'] ?? 0 ) + 1;
-                $price              = null;
-                $follow             = null;
-            }
-            if ( null !== $price ) {
-                $this->store->storeDiscogsPrice( $productId, $price['price'], $price['currency'] );
-                $sum['prices']++;
-            }
-            if ( null !== $follow ) {
-                $budget--;
-                $this->followShopPrice( $productId, $item['sku'], $follow, $sum );
-            }
+            $this->followPrice( $productId, $item['sku'], $item['price'], $sum, $budget );
             if ( null !== ( $item['place'] ?? null ) && $this->store instanceof ListingPlaceStore ) {
                 $this->store->followListingPlace( $productId, $item['place']['location'], $item['place']['posted'] );
             }
@@ -529,6 +538,71 @@ class ReconcileRunner {
                 $this->followNotes( $productId, $item['sku'], $notes['old'], $notes['new'], $sum );
             }
         }
+    }
+
+    /**
+     * Keeps the Discogs price of one product current, and lets the shop price
+     * follow it where the seller opted in (see shopPriceToFollow()). The
+     * daily run and a listing read live (followListingPrice()) both do it here.
+     *
+     * Bookkeeping first, for every product in every run: two meta values, no
+     * product save, so it never waits for a portion (a sticker needs the
+     * Discogs price now).
+     *
+     * @param array{price:string,currency:string}|null $price the listing's Discogs price
+     */
+    private function followPrice( int $productId, string $sku, ?array $price, array &$sum, int &$budget ): void {
+        $store  = $this->priceToStore( $productId, $price );
+        $follow = $this->shopPriceToFollow( $productId, $price, null !== $store );
+        if ( null !== $follow && $budget <= 0 ) {
+            // Past the portion (a product save each): the Discogs price is not stored
+            // yet either, so the next run sees the change again and follows it then.
+            $sum['prices_left'] = (int) ( $sum['prices_left'] ?? 0 ) + 1;
+            return;
+        }
+        if ( null !== $store ) {
+            $this->store->storeDiscogsPrice( $productId, $store['price'], $store['currency'] );
+            $sum['prices']++;
+        }
+        if ( null !== $follow ) {
+            $budget--;
+            $this->followShopPrice( $productId, $sku, $follow, $sum );
+        }
+    }
+
+    /**
+     * The price of one listing that was just read on Discogs (0.7.7): the
+     * scan app's check, or a sticker about to be printed. It does what the
+     * daily run would do with that price, and nothing else: storing only the
+     * Discogs price would hide the change from the daily run, and the shop
+     * price would then never follow it. No request of its own; the caller
+     * has the listing.
+     *
+     * Only a listing For Sale, and only the product the daily run would act
+     * on for it: the record linked to this listing now.
+     *
+     * @return bool true when a price was stored or a shop price followed
+     */
+    public function followListingPrice( int $productId, int $listingId, array $listing ): bool {
+        $price = 'For Sale' === (string) ( $listing['status'] ?? '' ) ? DiscogsPrice::fromListing( $listing ) : null;
+        if ( null === $price || ( null === $this->priceToStore( $productId, $price ) && ! $this->followWaits( $productId ) ) ) {
+            return false; // nothing new, most of the time: no query
+        }
+        $sku      = 'RTK-' . $listingId;
+        $product  = $this->store->findBySku( $sku );
+        $linkedTo = (int) ( $product['listing_id'] ?? 0 );
+        if ( ! $this->owns( $product ) || (int) $product['id'] !== $productId || ( $linkedTo > 0 && $linkedTo !== $listingId ) ) {
+            return false;
+        }
+        $sum    = array( 'prices' => 0, 'shop_prices' => 0 );
+        $budget = 1;
+        $this->followPrice( $productId, $sku, $price, $sum, $budget );
+        return $sum['prices'] > 0 || $sum['shop_prices'] > 0;
+    }
+
+    /** Does a price change that practice mode saw wait for this product, with practice mode off now? */
+    private function followWaits( int $productId ): bool {
+        return ! $this->practice && null !== $this->priceFollow && $this->store instanceof ShopPriceStore && null !== $this->store->priceFollowFrom( $productId );
     }
 
     /**
@@ -750,6 +824,10 @@ class ReconcileRunner {
         // listing now: acting on the old one would zero it and archive the new link.
         $linkedTo = (int) ( $product['listing_id'] ?? 0 );
         if ( $linkedTo > 0 && $linkedTo !== $listingId ) {
+            if ( 'For Sale' === $status && $this->store instanceof ListingSplitStore && $this->store->followedOnFrom( (int) $product['id'], $listingId ) ) {
+                $this->splitBackForSale( $sku, $listingId, (int) $product['id'], $linkedTo, $sum );
+                return;
+            }
             $sum['unknown']++;
             return;
         }
@@ -779,6 +857,20 @@ class ReconcileRunner {
         }
 
         if ( 'Sold' === $status ) {
+            // A split of this listing the order check could not settle (0.7.7): the copies
+            // left are on another listing, and the record follows that one instead.
+            $rest = null !== $this->splits ? $this->splits->beforeDetach( $listingId, $listing, $this->user ) : null;
+            if ( is_int( $rest ) ) {
+                $this->followed[] = $rest;
+                unset( $this->toFollowUp[ $productId ] );
+                return;
+            }
+            if ( ListingSplitFollower::LATER === $rest ) {
+                // Sold after the last order check, its copies moved to another listing:
+                // the order check books the sale and follows the record there.
+                unset( $this->toFollowUp[ $productId ] );
+                return;
+            }
             if ( $this->keepsOwnCopies( $product, $lastQty, $stock ) ) {
                 $this->soldWithOwnCopies( $sku, $productId, $listingId, $stock, $salesSince, $sum );
                 return;
@@ -803,6 +895,12 @@ class ReconcileRunner {
             }
             list( $newPending, $late, $absorbed ) = $this->settled( $product, $pending, $lastQty, $qty, $salesSince );
             $target = max( 0, $qty - $newPending );
+            if ( 0 === $target && $stock < 0 ) {
+                // Sold once more than there were copies in the shop (by scan, while a webshop
+                // customer was paying; 0.7.7). Sold out either way, and at 0 the seller cancelling
+                // one of those sales would put a record that is gone back in stock.
+                $target = $stock;
+            }
             if ( $target > $stock && $this->confirmRaises && ! $this->mayNotRaise( $product, $stock, $target ) ) {
                 $this->confirmRaise( $sku, $listingId, $qty, $stock, $target, $sum );
                 return;
@@ -1529,6 +1627,25 @@ class ReconcileRunner {
      * its open shop sales, so whether the copy is still there is unknown:
      * always flagged.
      */
+    /**
+     * A listing the record followed on from after Discogs split it is for
+     * sale again (0.7.7): the order of that sale was cancelled, and Discogs
+     * put the sold copy back on its old listing while the others stay on the
+     * remainder the record follows. One record, two listings: not linked or
+     * imported automatically — flagged on the Sync tab and logged once.
+     */
+    private function splitBackForSale( string $sku, int $listingId, int $productId, int $linkedTo, array &$sum ): void {
+        $why = sprintf( 'its other copies moved to listing %d when Discogs split it at a sale, and the record follows that one', $linkedTo );
+        $this->flags[ $listingId ] = array( 'products' => array( $productId ), 'why' => $why );
+        if ( $why !== ( $this->knownFlags[ $listingId ]['why'] ?? null ) ) {
+            $this->log->log( $sku, 'reconcile-attention', sprintf(
+                'listing %d is for sale on Discogs again (a cancelled order?), but %s — the copy is offered on Discogs only: raise the quantity of listing %d by one and remove listing %d, or sell it there',
+                $listingId, $why, $linkedTo, $listingId
+            ) );
+        }
+        $sum['attention']++;
+    }
+
     private function relinkCancelledSale( string $sku, int $listingId, int $qty, array &$sum ): ?string {
         if ( ! $this->store instanceof ListingRelinkStore ) {
             return null;

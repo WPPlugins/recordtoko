@@ -13,6 +13,8 @@ class RecordToko_Sync_Scheduler {
     const SNAPSHOT_HOOK  = 'recordtoko_snapshot';
     /** One listing checked right away: a record restored from the trash (0.7.6). */
     const CHECK_HOOK     = 'recordtoko_check_listing';
+    /** The new Discogs orders brought in right away: the scan app saw a sale the shop has not taken off yet (0.7.7). */
+    const ORDERS_SOON_HOOK = 'recordtoko_orders_soon';
     const GROUP          = 'recordtoko';
     /**
      * Seconds of work in one portion of the daily reconciliation (0.7.6): as
@@ -39,6 +41,15 @@ class RecordToko_Sync_Scheduler {
      * two 5-minute polls at most.
      */
     const ORDERS_LOCK_TTL = 600;
+    /** One round at a time (0.7.7): an order check, or "Fetch now" in the app; see claim_round(). */
+    const ROUND_LOCK = 'recordtoko_round_lock';
+    /**
+     * Seconds after which that lock counts as left behind by a round that
+     * died: less than the 5 minutes to the next order check, which is then
+     * never skipped for it. A round still going on after that is kept apart
+     * from the next one by the orders' and the import's own locks, as before.
+     */
+    const ROUND_LOCK_TTL = 240;
 
     /** @var string this request's reconcile lock, '' when it holds none */
     private static $lock_token = '';
@@ -51,6 +62,7 @@ class RecordToko_Sync_Scheduler {
         add_action( self::RECONCILE_HOOK, array( __CLASS__, 'run_reconcile' ) );
         add_action( self::RECONCILE_MORE_HOOK, array( __CLASS__, 'run_reconcile_more' ) );
         add_action( self::CHECK_HOOK, array( __CLASS__, 'run_listing_check' ) );
+        add_action( self::ORDERS_SOON_HOOK, array( __CLASS__, 'run_orders_soon' ) );
         add_action( 'untrashed_post', array( __CLASS__, 'on_product_restored' ) );
         add_action( 'init', array( __CLASS__, 'ensure_scheduled' ) );
     }
@@ -201,6 +213,60 @@ class RecordToko_Sync_Scheduler {
         }
     }
 
+    /**
+     * Queues one order check in the background (0.7.7): the scan app saw that
+     * a record sold on Discogs while the shop still holds the copy, and the
+     * next poll can be minutes away. Once a minute at most, however often the
+     * record is scanned, and only where the poll itself would take the sale
+     * off. Nothing is read here: whoever scans does not wait for it.
+     *
+     * @return bool true when a check was queued
+     */
+    public static function orders_soon(): bool {
+        $s = self::sync_settings();
+        if ( '1' !== $s['enabled_pull'] || '1' === $s['practice_pull'] || '' === (string) get_option( 'recordtoko_token', '' ) || array() !== self::account_change() ) {
+            return false;
+        }
+        if ( ! function_exists( 'as_enqueue_async_action' ) || false !== get_transient( 'recordtoko_orders_soon' ) ) {
+            return false;
+        }
+        /**
+         * Filters whether the scan app may have the Discogs orders checked between two polls (0.7.7).
+         *
+         * @param bool $soon
+         */
+        if ( ! apply_filters( 'rtfs_orders_soon', true ) || as_has_scheduled_action( self::ORDERS_SOON_HOOK, array(), self::GROUP ) ) {
+            return false;
+        }
+        set_transient( 'recordtoko_orders_soon', 1, MINUTE_IN_SECONDS );
+        return 0 !== (int) as_enqueue_async_action( self::ORDERS_SOON_HOOK, array(), self::GROUP );
+    }
+
+    /**
+     * The order check orders_soon() queued: the new Discogs orders and their
+     * sales, nothing else a poll does. Its lock (apply_new_orders()) keeps it
+     * from running beside a poll.
+     */
+    public static function run_orders_soon(): void {
+        $s = self::sync_settings();
+        $c = recordtoko_container();
+        if ( '1' !== $s['enabled_pull'] || '1' === $s['practice_pull'] || '' !== self::account_pending( $c ) ) {
+            return;
+        }
+        RecordToko_Order_Listener::$suppress = true; // our own stock writes must not echo back to Discogs
+        try {
+            self::discogs_username( $c );
+            if ( '' === self::account_pending( $c ) && null !== self::apply_new_orders( $c ) ) {
+                self::token_state( $c )->reached();
+            }
+        } catch ( \Throwable $e ) {
+            self::note_refusal( $c, $e );
+            $c['logger']->log( '-', 'sync-error', 'Order poll failed: ' . $e->getMessage() );
+        } finally {
+            RecordToko_Order_Listener::$suppress = false;
+        }
+    }
+
     public static function unschedule(): void {
         if ( ! function_exists( 'as_unschedule_all_actions' ) ) {
             return;
@@ -221,24 +287,54 @@ class RecordToko_Sync_Scheduler {
     }
 
     /**
-     * One poll round: fetch new Discogs orders, apply stock changes. With the
-     * automatic import on, then the quick check for new Discogs listings
-     * (0.6.2) — after the orders, so a record sold on Discogs a moment ago is
-     * settled first, and in its own error handling, so a failure there never
-     * reads as a failed order poll.
-     *
-     * Whose orders they are is settled first (0.7.6): a token that is not
-     * looked up yet is, and while a token of another Discogs account waits
-     * for the seller, nothing is read (the admin notice says so).
+     * The order check, every few minutes: a round(), with the new Discogs
+     * listings when the automatic import is on. Skipped while "Fetch now" is
+     * doing the same right now (0.7.7).
      */
     public static function run_poll(): void {
         $s = self::sync_settings();
         if ( '1' !== $s['enabled_pull'] ) {
             return;
         }
+        $token = self::claim_round();
+        if ( '' === $token ) {
+            return;
+        }
+        try {
+            self::round( '1' === $s['auto_import'] );
+        } finally {
+            self::release_round( $token );
+        }
+    }
+
+    /**
+     * One poll round: fetch new Discogs orders, apply stock changes. With
+     * $import, then the quick check for new Discogs listings (0.6.2) — after
+     * the orders, so a record sold on Discogs a moment ago is settled first,
+     * and in its own error handling, so a failure there never reads as a
+     * failed order poll.
+     *
+     * Whose orders they are is settled first (0.7.6): a token that is not
+     * looked up yet is, and while a token of another Discogs account waits
+     * for the seller, nothing is read (the admin notice says so).
+     *
+     * Only with the round's lock (claim_round()): the order check, and "Fetch
+     * now" in the scan app (0.7.7, RecordToko_Fetch_Now).
+     *
+     * @param bool          $import also add new Discogs listings
+     * @param callable|null $stop   when to begin no other new record (see RecordToko_Auto_Import::run_quick())
+     * @return array what came of it (0.7.7), with $import that of run_quick(): result 'done' and the
+     *               counts, or 'pull_off', 'account', 'busy' (another check is reading the orders),
+     *               'refused', 'rate', 'error' or 'failed' (DiscogsFailure::code())
+     */
+    public static function round( bool $import, ?callable $stop = null ): array {
+        $s = self::sync_settings();
+        if ( '1' !== $s['enabled_pull'] ) {
+            return array( 'result' => 'pull_off' );
+        }
         $c = recordtoko_container();
         if ( '' !== self::account_pending( $c ) ) {
-            return;
+            return array( 'result' => 'account' );
         }
         RecordToko_Order_Listener::$suppress = true; // our own stock writes must not echo back to Discogs
         try {
@@ -247,16 +343,16 @@ class RecordToko_Sync_Scheduler {
                 // shows the Discogs user from the first order check on.
                 $username = self::discogs_username( $c );
                 if ( '' !== self::account_pending( $c ) ) {
-                    return;
+                    return array( 'result' => 'account' );
                 }
                 if ( null === self::apply_new_orders( $c ) ) {
-                    return; // another check is reading the orders right now: the next poll carries on
+                    return array( 'result' => 'busy' ); // another check is reading the orders right now: the next poll carries on
                 }
                 self::token_state( $c )->reached();
             } catch ( \Throwable $e ) {
                 self::note_refusal( $c, $e );
                 $c['logger']->log( '-', 'sync-error', 'Order poll failed: ' . $e->getMessage() );
-                return; // Discogs is not answering: the quick check waits for the next poll
+                return array( 'result' => \RecordToko\DiscogsFailure::code( $e ) ); // Discogs is not answering: the quick check waits for the next poll
             }
             try {
                 // Before the quick check for new listings: a sold listing back for sale
@@ -265,12 +361,23 @@ class RecordToko_Sync_Scheduler {
             } catch ( \Throwable $e ) {
                 $c['logger']->log( '-', 'sync-error', 'Check of cancelled Discogs orders failed: ' . $e->getMessage() . ' — tried again with the next poll' );
             }
-            if ( '1' === $s['auto_import'] ) {
-                RecordToko_Auto_Import::run_quick( $c, '1' === $s['practice_pull'], $username );
+            if ( ! $import ) {
+                return array( 'result' => 'done' );
             }
+            return (array) RecordToko_Auto_Import::run_quick( $c, '1' === $s['practice_pull'], $username, $stop );
         } finally {
             RecordToko_Order_Listener::$suppress = false;
         }
+    }
+
+    /** Takes the lock of a round (0.7.7): '' while an order check or "Fetch now" is going on, else what release_round() needs. */
+    public static function claim_round(): string {
+        return self::claim( self::ROUND_LOCK, self::ROUND_LOCK_TTL );
+    }
+
+    /** Lets go of the round's lock, if it is still ours. */
+    public static function release_round( string $token ): void {
+        self::release( self::ROUND_LOCK, $token );
     }
 
     /**
@@ -294,19 +401,79 @@ class RecordToko_Sync_Scheduler {
         }
         try {
             $failed = array();
+            // Discogs moves the copies left of a sold listing to a new one (0.7.7): sales whose
+            // remainder was not found yet are looked at again first, and each order's are
+            // followed right after its sales, so a next order on the new listing finds the record;
+            // a sale that may be on a remainder not followed yet waits for the next check.
+            $splits   = $c['splits'] ?? null;
+            $username = null !== $splits ? self::known_username( $c ) : '';
+            if ( null !== $splits ) {
+                $splits->retry( $username );
+            }
+            $read_at = time();
             $c['poller']->run(
-                static function ( array $events ) use ( $c, &$failed ): array {
-                    $not = (array) ( $c['sync_engine']->applyAll( $events )['failed'] ?? array() );
+                static function ( array $events ) use ( $c, &$failed, $splits, $username ): array {
+                    $not = array();
+                    // With a split follower, one listing of the order at a time (Fable 0.7.7): a
+                    // copy of the remainder in the same order, or on a listing no product knows
+                    // yet, finds the record the listing before it moved to.
+                    foreach ( null !== $splits ? self::by_listing( $events ) : array( $events ) as $group ) {
+                        if ( null !== $splits && $splits->holds( $group ) ) {
+                            // On a listing no product knows, of a release whose split waits: may be
+                            // the remainder sold in its turn. Tried again with the next check, once
+                            // the record followed it (0.7.7). Marked as held: Discogs may not answer
+                            // the follower for a while, and the poller gives a sale that failed up
+                            // after a few tries — this one was not tried. The follower ends the hold,
+                            // a day at most.
+                            $not = array_merge( $not, array_map( static function ( array $event ): array {
+                                return $event + array( 'held' => true );
+                            }, $group ) );
+                            continue;
+                        }
+                        $no  = (array) ( $c['sync_engine']->applyAll( $group )['failed'] ?? array() );
+                        $not = array_merge( $not, $no );
+                        if ( null !== $splits ) {
+                            // Only the sales applied: one that failed is tried again first, then followed.
+                            $done = array_values( array_filter( $group, static function ( $event ) use ( $no ): bool {
+                                return ! in_array( $event, $no, true );
+                            } ) );
+                            if ( array() !== $done ) {
+                                $splits->afterOrder( $done, $username );
+                            }
+                        }
+                    }
                     foreach ( $not as $event ) {
                         $failed[ (int) ( $event['listing_id'] ?? 0 ) ] = true;
                     }
                     return $not;
                 }
             );
+            // Every order placed before this moment has been seen (0.7.7): the import leaves a
+            // listing posted after it, which may hold the copies left of a sale not seen yet.
+            $c['sync_state']->set( 'orders_read_at', (string) $read_at );
             return array_keys( $failed );
         } finally {
             self::release( self::ORDERS_LOCK, $token );
         }
+    }
+
+    /**
+     * The events of one order per listing, in the order the listings first
+     * appear: two copies of one listing stay together.
+     *
+     * @return array<int,array<int,array>>
+     */
+    private static function by_listing( array $events ): array {
+        $groups = array();
+        foreach ( $events as $event ) {
+            $groups[ (int) ( $event['listing_id'] ?? 0 ) ][] = $event;
+        }
+        return array_values( $groups );
+    }
+
+    /** The Discogs username of the stored token as already looked up; '' when not known yet (no request). */
+    private static function known_username( array $c ): string {
+        return self::token_state( $c )->username( \RecordToko\TokenState::tag( (string) get_option( 'recordtoko_token', '' ) ) );
     }
 
     /**

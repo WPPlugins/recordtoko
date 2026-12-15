@@ -56,8 +56,11 @@ class OrderPoller {
      *        orders for the next check. The events it could not apply wait in
      *        the poll state and go to it again first thing at the next checks,
      *        MAX_TRIES attempts in all; then they are given up with a log line.
-     *        null: the events are only returned, for the caller to apply.
-     * @return array<int,array{order_id:string,listing_id:int,status:string,created:string}>
+     *        An event returned with 'held' => true was not tried at all (0.7.7:
+     *        its listing may be the remainder of a split that still waits): it
+     *        waits along without an attempt counted, until the caller stops
+     *        holding it. null: the events are only returned, for the caller to apply.
+     * @return array<int,array{order_id:string,listing_id:int,status:string,created:string,release_id:int}>
      *         the events of the new orders, oldest first (retries not included)
      */
     public function run( ?callable $apply = null ): array {
@@ -101,6 +104,8 @@ class OrderPoller {
                     'listing_id' => $listingId,
                     'status'     => $status,
                     'created'    => $created,
+                    // The release of the copy sold (0.7.7): its remainder listing is found by it.
+                    'release_id' => (int) ( $item['release']['id'] ?? 0 ),
                 );
             }
 
@@ -151,7 +156,8 @@ class OrderPoller {
 
     /**
      * Counts one more attempt on each failed event; an event that has had
-     * MAX_TRIES is given up with a log line instead of kept.
+     * MAX_TRIES is given up with a log line instead of kept. An event that
+     * was held back (0.7.7) had no attempt: kept as it is.
      *
      * @return array<int,array> the events to try again
      */
@@ -159,6 +165,11 @@ class OrderPoller {
         $keep = array();
         foreach ( $failed as $event ) {
             if ( ! is_array( $event ) ) {
+                continue;
+            }
+            if ( ! empty( $event['held'] ) ) {
+                unset( $event['held'] ); // asked anew with the next check
+                $keep[] = $event;
                 continue;
             }
             $event['tries'] = (int) ( $event['tries'] ?? 0 ) + 1;

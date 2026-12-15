@@ -9,6 +9,11 @@
  * emptied on purpose: never by itself after a print, a paper jam must not
  * lose it.
  *
+ * Print order (0.7.7): the list shows the record added last on top, the
+ * printer takes the oldest first, so the sticker of the record added last
+ * comes out last and lies on top of the pile (printOrder()). Records ticked
+ * one by one print in the order they were ticked.
+ *
  * Print job: one numbered line per sticker (copies of a record next to each
  * other), sent to the printer as one PDF per portion of at most 200, one
  * page per sticker (RTFS_Rest::pdf_rows() with repeats). done is the last
@@ -21,7 +26,7 @@ export const MAX_PER_PDF = 200;
 /** At most this many stickers for one record. */
 export const MAX_COUNT = 99;
 
-const SNAP_FIELDS = ['id', 'code', 'artist', 'title', 'name', 'catno', 'formats', 'grade', 'location', 'stock', 'manage_stock', 'image', 'shop_price', 'discogs_price', 'sticker_price_from', 'sticker_printed'];
+const SNAP_FIELDS = ['id', 'code', 'artist', 'title', 'name', 'catno', 'label', 'formats', 'grade', 'location', 'stock', 'manage_stock', 'image', 'shop_price', 'discogs_price', 'sticker_price_from', 'sticker_printed'];
 
 /** The localStorage key for one shop: two shops used on one phone never mix. */
 export function storageKey(kind, site) {
@@ -60,6 +65,17 @@ export function inQueue(queue, id) {
 export function addToQueue(queue, snap, count = 1) {
   if (!snap || !positiveId(snap.id) || inQueue(queue, snap.id)) return queue;
   return [...queue, { id: snap.id, count: clampCount(count, 1), snap }];
+}
+
+/** Records in the order their stickers print, the oldest first: by when they were listed, then by id (0.7.7). */
+export function printOrder(items) {
+  const at = (s) => Date.parse(s.listed || '') || 0;
+  return [...items].sort((a, b) => at(a) - at(b) || a.id - b.id);
+}
+
+/** Several records at once ("Select all"), oldest first, at the end of the queue; one that is in already keeps its place. */
+export function addAllToQueue(queue, items) {
+  return printOrder(items).reduce((q, s) => addToQueue(q, snapshot(s)), queue);
 }
 
 export function removeFromQueue(queue, id) {
@@ -213,7 +229,7 @@ export function sinceStart(preset, now = Date.now()) {
  */
 export function afterLoadFailure(list) {
   if (!list.since) return list;
-  return { ...list, items: [], total: 0, page: 0 };
+  return { ...list, items: [], total: 0, page: 0, next: null };
 }
 
 /**
@@ -263,7 +279,17 @@ export function nextPage(list, perPage = 100) {
 /** The list with page `page` of the server's answer added; a record already in it is not added twice. */
 export function addPage(list, page, body) {
   const have = new Set(list.items.map((s) => s.id));
-  return { ...list, page, items: [...list.items, ...body.items.filter((s) => !have.has(s.id))], total: body.total, dropped: 0 };
+  const next = Number.isInteger(body.next) ? body.next : null;
+  return { ...list, page, items: [...list.items, ...body.items.filter((s) => !have.has(s.id))], total: body.total, dropped: 0, next };
+}
+
+/**
+ * Whether the list goes on. The server names the record to go on after
+ * (next, 0 after the last one; 0.7.7): counting alone would go wrong when a
+ * new record came in on top since the first page.
+ */
+export function hasMore(list) {
+  return Number.isInteger(list.next) ? list.next > 0 : list.items.length < list.total;
 }
 
 const pad = (n) => String(n).padStart(2, '0');

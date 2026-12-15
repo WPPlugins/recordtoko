@@ -72,6 +72,9 @@ final class RTFS_Strings {
 			'resNothing'      => __( 'Nothing to undo', 'recordtoko' ),
 			'raiseDiscogs'    => __( 'Raise the quantity on Discogs yourself (RecordToko never raises it).', 'recordtoko' ),
 			'orderClosed'     => __( 'The order of this sale was already cancelled or refunded in WooCommerce, so the stock was left as it is. Check it in the shop.', 'recordtoko' ),
+			'undoneKept'      => __( 'Sale undone, the record stays off sale', 'recordtoko' ),
+			'discogsBuyers'   => __( 'It was sold on Discogs too, so this copy is for the buyer there.', 'recordtoko' ),
+			'discogsCancelled' => __( 'Its Discogs order was cancelled since, so nobody is waiting for this copy: put it back on sale yourself, in the shop and on Discogs.', 'recordtoko' ),
 
 			// Today screen.
 			'todayEmpty'      => __( 'No scans today.', 'recordtoko' ),
@@ -86,6 +89,7 @@ final class RTFS_Strings {
 			'undoSaleAsk'     => __( 'Put %d record(s) of this customer back on sale?', 'recordtoko' ),
 			'undo'            => __( 'Undo', 'recordtoko' ),
 			'undoAsk'         => __( 'Put this record back on sale?', 'recordtoko' ),
+			'undoBackAsk'     => __( 'Did the customer bring it back? Then it is for the buyer on Discogs.', 'recordtoko' ),
 			'stPending'       => __( 'waiting for connection', 'recordtoko' ),
 			'stSold'          => __( 'processed', 'recordtoko' ),
 			'stNotSold'       => __( 'not sold', 'recordtoko' ),
@@ -167,7 +171,7 @@ final class RTFS_Strings {
 			'sinceToday'      => __( 'Today', 'recordtoko' ),
 			'sinceAt'         => __( 'From…', 'recordtoko' ),
 			/* translators: %s: a time ("14:00"), or a date and time */
-			'sinceFrom'       => __( 'Since %s, oldest first.', 'recordtoko' ),
+			'sinceFrom'       => __( 'Since %s: newest on top, printed oldest first.', 'recordtoko' ),
 			'sinceNote'       => __( 'With automatic import on, new Discogs listings reach the shop within about 5 minutes: the last few may not be here yet.', 'recordtoko' ),
 			/* translators: %s: when the record was put on Discogs, a time ("14:03") or a date and time */
 			'listedAt'        => __( 'listed %s', 'recordtoko' ),
@@ -235,6 +239,148 @@ final class RTFS_Strings {
 			/* translators: 1: stickers of the last print job that came out right, 2: all its stickers */
 			'jobReplaceAsk'   => __( 'The last print job is not finished (%1$d of %2$d printed fine). Start a new one?', 'recordtoko' ),
 			'error'           => __( 'Something went wrong.', 'recordtoko' ),
+
+			// Stickers: "Fetch now" (0.7.7).
+			/* translators: a button: gets the records you just put on Discogs into the shop right now */
+			'fetchNow'        => __( 'Fetch now', 'recordtoko' ),
+			'fetching'        => __( 'Fetching…', 'recordtoko' ),
+			/* translators: %d: number of records */
+			'fetchedOne'      => _n( '%d new record fetched', '%d new records fetched', 1, 'recordtoko' ),
+			/* translators: %d: number of records */
+			'fetchedMany'     => _n( '%d new record fetched', '%d new records fetched', 2, 'recordtoko' ),
+			'fetchNone'       => __( 'No new records', 'recordtoko' ),
+			/* translators: %d: number of records still on Discogs only */
+			'fetchMore'       => __( '%d still to come: fetch again.', 'recordtoko' ),
+			/* translators: %d: number of records. "Sync tab" is RecordToko's own tab: use the same name as there. */
+			'fetchFailed'     => __( '%d did not work: the log on the Sync tab says why.', 'recordtoko' ),
+			'fetchTooNew'     => __( 'What you just put on Discogs follows in 2 minutes: fetch again then.', 'recordtoko' ),
+			'fetchSettling'   => __( 'A record that just sold on Discogs waits until that sale is settled.', 'recordtoko' ),
+			'fetchError'      => __( 'Discogs is not answering. Try again later.', 'recordtoko' ),
+			'fetchRate'       => __( 'Discogs asks us to slow down. Try again in a few minutes.', 'recordtoko' ),
+			'fetchBusy'       => __( 'The shop is already checking Discogs. Try again in a moment.', 'recordtoko' ),
+			/* translators: %d: number of seconds */
+			'fetchSoon'       => __( 'You can fetch again in %d seconds.', 'recordtoko' ),
+			'fetchSlow'       => __( 'This takes longer than usual. Look again in a few minutes.', 'recordtoko' ),
+			/* translators: "Settings tab" is RecordToko's own tab: use the same name as there. */
+			'fetchRefused'    => __( "Discogs refuses the access token: see RecordToko's Settings tab.", 'recordtoko' ),
+			/* translators: "Settings tab" is RecordToko's own tab: use the same name as there. */
+			'fetchNoToken'    => __( "No Discogs access token yet: add one on RecordToko's Settings tab.", 'recordtoko' ),
+			/* translators: the name of the setting and "Sync tab" are RecordToko's own: use the same names as there. */
+			'fetchPullOff'    => __( "'Follow Discogs sales in the shop' is off: switch it on in RecordToko (Sync tab) first.", 'recordtoko' ),
+			/* translators: "Sync tab" is RecordToko's own tab: use the same name as there. */
+			'fetchAccount'    => __( "The Discogs token belongs to another account: decide on RecordToko's Sync tab first.", 'recordtoko' ),
+			'fetchPractice'   => __( 'Practice mode for shop stock is on: no records are added to the shop.', 'recordtoko' ),
+			/* translators: "Import tab" is RecordToko's own tab: use the same name as there. */
+			'fetchNoImport'   => __( "Do one import on RecordToko's Import tab first.", 'recordtoko' ),
+			'fetchImportRunning' => __( 'An import is running. Try again when it is done.', 'recordtoko' ),
+			/* translators: "Sync tab" is RecordToko's own tab: use the same name as there. */
+			'fetchBrake'      => __( "The last reconciliation hit the safety brake: look at RecordToko's Sync tab first.", 'recordtoko' ),
+
+			// The live check (0.7.7): on the card.
+			'chkChecking'     => __( 'Checking Discogs and the webshop…', 'recordtoko' ),
+			'chkOk'           => __( 'Still for sale on Discogs and in the webshop', 'recordtoko' ),
+			'chkOkShop'       => __( 'Still for sale in the webshop', 'recordtoko' ),
+			/* translators: 1: time of day, 2: Discogs order number */
+			'chkSoldAt'       => __( 'Sold on Discogs at %1$s (order %2$s) — do not hand it over yet', 'recordtoko' ),
+			/* translators: %s: time of day */
+			'chkSoldTime'     => __( 'Sold on Discogs at %s — do not hand it over yet', 'recordtoko' ),
+			'chkSold'         => __( 'Sold on Discogs — do not hand it over yet', 'recordtoko' ),
+			'chkSoldSub'      => __( 'The shop has not caught up yet: it reads new Discogs orders every few minutes.', 'recordtoko' ),
+			'chkNoAutoBook'   => __( 'The shop does not take Discogs sales off by itself.', 'recordtoko' ),
+			/* translators: %d: copies left to sell */
+			'chkSplit'        => __( 'A copy was just sold on Discogs: keep one aside for that order. %d left to sell.', 'recordtoko' ),
+			'chkSoldBooked'   => __( 'Sold on Discogs, already taken off here.', 'recordtoko' ),
+			'chkSplitWaiting' => __( 'One copy sold on Discogs, already taken off here; the other copies are on a new Discogs listing that RecordToko is linking.', 'recordtoko' ),
+			'chkSoldNotFound' => __( 'Sold on Discogs (no recent order found) — check the stock before you hand it over.', 'recordtoko' ),
+			/* translators: 1: copies for sale on Discogs, 2: copies in stock in the shop */
+			'chkFewer'        => __( 'On Discogs %1$d, in the shop %2$d', 'recordtoko' ),
+			/* translators: %s: the status on Discogs, for example "Draft" */
+			'chkOffline'      => __( 'Offline on Discogs (%s) — not sold there', 'recordtoko' ),
+			/* translators: %s: the status on Discogs, for example "Draft" */
+			'chkOfflineSoldOut' => __( 'Offline on Discogs (%s); your setting counts that as sold out — the daily check takes it out of the shop', 'recordtoko' ),
+			/* translators: %s: the status on Discogs, for example "Suspended" */
+			'chkBlocked'      => __( 'Not buyable on Discogs (%s)', 'recordtoko' ),
+			'chkGone'         => __( 'No longer on Discogs — it may have sold elsewhere; check before you hand it over', 'recordtoko' ),
+			/* translators: %s: the reason between brackets, for example "(no answer)" */
+			'chkUnchecked'    => __( 'Discogs could not be checked %s. You can still sell; it is checked again when you tap Sold.', 'recordtoko' ),
+			/* translators: why Discogs could not be checked */
+			'whyNoConnection' => __( '(no connection)', 'recordtoko' ),
+			/* translators: why Discogs could not be checked */
+			'whyNoAnswer'     => __( '(no answer)', 'recordtoko' ),
+			/* translators: why Discogs could not be checked */
+			'whyBusy'         => __( '(busy, try again in a minute)', 'recordtoko' ),
+			/* translators: why Discogs could not be checked */
+			'whyToken'        => __( '(token refused, see Settings)', 'recordtoko' ),
+			/* translators: why Discogs could not be checked */
+			'whyPaused'       => __( '(RecordToko is paused)', 'recordtoko' ),
+			/* translators: why Discogs could not be checked */
+			'whyNoToken'      => __( '(no token)', 'recordtoko' ),
+			/* translators: why Discogs could not be checked */
+			'whyOff'          => __( '(switched off)', 'recordtoko' ),
+			'chkPaying'       => __( 'A webshop customer is paying for this right now', 'recordtoko' ),
+			'chkPaid'         => __( 'Paid in the webshop, stock not updated yet', 'recordtoko' ),
+			'chkUnpaid'       => __( 'In an unpaid webshop order', 'recordtoko' ),
+			/* translators: 1: order number, 2: time of day or date */
+			'chkOrderLine'    => __( 'Order %1$s · %2$s', 'recordtoko' ),
+			/* translators: %s: time of day or date */
+			'chkSinceLine'    => __( 'Since %s', 'recordtoko' ),
+			'chkWaitSub'      => __( 'Wait a few minutes, or choose who gets the record.', 'recordtoko' ),
+			/* translators: 1: copies being paid for, 2: copies in stock */
+			'chkHeldSome'     => __( '%1$d of %2$d copies are in a webshop checkout right now', 'recordtoko' ),
+			/* translators: 1: time of day, 2: order number */
+			'chkSoldWebshop'  => __( 'Sold in the webshop at %1$s (order %2$s)', 'recordtoko' ),
+			/* translators: %s: time of day */
+			'chkSoldWebshopTime' => __( 'Sold in the webshop at %s', 'recordtoko' ),
+			'chkWebshopUnchecked' => __( 'Webshop could not be checked', 'recordtoko' ),
+			'offlineNoCheck'  => __( 'Not checked on Discogs or in the webshop. If it was sold elsewhere meanwhile, Today shows it once sent.', 'recordtoko' ),
+
+			// The live check: who gets the record?
+			'stopTitle'       => __( 'Stop — not booked', 'recordtoko' ),
+			'whoGets'         => __( 'Who gets the record?', 'recordtoko' ),
+			'keepIt'          => __( 'Sell online', 'recordtoko' ),
+			'sellAnyway'      => __( 'Sell to this customer', 'recordtoko' ),
+			'keptToast'       => __( 'Not booked: the record is for the buyer online. Keep it aside.', 'recordtoko' ),
+			'todoTitle'       => __( 'Booked. Still to do by hand:', 'recordtoko' ),
+			/* translators: %s: Discogs order number. "Item Unavailable" is the reason Discogs offers when a seller cancels an order; keep it in English. */
+			'todoDiscogs'     => __( 'Cancel Discogs order %s (Item Unavailable)', 'recordtoko' ),
+			/* translators: "Item Unavailable" is the reason Discogs offers when a seller cancels an order; keep it in English. */
+			'todoDiscogsNoNr' => __( 'Cancel the Discogs order of this record (Item Unavailable)', 'recordtoko' ),
+			/* translators: %s: order number */
+			'todoShop'        => __( 'Cancel or refund webshop order %s in WooCommerce', 'recordtoko' ),
+			'todoShopNoNr'    => __( 'Cancel or refund the webshop order of this record in WooCommerce', 'recordtoko' ),
+			'todoTell'        => __( 'Pass this on to whoever manages the shop.', 'recordtoko' ),
+
+			// The live check: after the sale, and under Today.
+			'resDouble'       => __( 'Booked, but sold twice', 'recordtoko' ),
+			/* translators: %s: Discogs order number. "Item Unavailable" is the reason Discogs offers when a seller cancels an order; keep it in English. */
+			'doubleDiscogs'   => __( 'Also sold on Discogs (order %s): cancel that order (Item Unavailable) and tell the buyer — or undo this sale if the record is still here.', 'recordtoko' ),
+			/* translators: "Item Unavailable" is the reason Discogs offers when a seller cancels an order; keep it in English. */
+			'doubleDiscogsNoNr' => __( 'Also sold on Discogs: cancel that order (Item Unavailable) and tell the buyer — or undo this sale if the record is still here.', 'recordtoko' ),
+			'doubleShop'      => __( 'A webshop customer is buying it too: check that order and cancel or refund it.', 'recordtoko' ),
+			/* translators: %s: order number */
+			'doubleShopNr'    => __( 'A webshop customer is buying it too (order %s): check that order and cancel or refund it.', 'recordtoko' ),
+			'resNotChecked'   => __( 'Discogs not checked', 'recordtoko' ),
+			/* translators: %d: copies left to sell */
+			'resLeftSplit'    => __( '%d left (one sold on Discogs)', 'recordtoko' ),
+			/* translators: %s: the record */
+			'conflictToast'   => __( 'Not booked: %s was just sold elsewhere — decide under Today', 'recordtoko' ),
+			/* translators: %d: number of records */
+			'doubleToast'     => __( 'Sent, but sold twice (%d) — see Today', 'recordtoko' ),
+			'stDecide'        => __( 'not booked · sold elsewhere', 'recordtoko' ),
+			'stKept'          => __( 'not booked · for the buyer online', 'recordtoko' ),
+			'stDouble'        => __( 'sold twice', 'recordtoko' ),
+			'decideHint'      => __( 'Who gets the record? The buyer online: nothing is booked here. The customer here: the sale is booked, and you cancel the other order.', 'recordtoko' ),
+			/* translators: %d: number of records */
+			'decideBanner'    => __( '%d to decide — see Today', 'recordtoko' ),
+			/* translators: %d: number of records */
+			'doubleBanner'    => __( '%d sold twice — see Today', 'recordtoko' ),
+			'handled'         => __( 'Handled', 'recordtoko' ),
+			/* translators: %s: time of day */
+			'notSoldFairFirst' => __( 'This sale was first (%s).', 'recordtoko' ),
+			/* translators: %s: time of day */
+			'notSoldWebFirst' => __( 'Already sold in the webshop at %s, before this sale — sold twice', 'recordtoko' ),
+			'notSoldDiscogs'  => __( 'Sold on Discogs meanwhile.', 'recordtoko' ),
+			'notSoldFair'     => __( 'Already sold with another phone.', 'recordtoko' ),
 		);
 	}
 }

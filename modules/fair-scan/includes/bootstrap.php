@@ -17,6 +17,10 @@ function rtfs_boot() {
 		return;
 	}
 	require_once __DIR__ . '/class-rtfs-products.php';
+	// The live check (0.7.7), before the classes that use it.
+	require_once __DIR__ . '/class-rtfs-webshop.php';
+	require_once __DIR__ . '/class-rtfs-discogs.php';
+	require_once __DIR__ . '/class-rtfs-live.php';
 	require_once __DIR__ . '/class-rtfs-sales.php';
 	require_once __DIR__ . '/class-rtfs-routes.php';
 	require_once __DIR__ . '/class-rtfs-rest.php';
@@ -30,6 +34,9 @@ function rtfs_boot() {
 	// When the shop switches between Fair and Shop mode: queued scans keep the mode they were made in (0.7.6).
 	add_action( 'update_option_' . RTFS_Sales::ORDER_OPTION, array( 'RTFS_Sales', 'mode_changed' ), 10, 2 );
 	add_action( 'add_option_' . RTFS_Sales::ORDER_OPTION, array( 'RTFS_Sales', 'mode_added' ), 10, 2 );
+	// A sale and its undo change what is for sale: the next look at Discogs is a new one (0.7.7).
+	add_action( 'rtfs_after_sell', array( 'RTFS_Discogs', 'forget' ) );
+	add_action( 'rtfs_after_undo', array( 'RTFS_Discogs', 'forget' ) );
 	do_action( 'rtfs_loaded' );
 }
 add_action( 'plugins_loaded', 'rtfs_boot', 20 );

@@ -195,7 +195,8 @@ class RecordToko_Order_Listener {
      *    nothing (the line is marked, so it never counts later).
      *  - Copies coming back (negative) leave the pending of the listing the
      *    line was booked for (_recordtoko_booked_listing) — only if that is
-     *    still the product's link; a line booked for an archived link gives
+     *    still the product's link, or a listing Discogs split that the link
+     *    followed on from (0.7.7); a line booked for an archived link gives
      *    nothing back to the new one. What pending cannot give back comes off
      *    _recordtoko_extra_sold (sales from a shop-listed record's extra
      *    copies, 0.7.1). On a line RecordToko took off Discogs this also
@@ -261,6 +262,9 @@ class RecordToko_Order_Listener {
                 }
                 $item->update_meta_data( '_recordtoko_booked_listing', $owner );
             }
+            // Booked for a listing Discogs split since: its copies are on the remainder the
+            // record follows now (0.7.7).
+            $owner = self::split_successor( $product_id, $owner, $listing );
             if ( $listing > 0 && $owner === $listing ) {
                 $pending = self::pending( $product_id );
                 self::set_pending( $product_id, $pending + $delta );
@@ -293,6 +297,31 @@ class RecordToko_Order_Listener {
         $item->update_meta_data( '_recordtoko_booked', $reduced );
         $item->save();
         return $removed;
+    }
+
+    /**
+     * The listing the copies of $owner are on now: when the record followed
+     * $owner to a remainder Discogs made (link history entry with split_to,
+     * 0.7.7), along that chain to $current; else $owner as it is.
+     */
+    private static function split_successor( int $product_id, int $owner, int $current ): int {
+        if ( $owner <= 0 || $owner === $current ) {
+            return $owner;
+        }
+        $history = json_decode( (string) get_post_meta( $product_id, '_recordtoko_listing_history', true ), true );
+        $next    = array();
+        foreach ( is_array( $history ) ? $history : array() as $entry ) {
+            if ( is_array( $entry ) && (int) ( $entry['split_to'] ?? 0 ) > 0 ) {
+                $next[ (int) ( $entry['listing_id'] ?? 0 ) ] = (int) $entry['split_to'];
+            }
+        }
+        $seen = array();
+        $at   = $owner;
+        while ( isset( $next[ $at ] ) && ! isset( $seen[ $at ] ) ) {
+            $seen[ $at ] = true;
+            $at          = $next[ $at ];
+        }
+        return $at === $current ? $current : $owner;
     }
 
     /**
@@ -781,9 +810,11 @@ class RecordToko_Order_Listener {
      * cancelled Discogs order on that listing then only gets a note instead
      * of the link coming back, since a sale or a hand edit in the shop since
      * the link was archived would otherwise go unseen. Plugin writes count
-     * too: any change is a reason for a human to look.
+     * too: any change is a reason for a human to look. The scan app marks it
+     * as well for a record that left with a customer at the fair while its
+     * stock was 0 already (RTFS_Sales, 0.7.7).
      */
-    private static function mark_archived_touched( int $product_id ): void {
+    public static function mark_archived_touched( int $product_id ): void {
         $raw = (string) get_post_meta( $product_id, '_recordtoko_listing_history', true );
         if ( '' === $raw ) {
             return;
@@ -1031,6 +1062,25 @@ class RecordToko_Order_Listener {
     /* ---- background handlers (run via Action Scheduler) ---- */
 
     /**
+     * A push queued for a listing the record no longer follows (0.7.7):
+     * Discogs moved the copies left of a sold listing to a new one and the
+     * record followed it (ListingSplitFollower), or the record was listed
+     * anew. The old listing is not touched — lowering a Sold listing fails,
+     * and its quantity must not land in the record's bookkeeping — and the
+     * shop sales still open go to the listing the record follows now. A
+     * record without a link (archived) is left to the push as before.
+     */
+    private static function moved_on( int $listing_id, int $product_id ): bool {
+        wp_cache_delete( $product_id, 'post_meta' );
+        $now = (int) get_post_meta( $product_id, '_recordtoko_listing_id', true );
+        if ( $now <= 0 || $now === $listing_id ) {
+            return false;
+        }
+        self::queue_open_removal( $product_id );
+        return true;
+    }
+
+    /**
      * A queued push runs later than the shop event that queued it (async, a
      * 15-minute retry, a backed-up queue). "Follow shop sales on Discogs"
      * is read again when it runs (0.7.6): switched off meanwhile, nothing is
@@ -1192,6 +1242,9 @@ class RecordToko_Order_Listener {
      * @param array $retry the arguments of $retry_hook for the next try, the try number last
      */
     private static function take_offline( int $listing_id, int $product_id, $settle, int $attempt, string $retry_hook, array $retry ): void {
+        if ( self::moved_on( $listing_id, $product_id ) ) {
+            return;
+        }
         $c = recordtoko_container();
         $s = RecordToko_Sync_Scheduler::sync_settings();
         if ( self::push_switched_off( $listing_id ) ) {
@@ -1266,6 +1319,9 @@ class RecordToko_Order_Listener {
         $c          = recordtoko_container();
         $listing_id = (int) $listing_id;
         $product_id = (int) $product_id;
+        if ( self::moved_on( $listing_id, $product_id ) ) {
+            return;
+        }
         if ( self::push_switched_off( $listing_id ) ) {
             return;
         }
@@ -1343,6 +1399,9 @@ class RecordToko_Order_Listener {
     public static function push_qty( $listing_id, $product_id, $attempt = 0 ): void {
         $product_id = (int) $product_id;
         $listing_id = (int) $listing_id;
+        if ( self::moved_on( $listing_id, $product_id ) ) {
+            return;
+        }
         $booked     = self::fresh_pending( $product_id ); // what the shop itself booked: all this push reflects
         if ( $booked <= 0 ) {
             return; // nothing open

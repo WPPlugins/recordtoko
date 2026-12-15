@@ -84,6 +84,7 @@ class RecordToko_Admin {
                 'doneTpl'     => __( '%d rows processed. Check a few products in your shop.', 'recordtoko' ),
             )
         );
+        RecordToko_Format_Backfill::enqueue(); // the Import tab's "Fill the format" button (0.7.7)
     }
 
     /* ------------------------------------------------------------------ */
@@ -454,6 +455,9 @@ class RecordToko_Admin {
         if ( isset( $_POST['recordtoko_reset_nonce'] ) ) {
             $notices = array_merge( $notices, $this->handle_reset_import() );
         }
+        if ( isset( $_POST['recordtoko_format_nonce'] ) ) {
+            $notices = array_merge( $notices, RecordToko_Format_Backfill::handle_post() ); // "Fill the format" without JavaScript (0.7.7)
+        }
 
         // phpcs:enable WordPress.Security.NonceVerification.Missing
         return $notices;
@@ -778,6 +782,9 @@ class RecordToko_Admin {
             $this->render_dry_run_preview( $pending );
             $this->render_confirm_form();
         }
+
+        // The format of records imported before 0.7.7, the way an import gives it now.
+        RecordToko_Format_Backfill::render_section();
     }
 
     private function render_import_step1(): void {

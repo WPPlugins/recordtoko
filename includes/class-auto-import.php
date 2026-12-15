@@ -329,6 +329,8 @@ class RecordToko_Auto_Import {
                 'failed_before' => array_keys( $failures ),
                 'seller'        => $seller,
                 'claimed'       => array( __CLASS__, 'claimed_by_products' ),
+                'held'          => self::held_releases( $c ),
+                'orders_read_at' => (int) $c['sync_state']->get( 'orders_read_at' ),
             ) );
             // A retry is settled once a product knows the listing; a listing the inventory
             // happened to miss today stays on the list.
@@ -372,21 +374,34 @@ class RecordToko_Auto_Import {
      * after QUICK_TRIES tries. Not in practice mode for the shop: nothing is created
      * there, so every check would report the same listings again — the
      * daily run reports them once a day.
+     *
+     * Says what came of it (0.7.7, for "Fetch now"; the order poll does not
+     * read it).
+     *
+     * @param callable|null $stop only with "Fetch now": asked before each record but the first:
+     *                            true = no time left, the rest waits for the next check. A press
+     *                            tries every listing, and one that fails with it does not count
+     *                            towards QUICK_TRIES: three presses in a minute that Discogs does
+     *                            not answer would leave the record out until the daily run, or
+     *                            for good where that adds none.
+     * @return array{result:string,added?:int,failed?:int,waiting?:int,too_new?:int,settling?:int}
+     *         result 'done' with the counts of NewListingImporter::run(); a code of
+     *         quick_blocked(); 'busy' (another run is adding records); or how Discogs
+     *         failed (DiscogsFailure::code())
      */
-    public static function run_quick( array $c, bool $practice, string $username ): void {
-        if ( $practice ) {
-            return;
+    public static function run_quick( array $c, bool $practice, string $username, ?callable $stop = null ): array {
+        $blocked = self::quick_blocked( $c, $practice );
+        if ( '' !== $blocked ) {
+            return array( 'result' => $blocked );
         }
-        $high_water = self::high_water();
-        if ( $high_water <= 0 || '' === $username || self::manual_import_running() ) {
-            return;
-        }
-        if ( '1' === (string) $c['sync_state']->get( 'reconcile_brake' ) ) {
-            return;
+        if ( '' === $username ) {
+            return array( 'result' => 'error' ); // Discogs did not say whose token it is
         }
         if ( ! self::lock() ) {
-            return;
+            return array( 'result' => 'busy' );
         }
+        $high_water = self::high_water();
+        $pressed    = null !== $stop;
         try {
             // A listing that failed in QUICK_TRIES runs is left to the daily run, so a
             // stuck one is tried once a day instead of every poll; the scout treats it as known,
@@ -394,7 +409,7 @@ class RecordToko_Auto_Import {
             $failures = array_map( 'intval', (array) get_option( self::FAILURES, array() ) );
             $stuck    = array();
             foreach ( $failures as $id => $runs ) {
-                if ( $runs >= self::QUICK_TRIES ) {
+                if ( ! $pressed && $runs >= self::QUICK_TRIES ) {
                     $stuck[] = (int) $id;
                 }
             }
@@ -405,30 +420,76 @@ class RecordToko_Auto_Import {
             $scout = new \RecordToko\NewListingScout( $c['client'], $known );
             $new   = $scout->newListings( $username, $high_water, $username );
             if ( empty( $new ) ) {
-                return;
+                return self::outcome( array() );
             }
             $sum = $c['new_listings']->run( $new, $high_water, self::skip_set(), false, array(
                 'failed_before' => array_keys( $failures ),
                 'seller'        => $username,
+                'stop'          => $stop,
                 'cap'           => \RecordToko\NewListingImporter::QUICK_CAP,
                 'quick'         => true,
                 'claimed'       => array( __CLASS__, 'claimed_by_products' ),
+                'held'          => self::held_releases( $c ),
+                'orders_read_at' => (int) $c['sync_state']->get( 'orders_read_at' ),
             ) );
             if ( 0 === (int) $sum['candidates'] ) {
-                return; // all on the full skip list: nothing to report
+                return self::outcome( $sum ); // all on the full skip list, or left for later: nothing to report
             }
             // Only counts up: the check saw the newest listings only, so a listing missing
-            // from $new is not proof it stopped waiting. The daily run prunes the list.
+            // from $new is not proof it stopped waiting. The daily run prunes the list. One that
+            // fails with a press goes last from now on (failed_before), no more than that.
             foreach ( array_keys( $sum['failures'] ) as $id ) {
-                $failures[ (int) $id ] = ( $failures[ (int) $id ] ?? 0 ) + 1;
+                $before                = $failures[ (int) $id ] ?? 0;
+                $failures[ (int) $id ] = $pressed ? max( 1, $before ) : $before + 1;
             }
             update_option( self::FAILURES, $failures, false );
             self::remember( $c, $sum, $high_water, false, true );
+            return self::outcome( $sum );
         } catch ( \Throwable $e ) {
             $c['logger']->log( '-', 'sync-error', 'Quick check for new Discogs listings failed: ' . $e->getMessage() );
+            return array( 'result' => \RecordToko\DiscogsFailure::code( $e ) );
         } finally {
             self::unlock();
         }
+    }
+
+    /**
+     * What keeps the quick check from adding any new listing now (0.7.7):
+     * 'practice' (practice mode for the shop), 'no_import' (no first import
+     * yet), 'import_running' (a manual import), 'brake' (the last
+     * reconciliation hit its safety brake); '' when nothing does. No request.
+     */
+    public static function quick_blocked( array $c, bool $practice ): string {
+        if ( $practice ) {
+            return 'practice';
+        }
+        if ( self::high_water() <= 0 ) {
+            return 'no_import';
+        }
+        if ( self::manual_import_running() ) {
+            return 'import_running';
+        }
+        return '1' === (string) $c['sync_state']->get( 'reconcile_brake' ) ? 'brake' : '';
+    }
+
+    /** The outcome of a quick check, out of the importer's sum; stopped by Discogs with nothing added is no success. */
+    private static function outcome( array $sum ): array {
+        $out = array( 'result' => 0 === (int) ( $sum['added'] ?? 0 ) && 'rate_limited' === ( $sum['stop_reason'] ?? '' ) ? 'rate' : 'done' );
+        foreach ( array( 'added', 'failed', 'waiting', 'too_new', 'settling' ) as $key ) {
+            $out[ $key ] = (int) ( $sum[ $key ] ?? 0 );
+        }
+        return $out;
+    }
+
+    /**
+     * Releases of Discogs sales still waiting for the listing with their
+     * copies left (0.7.7, ListingSplitFollower): a new listing of one of
+     * them may be that remainder, so it waits for a later run.
+     *
+     * @return int[]
+     */
+    private static function held_releases( array $c ): array {
+        return isset( $c['splits'] ) ? array_map( 'intval', (array) $c['splits']->heldReleases() ) : array();
     }
 
     /**

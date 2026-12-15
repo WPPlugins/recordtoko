@@ -62,7 +62,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *                               (0.7.6, for the Sync tab only, see
  *                               ListingStatusStore; removed with the link)
  */
-class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordToko\RecordDetailsStore, \RecordToko\RecordDetailsCheck, \RecordToko\DiscogsPriceStore, \RecordToko\NotesStore, \RecordToko\ListingRelinkStore, \RecordToko\ListingReviewStore, \RecordToko\ImportDraftStore, \RecordToko\ListingStatusStore, \RecordToko\StockDecrementStore, \RecordToko\TrashedProductStore, \RecordToko\ListingPlaceStore, \RecordToko\RelinkFlagStore, \RecordToko\ShopPriceStore {
+class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordToko\RecordDetailsStore, \RecordToko\RecordDetailsCheck, \RecordToko\DiscogsPriceStore, \RecordToko\NotesStore, \RecordToko\ListingRelinkStore, \RecordToko\ListingReviewStore, \RecordToko\ImportDraftStore, \RecordToko\ListingStatusStore, \RecordToko\StockDecrementStore, \RecordToko\TrashedProductStore, \RecordToko\ListingPlaceStore, \RecordToko\RelinkFlagStore, \RecordToko\ShopPriceStore, \RecordToko\ListingSplitStore {
     /** The listing's price on Discogs and its currency (0.7.1). */
     const DISCOGS_PRICE_META    = '_recordtoko_discogs_price';
     const DISCOGS_CURRENCY_META = '_recordtoko_discogs_currency';
@@ -665,6 +665,64 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         }
     }
 
+    /**
+     * See ListingSplitStore (0.7.7): Discogs moved the copies left of $from
+     * to $to after a sale. Only the link moves; $from goes into the archived
+     * links like a detached listing, marked with where its copies went. A
+     * record linked to something else meanwhile is left alone.
+     */
+    public function followSplit( int $productId, int $from, int $to ): void {
+        if ( (string) $from !== (string) get_post_meta( $productId, '_recordtoko_listing_id', true ) || $to <= 0 ) {
+            return;
+        }
+        $history   = json_decode( (string) get_post_meta( $productId, '_recordtoko_listing_history', true ), true );
+        $history   = is_array( $history ) ? array_values( $history ) : array();
+        $history[] = array(
+            'listing_id'  => $from,
+            'detached_at' => gmdate( 'c' ),
+            'open'        => $this->counter( $productId, 'pending' ),
+            'from_shop'   => in_array( (string) get_post_meta( $productId, '_recordtoko_listing_status', true ), array( 'draft', 'for_sale' ), true ),
+            'split_to'    => $to,
+        );
+        update_post_meta( $productId, '_recordtoko_listing_history', wp_slash( wp_json_encode( $history ) ) );
+        update_post_meta( $productId, '_recordtoko_listing_id', (string) $to );
+        // A quantity edit on the sold listing that got no answer, and the copies a shop
+        // sale left open there: the remainder continues them, so the order listener's
+        // checks settle them there instead of lowering Discogs a second time.
+        foreach ( array( '_recordtoko_push_unanswered', '_recordtoko_push_open' ) as $key ) {
+            $parts = explode( ':', (string) get_post_meta( $productId, $key, true ) );
+            if ( count( $parts ) > 1 && (string) $from === $parts[0] ) {
+                $parts[0] = (string) $to;
+                update_post_meta( $productId, $key, implode( ':', $parts ) );
+            }
+        }
+        // Shop sales still open on Discogs: the remainder holds those copies now. The same
+        // removal push a shop sale gets, on the remainder (a push still queued for the sold
+        // listing hands over to it too, see RecordToko_Order_Listener).
+        if ( $this->counter( $productId, 'pending' ) > 0 ) {
+            RecordToko_Order_Listener::queue_open_removal( $productId );
+        }
+    }
+
+    public function followedOnFrom( int $productId, int $listingId ): bool {
+        $p = wc_get_product( $productId );
+        return $p ? $this->followed_split_from( $p, $listingId ) : false;
+    }
+
+    /** Whether the product followed listing $listing_id on to a remainder Discogs made (0.7.7). */
+    private function followed_split_from( $p, int $listing_id ): bool {
+        if ( $listing_id <= 0 ) {
+            return false;
+        }
+        $history = json_decode( (string) $p->get_meta( '_recordtoko_listing_history' ), true );
+        foreach ( is_array( $history ) ? $history : array() as $entry ) {
+            if ( is_array( $entry ) && (int) ( $entry['listing_id'] ?? 0 ) === $listing_id && (int) ( $entry['split_to'] ?? 0 ) > 0 ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Products per query in linkedProducts() (0.7.6: in portions, no upper bound). */
     const LINKED_PORTION = 1000;
 
@@ -1053,9 +1111,11 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
             $p->update_meta_data( '_recordtoko_listing_status', 'for_sale' );
         }
         // SKU: set on creation, refreshed later only while it is one of ours
-        // (RTK-…, e.g. a record relisted under a new listing id) or empty.
+        // (RTK-…, e.g. a record relisted under a new listing id) or empty —
+        // not when the record followed its listing to the remainder Discogs
+        // made after a sale: it keeps its SKU (0.7.7).
         $current_sku = (string) $p->get_sku();
-        if ( '' === $current_sku || 0 === strpos( $current_sku, 'RTK-' ) ) {
+        if ( '' === $current_sku || ( 0 === strpos( $current_sku, 'RTK-' ) && ! $this->followed_split_from( $p, (int) substr( $current_sku, 4 ) ) ) ) {
             $p->set_sku( $def['sku'] );
         }
         // Price lock: a record whose price the seller fixed by hand (or set
@@ -1122,6 +1182,10 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         // Where the record is stored (the seller's private Discogs location) and when the
         // listing was posted (0.7.6), for the scan app. null: the data does not say, so
         // what is known stays; an empty location is empty on Discogs too.
+        if ( '' !== trim( (string) ( $def['label'] ?? '' ) ) ) {
+            // The label, for "Label / location" in the scan app (0.7.7).
+            $p->update_meta_data( '_recordtoko_label', sanitize_text_field( (string) $def['label'] ) );
+        }
         if ( null !== ( $def['location'] ?? null ) ) {
             $p->update_meta_data( self::LOCATION_META, sanitize_text_field( (string) $def['location'] ) );
         }
@@ -1141,11 +1205,124 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         if ( null !== ( $def['format_quantity'] ?? null ) ) {
             $p->update_meta_data( '_recordtoko_format_quantity', (int) $def['format_quantity'] );
         }
+        $this->fill_format( $p, (string) ( $def['format'] ?? '' ) );
         // Reserve a per-item sync-channel toggle for a later milestone without
         // overwriting a value the user may already have set.
         if ( '' === (string) $p->get_meta( '_recordtoko_sync_to_discogs' ) ) {
             $p->update_meta_data( '_recordtoko_sync_to_discogs', '1' );
         }
+    }
+
+    /**
+     * The record format as the shop's format attribute (0.7.7): the term for
+     * the Discogs format (FormatTerm: LP, 12", 10", 7") of the attribute the
+     * scan app filters stickers on. The rule is format_plan(), one for
+     * every way a record gets its format.
+     */
+    private function fill_format( WC_Product $p, string $format ): void {
+        $slug = \RecordToko\FormatTerm::slug( $format );
+        if ( null === $slug ) {
+            return; // a CD, a cassette, no format: nothing to fill, nothing to look up
+        }
+        $plan = $this->format_plan( $p, $slug );
+        if ( self::FORMAT_FILL === $plan['state'] ) {
+            $p->set_attributes( $plan['attributes'] );
+        }
+    }
+
+    /**
+     * The format of a record imported before 0.7.7 (they have none), read
+     * from the title RecordToko gave it at import ("Artist – Title (Vinyl 7"
+     * 45 RPM Single, 1975)", FormatTerm::fromTitle(); as stored, not as a
+     * filter shows it), by the import's own rule (format_plan()). Only a
+     * simple product RecordToko manages: one linked to a Discogs listing.
+     *
+     * $write: the format is saved — only the attributes, with the order
+     * listener muted like every save RecordToko makes of its own, so nothing
+     * is queued for Discogs (a product save reaches Discogs only through the
+     * listener, and then only for a price or stock change). Otherwise only
+     * told. Asks Discogs nothing.
+     *
+     * @return string one of the FORMAT_ constants: FORMAT_FILLED once saved, FORMAT_SKIP
+     *         for a product that is not one of RecordToko's records
+     */
+    public function formatFromTitle( int $id, bool $write ): string {
+        $p = wc_get_product( $id );
+        if ( ! $p instanceof WC_Product || ! $p->is_type( 'simple' ) || (int) $p->get_meta( '_recordtoko_listing_id' ) <= 0 ) {
+            return self::FORMAT_SKIP;
+        }
+        $plan = $this->format_plan( $p, \RecordToko\FormatTerm::fromTitle( (string) $p->get_name( 'edit' ) ) );
+        if ( self::FORMAT_FILL !== $plan['state'] || ! $write ) {
+            return $plan['state'];
+        }
+        $p->set_attributes( $plan['attributes'] );
+        $this->save_quietly( $p );
+        return self::FORMAT_FILLED;
+    }
+
+    /** formatFromTitle(): the format was saved. */
+    const FORMAT_FILLED = 'filled';
+    /** formatFromTitle(): not a record RecordToko manages, left alone. */
+    const FORMAT_SKIP = 'skip';
+    /** What format_plan() makes of a product: it gets the format … */
+    const FORMAT_FILL = 'fill';
+    /** … it has a format already (the seller's) … */
+    const FORMAT_HAS = 'has';
+    /** … its format is not known (a CD, or a title that does not say) … */
+    const FORMAT_UNKNOWN = 'unknown';
+    /** … the shop has no term for its format … */
+    const FORMAT_NO_TERM = 'no-term';
+    /** … or the shop has no format attribute at all. */
+    const FORMAT_NO_ATTRIBUTE = 'no-attribute';
+
+    /**
+     * The one rule for a record's format (0.7.7). The attribute is the one
+     * the scan app filters stickers on — "formaat", or "format" when only
+     * that one exists, any other through the filter rtfs_format_taxonomy
+     * (the same rule as RTFS_Products::format_taxonomy()). Only when the
+     * shop has that attribute (a global WooCommerce one: of any other
+     * taxonomy the term's number would be saved as a visible text) and the
+     * term for $slug, and only while the product has no format yet: a format
+     * the seller set — also as a text attribute of that product, "Formaat:
+     * 2xLP", or as terms without an attribute row — is never overwritten or
+     * doubled, and no attribute or term is created. Nothing is changed here.
+     *
+     * @param string|null $slug the FormatTerm slug, null when the format is not known
+     * @return array{state:string,attributes:array|null} state: one of the FORMAT_ constants;
+     *         attributes: the product's attributes with the format added, for FORMAT_FILL
+     */
+    private function format_plan( WC_Product $p, ?string $slug ): array {
+        $default  = ! taxonomy_exists( 'pa_formaat' ) && taxonomy_exists( 'pa_format' ) ? 'pa_format' : 'pa_formaat';
+        $taxonomy = (string) apply_filters( 'rtfs_format_taxonomy', $default ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals -- the scan module's own filter (rtfs_ = RecordToko Fair Scan).
+        $attr_id  = taxonomy_exists( $taxonomy ) ? (int) wc_attribute_taxonomy_id_by_name( $taxonomy ) : 0;
+        if ( $attr_id <= 0 ) {
+            return array( 'state' => self::FORMAT_NO_ATTRIBUTE, 'attributes' => null );
+        }
+        $attributes = (array) $p->get_attributes();
+        // A product's own text attribute is keyed by its name, as a slug ("Formaat" → formaat).
+        $names = array( $taxonomy, (string) preg_replace( '/^pa_/', '', $taxonomy ), sanitize_title( (string) wc_attribute_label( $taxonomy ) ) );
+        if ( array() !== array_intersect_key( $attributes, array_flip( $names ) ) ) {
+            return array( 'state' => self::FORMAT_HAS, 'attributes' => null );
+        }
+        if ( $p->get_id() > 0 && array() !== (array) wc_get_product_terms( $p->get_id(), $taxonomy, array( 'fields' => 'ids' ) ) ) {
+            return array( 'state' => self::FORMAT_HAS, 'attributes' => null ); // terms without the attribute row: the seller's, left alone
+        }
+        if ( null === $slug ) {
+            return array( 'state' => self::FORMAT_UNKNOWN, 'attributes' => null );
+        }
+        $term = get_term_by( 'slug', $slug, $taxonomy );
+        if ( ! is_object( $term ) || empty( $term->term_id ) ) {
+            return array( 'state' => self::FORMAT_NO_TERM, 'attributes' => null );
+        }
+        $attribute = new WC_Product_Attribute();
+        $attribute->set_id( $attr_id );
+        $attribute->set_name( $taxonomy );
+        $attribute->set_options( array( (int) $term->term_id ) );
+        $attribute->set_position( count( $attributes ) );
+        $attribute->set_visible( true );
+        $attribute->set_variation( false );
+        $attributes[ $taxonomy ] = $attribute;
+        return array( 'state' => self::FORMAT_FILL, 'attributes' => $attributes );
     }
 
     private function term_ids( array $names ): array {

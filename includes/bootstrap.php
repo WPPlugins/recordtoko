@@ -12,6 +12,7 @@ require_once __DIR__ . '/class-sync-scheduler.php';
 require_once __DIR__ . '/class-site-guard.php';
 require_once __DIR__ . '/class-order-listener.php';
 require_once __DIR__ . '/class-auto-import.php';
+require_once __DIR__ . '/class-fetch-now.php';
 require_once __DIR__ . '/class-upgrade.php';
 require_once __DIR__ . '/class-sync-tab.php';
 require_once __DIR__ . '/class-listings-tab.php';
@@ -22,6 +23,7 @@ require_once __DIR__ . '/class-restore-points.php';
 require_once __DIR__ . '/class-vat.php';
 require_once __DIR__ . '/class-vat-tab.php';
 require_once __DIR__ . '/class-product-ui.php';
+require_once __DIR__ . '/class-format-backfill.php';
 require_once __DIR__ . '/class-admin.php';
 require_once __DIR__ . '/class-video-tab.php';
 require_once __DIR__ . '/class-fair-scan-module.php';
@@ -41,6 +43,7 @@ RecordToko_Bulk_Lister::init();
 RecordToko_Notices::init();
 RecordToko_Restore_Points::init();
 RecordToko_Product_Ui::init();
+RecordToko_Format_Backfill::init(); // only the admin's own request: "Fill the format" on the Import tab (0.7.7)
 RecordToko_Fair_Scan_Module::init();
 
 register_activation_hook( RECORDTOKO_PLUGIN_FILE, 'recordtoko_activate' );
@@ -232,6 +235,9 @@ function recordtoko_container(): array {
     $price_follow     = '1' === ( $sync['price_follow'] ?? '0' ) ? new \RecordToko\PriceEngine( $price_rule ) : null;
     // Constructor order: ( DiscogsClient, ProductStore, ChangeLogger, bool $practice, bool $offlineMeansSoldOut = false, ?PriceEngine $priceFollow = null ).
     $reconciler       = new \RecordToko\ReconcileRunner( $client, $store, $logger, $practice_pull, $offline_sold_out, $price_follow );
+    // Discogs moves the copies left of a sold listing to a new listing: the record follows it (0.7.7).
+    $splits           = new \RecordToko\ListingSplitFollower( $client, $store, $sync_state, $logger, $practice_pull );
+    $reconciler->setSplitFollower( $splits );
 
     $container = array(
         'transport'  => $transport,
@@ -248,6 +254,7 @@ function recordtoko_container(): array {
         'reconciler' => $reconciler,
         // A cancelled Discogs order brings its record back with the next order poll (0.7.5).
         'cancelled_orders' => new \RecordToko\CancelledOrderCheck( $client, $sync_state, $logger, $reconciler ),
+        'splits'     => $splits,
         'new_listings' => new \RecordToko\NewListingImporter( $runner, $logger, $client ),
         'writer'     => new \RecordToko\DiscogsWriter( $client, $logger, $practice ),
         'margin'     => new \RecordToko\MarginCalculator(),
