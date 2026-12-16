@@ -2,17 +2,23 @@
  * The sticker queue and print jobs of the Stickers tab (0.7.6), as plain
  * data, so it can be tested without a browser.
  *
- * Queue: the records ticked to print, in the order they were ticked, each
+ * Queue: the records ticked to print, kept in the order they were ticked
+ * (shown and printed in queueOrder() since 0.7.9), each
  * with its number of stickers and a snapshot, so the queue can show a record
  * that is not in the current list. Ticks stay through new searches and
  * filters, and the queue is kept in localStorage (one per shop) until it is
  * emptied on purpose: never by itself after a print, a paper jam must not
  * lose it.
  *
- * Print order (0.7.7): the list shows the record added last on top, the
- * printer takes the oldest first, so the sticker of the record added last
- * comes out last and lies on top of the pile (printOrder()). Records ticked
- * one by one print in the order they were ticked.
+ * Print order (0.7.9): every print job puts the record listed last first,
+ * as the list shows it (printOrder(), queueOrder()). The printer lays each
+ * sticker under the one before, so the first one printed ends on top of the
+ * pile, like the record added last lies on top of the stack of records
+ * (0.7.6 to 0.7.8 printed the oldest first, which put it the wrong way round). The
+ * queue shows and prints in that order too, however its records were
+ * ticked. A print job saved before 0.7.9 keeps its order: done 0 only says
+ * nothing was confirmed, a portion may have come out already, and its
+ * numbers must stay right for that; a new job prints newest first.
  *
  * Print job: one numbered line per sticker (copies of a record next to each
  * other), sent to the printer as one PDF per portion of at most 200, one
@@ -26,7 +32,7 @@ export const MAX_PER_PDF = 200;
 /** At most this many stickers for one record. */
 export const MAX_COUNT = 99;
 
-const SNAP_FIELDS = ['id', 'code', 'artist', 'title', 'name', 'catno', 'label', 'formats', 'grade', 'location', 'stock', 'manage_stock', 'image', 'shop_price', 'discogs_price', 'sticker_price_from', 'sticker_printed'];
+const SNAP_FIELDS = ['id', 'code', 'artist', 'title', 'name', 'catno', 'label', 'formats', 'grade', 'location', 'stock', 'manage_stock', 'image', 'shop_price', 'discogs_price', 'sticker_price_from', 'sticker_printed', 'listed'];
 
 /** The localStorage key for one shop: two shops used on one phone never mix. */
 export function storageKey(kind, site) {
@@ -67,13 +73,36 @@ export function addToQueue(queue, snap, count = 1) {
   return [...queue, { id: snap.id, count: clampCount(count, 1), snap }];
 }
 
-/** Records in the order their stickers print, the oldest first: by when they were listed, then by id (0.7.7). */
-export function printOrder(items) {
-  const at = (s) => Date.parse(s.listed || '') || 0;
-  return [...items].sort((a, b) => at(a) - at(b) || a.id - b.id);
+/** When a record went up (its listed, from the server), in ms; 0 when that is not known. */
+function listedAt(s) {
+  return (s && Date.parse(s.listed || '')) || 0;
 }
 
-/** Several records at once ("Select all"), oldest first, at the end of the queue; one that is in already keeps its place. */
+/** The record listed last first, the same moment the highest id first, not known at the end (StickerSince::newest()). */
+function newestFirst(a, b) {
+  return listedAt(b) - listedAt(a) || b.id - a.id;
+}
+
+/**
+ * Records in the order their stickers print, as the list shows them: the one listed last first, the
+ * same moment the highest id first, one whose moment is not known at the end (StickerSince::newest(),
+ * 0.7.9; 0.7.7 printed the oldest first).
+ */
+export function printOrder(items) {
+  return [...items].sort(newestFirst);
+}
+
+/**
+ * The queue in the order it shows and prints (0.7.9): the record listed last first, however the
+ * records were ticked, the same as printOrder(). A record whose snapshot has no moment (kept on the
+ * phone from before 0.7.9) comes after the rest, the highest id first, until the Stickers list or
+ * Search shows it again and refreshes it (refreshSnaps()).
+ */
+export function queueOrder(queue) {
+  return [...queue].sort((a, b) => newestFirst({ ...a.snap, id: a.id }, { ...b.snap, id: b.id }));
+}
+
+/** Several records at once ("Select all") into the queue, newest first; one that is in already keeps its count. The queue prints in queueOrder() anyway. */
 export function addAllToQueue(queue, items) {
   return printOrder(items).reduce((q, s) => addToQueue(q, snapshot(s)), queue);
 }
@@ -92,10 +121,18 @@ export function setAllCounts(queue, rule) {
   return queue.map((e) => ({ ...e, count: copiesOf(e.snap, rule) }));
 }
 
-/** Queued records found in a fresh list get its data (price, stock, location); counts stay. */
-export function refreshSnaps(queue, items) {
+/**
+ * Queued records found in a fresh list get its data (price, stock, location, listed); counts stay.
+ * keep (Search, 0.7.9): only what the list says is renewed, the rest of the snapshot stays, as a
+ * Search hit lacks fields the Stickers list sends (sticker_price_from).
+ */
+export function refreshSnaps(queue, items, { keep = false } = {}) {
   const fresh = new Map((items || []).filter((s) => s && positiveId(s.id)).map((s) => [s.id, s]));
-  return queue.map((e) => (fresh.has(e.id) ? { ...e, snap: snapshot(fresh.get(e.id)) } : e));
+  return queue.map((e) => {
+    if (!fresh.has(e.id)) return e;
+    const snap = snapshot(fresh.get(e.id));
+    return { ...e, snap: keep ? { ...e.snap, ...snap } : snap };
+  });
 }
 
 export function totalStickers(entries) {
@@ -134,7 +171,12 @@ export function loadQueue(storage, key) {
   return queue;
 }
 
-/** The stored print job, or null. */
+/**
+ * The stored print job, or null, in its own order: one saved before 0.7.9 too (from "Listed on
+ * Discogs" the oldest first, from the queue in the order ticked).
+ * Its numbers are what came out of the printer; done 0 does not say nothing did (Cancel at "Did 1–45
+ * come out right?", or offline), so it is never put in another order.
+ */
 export function loadJob(storage, key) {
   const raw = readJSON(storage, key);
   if (!isObject(raw) || !Array.isArray(raw.ids) || !raw.ids.every(positiveId) || !isObject(raw.snaps)) return null;

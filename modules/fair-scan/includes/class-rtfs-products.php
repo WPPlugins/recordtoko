@@ -98,7 +98,20 @@ final class RTFS_Products {
 		$printed               = (string) $p->get_meta( self::STICKER_META );
 		$out['sticker_printed'] = '' === $printed ? null : $printed;
 		$out['status']          = (string) $p->get_status();
+		$out['listed']          = self::listed( $p );
 		return $out + self::price_texts( $shop, $discogs );
+	}
+
+	/**
+	 * When the record went up (0.7.9): its Discogs posted moment, else its
+	 * creation in the shop, in UTC ("2026-12-16T09:55:31Z"); '' when neither
+	 * is known. The app prints stickers by it, the record listed last first,
+	 * in the queue as in the Stickers list (StickerSince::newest()).
+	 */
+	public static function listed( WC_Product $p ): string {
+		$created = $p->get_date_created(); // WooCommerce reads it from post_date_gmt, as rtfs_list_moments() does
+		$moment  = StickerSince::moment( (string) $p->get_meta( self::POSTED_META ), $created ? gmdate( 'Y-m-d H:i:s', $created->getTimestamp() ) : null );
+		return null === $moment || $moment <= 0 ? '' : gmdate( 'Y-m-d\TH:i:s\Z', $moment );
 	}
 
 	/** The setting "Price on sticker". */
@@ -373,7 +386,7 @@ function rtfs_search_ids( string $q, int $limit ): array {
 /**
  * Published products in stock with managed stock, for the sticker list: the
  * one put on Discogs last first (0.7.7; see rtfs_list_moments()). Each row
- * says when that was (listed), by which the app prints oldest first.
+ * says when that was (listed), by which the app prints in this order (0.7.9).
  *
  * @param array $args format: 'LP'|'single'|'other'|'all'; missing_sticker: bool;
  *                    page: int ≥ 1; per_page: int ≤ 100; after: int (0.7.7) — the
@@ -421,9 +434,10 @@ function rtfs_list( array $args ): array {
 /**
  * "Print everything since 14:00" (0.7.6): the sticker list's records put on
  * Discogs since $args['since'], the last one first, as the whole list
- * (before 0.7.7 oldest first; the app still prints them oldest first, the
- * order of the pile they were listed from). The list's own filters still
- * apply (format, in stock, without a sticker, search).
+ * (before 0.7.7 oldest first). Since 0.7.9 the app prints them in this
+ * order too, the last one first: the printer lays each sticker under the one
+ * before, so the pile ends the way the records were stacked. The list's own
+ * filters still apply (format, in stock, without a sticker, search).
  *
  * @return array{items: array, total: int, next?: int}
  */
@@ -703,11 +717,11 @@ function rtfs_list_page( array $order, array $args ): array {
 	}
 	$items = array();
 	$last  = 0;
-	foreach ( array_slice( $rest, 0, $per_page, true ) as $id => $moment ) {
+	foreach ( array_keys( array_slice( $rest, 0, $per_page, true ) ) as $id ) {
 		$last    = (int) $id;
 		$product = RTFS_Products::get( $last );
 		if ( $product ) {
-			$items[] = RTFS_Products::list_item( $product ) + array( 'listed' => $moment > 0 ? gmdate( 'Y-m-d\TH:i:s\Z', $moment ) : '' );
+			$items[] = RTFS_Products::list_item( $product ); // listed: RTFS_Products::listed(), the moment $order is sorted by
 		}
 	}
 	$out = array(

@@ -3,9 +3,11 @@ namespace RecordToko\FairScan;
 
 /**
  * "Print everything since 14:00" (0.7.6): which records of the Stickers list
- * went up since a moment, oldest first, so the stickers come out in the order
- * of the pile they were listed from. Since 0.7.7 also the order of the list
- * itself: the record added last on top (newest()).
+ * went up since a moment (order(): oldest first). Since 0.7.7 also the order
+ * of the list itself, the record added last on top (newest()), and since
+ * 0.7.9 the order stickers print in: the printer lays each sticker under the
+ * one before, so the record added last prints first and its sticker ends on
+ * top of the pile, as the record lies on top of the stack.
  *
  * The moment of a record is its Discogs listing's 'posted' as RecordToko's
  * import keeps it (meta _recordtoko_posted, ISO 8601 with the offset Discogs
@@ -95,8 +97,8 @@ final class StickerSince {
 	/**
 	 * The records with the one that went up last first (the same moment:
 	 * highest id first; no moment known: at the end), as id => moment, the
-	 * order of the Stickers list on screen (0.7.7). The exact reverse of
-	 * order(), which is how their stickers print.
+	 * order of the Stickers list on screen (0.7.7) and, since 0.7.9, how
+	 * their stickers print. The exact reverse of order().
 	 *
 	 * @param array<int, array{ID: int|string, posted: ?string, created: ?string}> $rows
 	 * @return array<int, int> 0 for a record whose moment is not known

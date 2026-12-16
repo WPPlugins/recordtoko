@@ -171,7 +171,7 @@ final class RTFS_Strings {
 			'sinceToday'      => __( 'Today', 'recordtoko' ),
 			'sinceAt'         => __( 'From…', 'recordtoko' ),
 			/* translators: %s: a time ("14:00"), or a date and time */
-			'sinceFrom'       => __( 'Since %s: newest on top, printed oldest first.', 'recordtoko' ),
+			'sinceFrom'       => __( 'Since %s: newest on top, printed in this order.', 'recordtoko' ),
 			'sinceNote'       => __( 'With automatic import on, new Discogs listings reach the shop within about 5 minutes: the last few may not be here yet.', 'recordtoko' ),
 			/* translators: %s: when the record was put on Discogs, a time ("14:03") or a date and time */
 			'listedAt'        => __( 'listed %s', 'recordtoko' ),

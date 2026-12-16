@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, qr code
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.7.8
+Stable tag: 0.7.9
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -240,9 +240,9 @@ Scanning with the laptop's built-in camera works too: click "Start camera" and h
 
 **Printing your first stickers (Stickers tab)**
 
-1. Open the Stickers tab. It lists published records with stock (and stock management), with LP selected and "Only without a sticker" on. "Listed on Discogs" lists instead what you put on Discogs since a moment (last hour, today, or one you choose). Both show the newest on top and print oldest first. "Fetch now" (shop managers) gets new Discogs listings right away.
+1. Open the Stickers tab. It lists published records with stock (and stock management), with LP selected and "Only without a sticker" on. "Listed on Discogs" lists instead what you put on Discogs since a moment (last hour, today, or one you choose). Both show the newest on top and print in that order. "Fetch now" (shop managers) gets new Discogs listings right away.
 2. Choose "LP", "Singles", "Other" or "All", or search by artist, title or number. Switch off "Only without a sticker" to also see records that already have one, with the date it was printed and, with a price on stickers, whether the price changed since; "Only with a changed price" lists just those. The format filter reads the format attribute (see "Record format" above); without it every filter shows all records. Developers: filters `rtfs_format_taxonomy` and `rtfs_format_groups`.
-3. Tick records, or tap "Select all" ("Load more" shows the next 100). Ticked records go into the sticker queue, which stays through searches, filters and restarts.
+3. Tick records, or tap "Select all" ("Load more" shows the next 100). Ticked records go into the sticker queue, which stays through searches, filters and restarts and prints the newest first.
 4. Tap "Print" (or "Print all …" under "Listed on Discogs"): the app makes a numbered print job and prints it in portions of 200 (see FAQ: printing from a phone or a laptop).
 5. The app asks "Did stickers 1–45 come out right? Then they are marked as printed." Tap OK when they did: they leave the "Only without a sticker" list. Paper or ink ran out? Tap Cancel, tap the last good sticker, then "Continue printing from no. …" or "Everything up to no. … printed fine".
 
@@ -558,6 +558,9 @@ Maybe: eBay is feasible (with your own free eBay developer keys), Vinted has no 
 
 == Upgrade Notice ==
 
+= 0.7.9 =
+Scan app: new sticker print jobs put the record listed last first, from the Stickers list and from the sticker queue, so the pile of stickers lies the same way as your stack of records.
+
 = 0.7.8 =
 Fix for following a split listing (0.7.7): a copy of the same record that you list on Discogs minutes after a sale is no longer taken for the copies Discogs moved to a new listing.
 
@@ -616,6 +619,9 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.7.9 - 2026-12-16 =
+* Changed: every sticker print job in the scan app puts the record listed last first: "Print all" under "Listed on Discogs" as the list shows it, and the sticker queue however its records were ticked (the queue shows that order too). The printer lays each sticker under the one before, so with the oldest printed first (0.7.6 to 0.7.8; the queue in the order ticked) the pile of stickers lay the other way round from the stack of records. Every record the app gets (scan, Search, Stickers list) now says when it was listed on Discogs, or else added to the shop. A record queued before the update gets that moment when the Stickers list or Search shows it again; until then it prints after the others. A print job started before the update keeps its order and numbers; start a new one to print newest first.
 
 = 0.7.8 - 2026-12-15 =
 * Fix: following a split listing (0.7.7) no longer takes a copy you list yourself for the copies Discogs moved. The record follows a new listing only when it was posted from a minute before to two minutes after the order (Discogs posts it in the same second; half a minute either side when the listing's quantity was never read), and not when the record's own count says its listing sold out. A remainder that sold in its turn is followed on only to a listing posted no later than two minutes after it was seen sold. Before, when the last copy of a listing sold while the shop still had a copy (listed from the shop with more copies) or a shop sale open on Discogs, a copy of the same release, condition, sleeve and location you listed later could be linked to the record instead, and with a shop sale open its quantity was lowered on Discogs.

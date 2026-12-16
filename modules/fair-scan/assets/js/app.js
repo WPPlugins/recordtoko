@@ -45,6 +45,7 @@ import {
   hasMore,
   printOrder,
   addAllToQueue,
+  queueOrder,
 } from './sticker-queue.js';
 import { followFetch, fetchMessage } from './fetch-now.js';
 import { afterCheck, attentionCounts, attentionToast, conflictText, liveView, needsCheck, saleNote, stopText, tapGuard, toastSaysAll, todoText, undoKeptOff, undoNotes, undoneText, withoutOrders } from './availability.js';
@@ -1105,6 +1106,11 @@ async function doSearch(q) {
       return;
     }
     msg.textContent = res.body.length ? '' : t('noResults');
+    // A queued record found: the queue gets its fresh snapshot, with when it went up (0.7.9).
+    if (res.body.some((s) => s && inQueue(stickerQueue, s.id))) {
+      stickerQueue = refreshSnaps(stickerQueue, res.body, { keep: true });
+      saveQueue();
+    }
     ul.replaceChildren(
       ...res.body.map((s) => {
         stores.products.put(s);
@@ -1472,7 +1478,7 @@ function allChosen() {
   return stickers.items.length > 0 && stickers.items.every((s) => inQueue(stickerQueue, s.id));
 }
 
-/** Select all: every record shown into the queue, oldest first; select none: every record shown out of it. */
+/** Select all: every record shown into the queue; select none: every record shown out of it. The queue prints newest first (queueOrder()). */
 function toggleAll() {
   if (allChosen()) {
     const shown = new Set(stickers.items.map((s) => s.id));
@@ -1541,7 +1547,8 @@ function openQueue() {
       openQueue();
     })
   );
-  const rows = stickerQueue.map((e) => {
+  // In the order it prints: the record listed last first, however it was ticked (0.7.9).
+  const rows = queueOrder(stickerQueue).map((e) => {
     const sub = stickerListLine(e.snap, t, C.locale);
     const tools = h(
       'div',
@@ -1610,9 +1617,9 @@ function cardQueue(s, on) {
   if (onCard(s.id)) drawCard();
 }
 
-/** A numbered print job out of the queue (in its order) or the since list (oldest first); it replaces the last one. */
+/** A numbered print job out of the queue or the since list, the record listed last first (0.7.9); it replaces the last one. */
 function startJob(source) {
-  const entries = source === 'since' ? printOrder(stickers.items).map((s) => ({ id: s.id, count: sinceCount(s), snap: snapshot(s) })) : stickerQueue;
+  const entries = source === 'since' ? printOrder(stickers.items).map((s) => ({ id: s.id, count: sinceCount(s), snap: snapshot(s) })) : queueOrder(stickerQueue);
   const job = createJob(entries, { source });
   if (!job.ids.length) return;
   if (printJob && !jobFinished(printJob) && !window.confirm(t('jobReplaceAsk', printJob.done, printJob.ids.length))) return;
