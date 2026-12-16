@@ -16,12 +16,13 @@ namespace RecordToko;
  *
  * This class makes the record follow the new listing instead: right after
  * the sales of an order are applied (afterOrder()), for each listing whose
- * record still holds copies or shop sales open on Discogs, it reads the
- * listing. Sold there: it looks for the remainder among the newest listings
- * (every status, newest first: a remainder that sold in its turn still
- * counts) — the same release, condition, sleeve and location, posted from
- * shortly before the order on, unknown to the shop; the first one posted
- * wins. The store then moves the record's link to it (ListingSplitStore):
+ * record still holds copies or shop sales open on Discogs, and by its own
+ * count expects copies left on that listing (0.7.8), it reads the listing.
+ * Sold there: it looks for the remainder among the newest listings (every
+ * status, newest first: a remainder that sold in its turn still counts) —
+ * the same release, condition, sleeve and location, posted from shortly
+ * before the order to shortly after it (0.7.8), unknown to the shop; the
+ * one posted closest to the order wins. The store then moves the record's link to it (ListingSplitStore):
  * same SKU, same stock and counters. Still For Sale: Discogs lowered the
  * quantity of the listing itself, nothing to follow.
  *
@@ -40,8 +41,25 @@ namespace RecordToko;
 final class ListingSplitFollower {
     /** Poll-state key of the sales waiting for their remainder. */
     private const KEY = 'splits_waiting';
-    /** Seconds a remainder may be posted before the order's own time. */
+    /**
+     * Seconds a remainder may be posted before the order's own time (0.7.8: was
+     * MARGIN). Discogs posts it in the second of the order.
+     */
+    private const BEFORE = 60;
+    /** Seconds a remainder that was Sold itself may wait from before its own posting. */
     private const MARGIN = 300;
+    /**
+     * Seconds a remainder may be posted after the order's own time (0.7.8). Discogs
+     * posts it in the second of the order (seen 08-12 and 09-12-2026); a copy of the
+     * release listed minutes later is the seller's own listing.
+     */
+    private const AFTER = 120;
+    /**
+     * Seconds either side of the order's own time when the record's count of
+     * copies left is not known (0.7.8): its listing was never read, e.g. listed
+     * from the shop with more copies in the shop than on Discogs.
+     */
+    private const NEAR = 30;
     /** Pages of the newest listings read at most per sale. */
     private const PAGES = 3;
     /** Reads of a Sold listing without finding its remainder before giving up. */
@@ -424,7 +442,19 @@ final class ListingSplitFollower {
             return 'done'; // still For Sale: Discogs lowered this listing's own quantity
         }
         $release = (int) $entry['release'] > 0 ? (int) $entry['release'] : (int) ( $sold['release']['id'] ?? 0 );
-        $rest    = $this->remainder( $listingId, $sold, $release, (int) $entry['since'], $username );
+        $since   = (int) $entry['since'];
+        if ( '' === (string) $entry['order'] ) {
+            // A remainder that was Sold itself (chain()): its sale's moment is not known,
+            // but that sale, and the remainder Discogs posted for it, came before the
+            // record saw it Sold ('noted').
+            $window = array( $since - self::MARGIN, (int) $entry['noted'] + self::AFTER );
+        } elseif ( (int) ( $record['last_qty'] ?? 0 ) <= 0 ) {
+            // No count of copies left: only a listing posted right at the order.
+            $window = array( $since - self::NEAR, $since + self::NEAR );
+        } else {
+            $window = array( $since - self::BEFORE, $since + self::AFTER );
+        }
+        $rest    = $this->remainder( $listingId, $sold, $release, $since, $window, $username );
         if ( null === $rest ) {
             return 'wait';
         }
@@ -455,17 +485,21 @@ final class ListingSplitFollower {
 
     /**
      * The listing Discogs made for the copies left of $listingId: among the
-     * newest listings posted from MARGIN before the sale ($since) on, with
-     * the sold listing's release, condition, sleeve and location, that no
-     * product knows — the one posted closest to the sale (Discogs posts it
-     * in the same second), not a copy the seller listed by hand minutes
-     * before. Pages are read while they reach back that far.
+     * newest listings posted within $window (from, to), with the sold
+     * listing's release, condition, sleeve and location, that no product
+     * knows — the one posted closest to $since: the order's time (Discogs
+     * posts the remainder in the same second), or for a remainder that was
+     * Sold itself its own posting. A copy the seller listed by hand minutes
+     * before or after the sale falls outside the window (0.7.8). Pages are
+     * read while they reach back that far.
+     *
+     * @param array{0:int,1:int} $window
      */
-    private function remainder( int $listingId, array $sold, int $release, int $since, string $username ): ?array {
+    private function remainder( int $listingId, array $sold, int $release, int $since, array $window, string $username ): ?array {
         if ( '' === $username || $release <= 0 ) {
             return null;
         }
-        $from = $since - self::MARGIN;
+        list( $from, $to ) = $window;
         $best = null;
         for ( $page = 1; $page <= self::PAGES; $page++ ) {
             $result = $this->client->getNewestListings( $username, $page );
@@ -478,6 +512,9 @@ final class ListingSplitFollower {
                 if ( false === $posted || $posted < $from ) {
                     $older = true;
                     continue;
+                }
+                if ( $posted > $to ) {
+                    continue; // listed after the sale: the seller's own listing, not Discogs' remainder
                 }
                 $id = (int) ( $listing['id'] ?? 0 );
                 if ( $id <= $listingId || ! in_array( (string) ( $listing['status'] ?? '' ), array( 'For Sale', 'Sold' ), true )
@@ -509,8 +546,9 @@ final class ListingSplitFollower {
 
     /**
      * The record linked to $listingId that has something to follow: its own
-     * product (not a foreign SKU), stock managed, linked to this listing, and
-     * holding copies or shop sales still open on Discogs. null otherwise.
+     * product (not a foreign SKU), stock managed, linked to this listing,
+     * holding copies or shop sales still open on Discogs, and expecting
+     * copies left on the listing. null otherwise.
      */
     private function record( int $listingId ): ?array {
         $product = $this->store->findBySku( 'RTK-' . $listingId );
@@ -521,6 +559,16 @@ final class ListingSplitFollower {
             return null;
         }
         if ( (int) ( $product['stock'] ?? 0 ) <= 0 && (int) ( $product['pending'] ?? 0 ) <= 0 ) {
+            return null;
+        }
+        // Discogs only splits a listing that held more copies than its sales took. By the
+        // record's own count (the Discogs quantity read before, minus the Discogs sales
+        // booked since) none is left: the listing sold out, and a copy of the release
+        // listed after it is the seller's own listing — e.g. a shop sale still open (0.7.8).
+        // A listing never read has no count (0): attempt() then only takes a listing
+        // posted right at the order.
+        $read = (int) ( $product['last_qty'] ?? 0 );
+        if ( $read > 0 && $read - (int) ( $product['sales_since'] ?? 0 ) <= 0 ) {
             return null;
         }
         return $product;

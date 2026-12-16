@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, qr code
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.7.7
+Stable tag: 0.7.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -558,6 +558,9 @@ Maybe: eBay is feasible (with your own free eBay developer keys), Vinted has no 
 
 == Upgrade Notice ==
 
+= 0.7.8 =
+Fix for following a split listing (0.7.7): a copy of the same record that you list on Discogs minutes after a sale is no longer taken for the copies Discogs moved to a new listing.
+
 = 0.7.7 =
 A record whose Discogs listing is split after a sale follows the new listing instead of coming back as a second product. The scan app checks Discogs and the webshop before booking a sale. New: the format attribute at import, "Fill the format" and "Fetch now".
 
@@ -613,6 +616,9 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.7.8 - 2026-12-15 =
+* Fix: following a split listing (0.7.7) no longer takes a copy you list yourself for the copies Discogs moved. The record follows a new listing only when it was posted from a minute before to two minutes after the order (Discogs posts it in the same second; half a minute either side when the listing's quantity was never read), and not when the record's own count says its listing sold out. A remainder that sold in its turn is followed on only to a listing posted no later than two minutes after it was seen sold. Before, when the last copy of a listing sold while the shop still had a copy (listed from the shop with more copies) or a shop sale open on Discogs, a copy of the same release, condition, sleeve and location you listed later could be linked to the record instead, and with a shop sale open its quantity was lowered on Discogs.
 
 = 0.7.7 - 2026-12-15 =
 * Fix: when one copy of a Discogs listing with more copies sells, Discogs marks that listing Sold and moves the copies left to a new listing. RecordToko now moves the record's link to that new listing, keeping its SKU, stock and counters, so those copies no longer come back as a second product through the automatic import or the daily reconciliation. New listings of that release wait until the record has followed; "Recent sync activity" shows each move.
