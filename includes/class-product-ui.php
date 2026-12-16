@@ -9,7 +9,8 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  * it renders an opt-out checkbox for the Discogs sync, a read-only link
  * to the listing and the price-lock checkbox (meta _recordtoko_price_lock);
  * the conditions and the release ID then say they are a copy of the
- * listing (not sent to Discogs, replaced by a re-import).
+ * listing (not sent to Discogs; the daily run puts the conditions back,
+ * a re-import the release ID).
  * For every product it renders the media/sleeve condition selects
  * (metas _recordtoko_media_condition / _recordtoko_sleeve_condition),
  * the Discogs release-ID field (meta _recordtoko_release_id), the
@@ -55,11 +56,15 @@ class RecordToko_Product_Ui {
         echo '<p class="form-field"><strong>' . esc_html__( 'RecordToko', 'recordtoko' ) . '</strong></p>';
 
         $linked = null !== $product && '' !== (string) $product->get_meta( '_recordtoko_listing_id' );
-        // On a linked record these are a copy of the listing: never sent to Discogs, and a
-        // re-import replaces them (0.7.6). Said on each, so a regrade is made on Discogs.
+        // On a linked record these are a copy of the listing, never sent to Discogs: the daily run
+        // puts the conditions back to what it says (0.8.0), a re-import the release ID. Said on
+        // each, so a regrade is made on Discogs.
         $from_listing = $linked
-            ? array( 'description' => __( 'Copied from the Discogs listing: a change here is not sent to Discogs, and a re-import replaces it. Change it on Discogs.', 'recordtoko' ) )
+            ? array( 'description' => __( 'Copied from the Discogs listing: a change here is not sent to Discogs, and RecordToko puts back what the listing says. Change it on Discogs.', 'recordtoko' ) )
             : array();
+        $release_note = $linked
+            ? __( 'Copied from the Discogs listing: a change here is not sent to Discogs, and a re-import replaces it.', 'recordtoko' )
+            : __( 'Links this record to a Discogs release for listing and enrichment.', 'recordtoko' );
 
         if ( $linked ) {
             woocommerce_wp_checkbox(
@@ -115,7 +120,7 @@ class RecordToko_Product_Ui {
             array(
                 'id'                => '_recordtoko_release_id',
                 'label'             => __( 'Discogs release ID', 'recordtoko' ),
-                'description'       => $from_listing['description'] ?? __( 'Links this record to a Discogs release for listing and enrichment.', 'recordtoko' ),
+                'description'       => $release_note,
                 'type'              => 'number',
                 'class'             => 'short',
                 'custom_attributes' => array(

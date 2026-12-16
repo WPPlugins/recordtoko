@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, qr code
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.7.9
+Stable tag: 0.8.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -48,7 +48,7 @@ Setup: see Installation. Every screen, setting and message: see the FAQ.
 The sync needs your Discogs access token; without one nothing is scheduled and the Sync tab says so.
 
 * **The order check** (every 5 minutes by default): a Discogs sale lowers the shop stock by one copy, so a record cannot sell twice; a cancelled one brings it back.
-* **The daily reconciliation** compares your whole Discogs inventory with the shop and repairs differences. It catches sales made during practice mode, raises the shop stock when you added copies on Discogs, and takes a record out of stock when you deleted its listing on Discogs - unless unusually many listings go missing at once: then a safety brake leaves them alone and tells you, until a sample checked with Discogs confirms the deletions (then processed a portion per night). A product whose listing sold out is unlinked here, so it can be listed again when stock returns; raise its stock only after that, or this run sets it back to 0. It adds new listings the order check missed (up to 25 a day) and fills in missing record details on older linked products (never overwriting, at most 300 a day). It also keeps each record's Discogs price, and the Notes line of an imported product follows your Discogs notes unless you edited it in the shop.
+* **The daily reconciliation** compares your whole Discogs inventory with the shop and repairs differences. It catches sales made during practice mode, raises the shop stock when you added copies on Discogs, and takes a record out of stock when you deleted its listing on Discogs - unless unusually many listings go missing at once: then a safety brake leaves them alone and tells you, until a sample checked with Discogs confirms the deletions (then processed a portion per night). A product whose listing sold out is unlinked here, so it can be listed again when stock returns; raise its stock only after that, or this run sets it back to 0. It adds new listings the order check missed (up to 25 a day) and fills in missing record details on older linked products (at most 300 a day). It also keeps each record's Discogs price, and lets the media and sleeve condition and the Notes line follow Discogs, in the product text too unless you edited that text in the shop.
 * **A shop sale** (a paid order, a till sale, a Fair/Shop Scan sale, a stock edit by hand, Products → Bulk edit, or records added to or removed from an order in wp-admin) sets a single-copy listing to **Draft** (reversible) or lowers a multi-copy listing by one. A copy that is really back in the shop (a cancelled or refunded order) puts a single-copy listing back on sale.
 * **Sold in both channels at once**: the first paid order wins and the Sync tab shows the conflict; RecordToko never cancels a Discogs order.
 
@@ -164,7 +164,7 @@ Use the unmodified export from Discogs (Marketplace → Export inventory), made 
 
 Per record an import creates a WooCommerce product with the SKU `RTK-<Discogs listing ID>`; the name "Artist – Title (Format, Year)"; a description with label and catalogue number, media and sleeve condition, your notes and a track list table; the cover image; genres and styles as categories; stock from the number of copies; the record details (condition, catalogue number, release ID); and the shipping weight from the CSV's `weight` column (grams, converted to your store's weight unit; a hand-set weight is kept when the listing has none). Listings that are not "For Sale" arrive as drafts, published once their listing is For Sale.
 
-Re-importing is safe: records are matched by SKU, so you get updates, not duplicates. Price, status, categories and record details are refreshed; stock is never raised by an import (an export can be older than the last reconciliation). The product name, descriptions, any photo you added yourself and a price you set by hand are left untouched (the daily reconciliation does follow the Notes line, see How syncing works). Products that RecordToko did not create are never touched, even if their SKU matches.
+Re-importing is safe: matched by SKU, records are updated, not duplicated. Price, status, categories, catalogue number and release ID are refreshed; stock is never raised by an import (an export can be older than the last reconciliation). The product name, descriptions, any photo you added yourself and a price you set by hand are left untouched (the daily reconciliation follows the Notes line and grades, see How syncing works). Products that RecordToko did not create are never touched, even if their SKU matches.
 
 **Record format**
 
@@ -371,7 +371,7 @@ Yes, on the VAT tab. It is a bookkeeping aid, not tax advice.
 
 = What does RecordToko add to the product editor? =
 
-In the General panel, under "RecordToko": for records linked to Discogs "Do not offer this record on Discogs", a link to the listing, and "Price locked" (set automatically when you edit the price by hand; untick to let the price rule take over again); for every product "Media condition", "Sleeve condition", "Discogs release ID" (links the record to a Discogs release for listing and enrichment), "Purchase price" (for the margin report) and "Margin-scheme item (second-hand, bought without deductible VAT)". On a linked record, conditions and release ID copy the Discogs listing: change them there (a change in the shop is not sent, and a re-import replaces it).
+In the General panel, under "RecordToko": for records linked to Discogs "Do not offer this record on Discogs", a link to the listing, and "Price locked" (set automatically when you edit the price by hand; untick to let the price rule take over again); for every product "Media condition", "Sleeve condition", "Discogs release ID" (links the record to a Discogs release for listing and enrichment), "Purchase price" (for the margin report) and "Margin-scheme item (second-hand, bought without deductible VAT)". On a linked record, conditions and release ID copy the Discogs listing and a shop change is not sent: the conditions are put back daily (change them on Discogs), the release ID by a re-import.
 
 = Which warnings does RecordToko show in wp-admin? =
 
@@ -537,7 +537,7 @@ The sticker font knows Western European characters only; other scripts (such as 
 
 = Troubleshooting: no catalogue number or condition on the card =
 
-Older products may miss these details; the daily reconciliation fills them in for records still linked to a Discogs listing (not in practice mode for shop stock). You can also set the conditions in the product editor.
+Older products may miss these details; the daily reconciliation fills them in for records still linked to a Discogs listing (not in practice mode for shop stock). Unlinked records: set the conditions in the product editor.
 
 = Will RecordToko support other marketplaces, like eBay? =
 
@@ -557,6 +557,9 @@ Maybe: eBay is feasible (with your own free eBay developer keys), Vinted has no 
 10. The Orders dashboard: your latest Discogs and shop orders side by side, per-channel totals and your slowest movers.
 
 == Upgrade Notice ==
+
+= 0.8.0 =
+The daily reconciliation now lets the media and sleeve condition follow Discogs: in the record details, and in the description and short description where RecordToko wrote them. A grade typed in the shop for a linked record is put back to what Discogs says.
 
 = 0.7.9 =
 Scan app: new sticker print jobs put the record listed last first, from the Stickers list and from the sticker queue, so the pile of stickers lies the same way as your stack of records.
@@ -619,6 +622,11 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.8.0 - 2026-12-16 =
+* New: the daily reconciliation lets the media and sleeve condition of a linked record follow its Discogs listing: in the record details (scan app, stickers), in the "Media condition" and "Sleeve condition" lines of the description and in the short description. Text changes only where it still reads as RecordToko wrote it, each line on its own (also the empty Sleeve condition line of a record imported without a sleeve grade); text you edited stays yours and the Sync log says so once. An empty grade on Discogs never clears one. Not for sold listings; a record listed from the shop keeps its own text (only the record details follow). With "Practice mode — shop stock" on it only logs what would change; at most 300 products a day, shared with record details and notes; nothing is sent to Discogs.
+* Changed: a grade typed in the shop for a linked record is put back to what the listing says (the product editor says so); change it on Discogs. A re-import no longer overwrites a grade a product already has: the daily reconciliation follows a change from live data, as an export can be older.
+* Fix: the short description of a record without a sleeve grade no longer ends in a slash.
 
 = 0.7.9 - 2026-12-16 =
 * Changed: every sticker print job in the scan app puts the record listed last first: "Print all" under "Listed on Discogs" as the list shows it, and the sticker queue however its records were ticked (the queue shows that order too). The printer lays each sticker under the one before, so with the oldest printed first (0.7.6 to 0.7.8; the queue in the order ticked) the pile of stickers lay the other way round from the stack of records. Every record the app gets (scan, Search, Stickers list) now says when it was listed on Discogs, or else added to the shop. A record queued before the update gets that moment when the Stickers list or Search shows it again; until then it prints after the others. A print job started before the update keeps its order and numbers; start a new one to print newest first.

@@ -193,6 +193,11 @@ class ReconcileRunner {
      *            would have); notes_by_hand: left alone, edited by the seller;
      *            notes_new: notes recorded for the first time; notes_left:
      *            waiting past this run's portion (0.7.1)
+     *   grades   products whose media/sleeve condition followed Discogs (0.8.0;
+     *            in practice mode: would have); grades_by_hand: of those, the
+     *            ones with shop text that did not read the previous grade,
+     *            left alone (the field still followed); grades_left: waiting
+     *            past this run's portion
      *   shared   listings linked to more than one product (0.7.6, see sharedLinks())
      *   capped   how many listings Discogs has when the inventory read stopped at
      *            its page cap (0.7.6); 0 = read in full
@@ -252,7 +257,7 @@ class ReconcileRunner {
             'budget'  => self::PORTION,
             'missing' => null,        // the missing pass's records, once planned
             'at'      => 0,           // the next of those
-            'sum'     => array( 'checked' => 0, 'fixed' => 0, 'attention' => 0, 'unknown' => 0, 'detached' => 0, 'relinked' => 0, 'shop_sold_open' => 0, 'missing' => 0, 'gone' => 0, 'error' => 0, 'brake' => false, 'missing_left' => 0, 'details' => 0, 'prices' => 0, 'details_left' => 0, 'notes' => 0, 'notes_by_hand' => 0, 'notes_new' => 0, 'notes_left' => 0, 'shared' => 0, 'capped' => 0 ),
+            'sum'     => array( 'checked' => 0, 'fixed' => 0, 'attention' => 0, 'unknown' => 0, 'detached' => 0, 'relinked' => 0, 'shop_sold_open' => 0, 'missing' => 0, 'gone' => 0, 'error' => 0, 'brake' => false, 'missing_left' => 0, 'details' => 0, 'prices' => 0, 'details_left' => 0, 'notes' => 0, 'notes_by_hand' => 0, 'notes_new' => 0, 'notes_left' => 0, 'grades' => 0, 'grades_by_hand' => 0, 'grades_left' => 0, 'shared' => 0, 'capped' => 0 ),
         ) );
     }
 
@@ -499,12 +504,14 @@ class ReconcileRunner {
      *     RecordDetailsStore), not in practice mode;
      *   - the notes, where they differ from the ones RecordToko adopted (see
      *     followNotes());
+     *   - the media and sleeve condition, where Discogs says something else
+     *     than the shop field (0.8.0, see followGrades());
      *   - the shop price, where the Discogs price changed and the seller
      *     opted in (0.7.6, see shopPriceToFollow()); past the portion the
      *     Discogs price is not stored yet, so the next run follows it. In
      *     practice mode it is stored, and the price the shop price came from
      *     is kept until a run after practice mode follows it.
-     * Of the last three, at most PORTION products get a write (or, in practice
+     * Of the last four, at most PORTION products get a write (or, in practice
      * mode, a "would" line); a product that needs both counts once. Past the
      * portion, what each product still needs is only counted (…_left), never
      * written.
@@ -522,12 +529,14 @@ class ReconcileRunner {
                 $notes = null;
             }
             $details = $this->detailsToFill( $productId, $item['details'] );
-            if ( 0 === $details && null === $notes ) {
+            $grades  = $this->gradesToFollow( $productId, $item['grades'] ?? null );
+            if ( 0 === $details && null === $notes && null === $grades ) {
                 continue;
             }
             if ( $budget <= 0 ) {
                 $sum['details_left'] += $details > 0 ? 1 : 0;
                 $sum['notes_left']   += null !== $notes ? 1 : 0;
+                $sum['grades_left']  += null !== $grades ? 1 : 0;
                 continue;
             }
             $budget--;
@@ -536,6 +545,10 @@ class ReconcileRunner {
             }
             if ( null !== $notes ) {
                 $this->followNotes( $productId, $item['sku'], $notes['old'], $notes['new'], $sum );
+            }
+            if ( null !== $grades ) {
+                // After the notes: both may change the description, each reads it fresh.
+                $this->followGrades( $productId, $item['sku'], ! empty( $item['from_shop'] ), $grades, $sum );
             }
         }
     }
@@ -749,6 +762,143 @@ class ReconcileRunner {
         $sum['notes']++;
     }
 
+    /**
+     * The grades the follow-up would let follow Discogs (0.8.0), or null:
+     * only a field the shop has, that Discogs has too and words differently.
+     * An empty field is filled by the record details instead (no text, no
+     * log line), in the same run: its Discogs grade is in 'new' too, as the
+     * grade the text may show when the other one follows. An empty grade on
+     * Discogs never clears one.
+     *
+     * @param array{condition:string,sleeve_condition:string}|null $grades the listing's grades (null: sold)
+     * @return array{old:array{condition:string,sleeve_condition:string},new:array{condition:string,sleeve_condition:string},fields:string[]}|null
+     */
+    private function gradesToFollow( int $productId, ?array $grades ): ?array {
+        if ( null === $grades || ! $this->store instanceof GradesStore ) {
+            return null;
+        }
+        $old    = $this->store->productGrades( $productId );
+        $new    = $old;
+        $fields = array();
+        foreach ( array( 'condition', 'sleeve_condition' ) as $field ) {
+            $discogs = trim( (string) ( $grades[ $field ] ?? '' ) );
+            if ( '' === $discogs ) {
+                continue;
+            }
+            if ( '' === $old[ $field ] ) {
+                $new[ $field ] = $discogs; // filled by the record details in this run
+            } elseif ( DescriptionText::squash( $old[ $field ] ) !== DescriptionText::squash( $discogs ) ) {
+                $new[ $field ] = $discogs;
+                $fields[]      = $field;
+            }
+        }
+        return array() !== $fields ? array( 'old' => $old, 'new' => $new, 'fields' => $fields ) : null;
+    }
+
+    /**
+     * Lets the media and sleeve condition of one product follow Discogs
+     * (0.8.0): the field, and for a record an import described, each grade
+     * line in the description and the short description — each on its own,
+     * and only where it still reads as RecordToko wrote it (GradeLine): the
+     * previous grade, or for a record imported without a sleeve grade (the
+     * field filled since) an empty Sleeve line and the media grade alone as
+     * short description — only both together, as one of them alone is the
+     * seller's doing; both then get the sleeve grade in the same run.
+     * Text that already reads the new grade needs nothing (only the field was
+     * typed over in the shop, or an earlier run stopped after the text), nor
+     * does text that shows no grade (no such line, an empty short
+     * description). Text that reads something else (edited in the shop, or
+     * not updated since an earlier change) stays as it is: one log line, and
+     * the field still follows, so the same change is not logged again. A record listed from the shop has its own text:
+     * only the field follows. Practice mode writes nothing and logs what
+     * would happen, so the change is still there when practice mode is off.
+     * Nothing goes to Discogs.
+     *
+     * @param array{old:array{condition:string,sleeve_condition:string},new:array{condition:string,sleeve_condition:string},fields:string[]} $grades
+     */
+    private function followGrades( int $productId, string $sku, bool $fromShop, array $grades, array &$sum ): void {
+        $old    = $grades['old'];
+        $new    = $grades['new'];
+        $byHand = false;
+        // What the text may show for a field the shop had empty: the grade the record details fill in now.
+        $was = array();
+        foreach ( $old as $field => $grade ) {
+            $was[ $field ] = '' !== $grade ? $grade : $new[ $field ];
+        }
+        $description = null;
+        $short       = null;
+        if ( ! $fromShop ) {
+            $now         = $this->store->productDescription( $productId );
+            $description = $now;
+            $shortNow    = $this->store->productShortDescription( $productId );
+            // Imported without a sleeve grade: the import left the Sleeve line empty and wrote the
+            // media grade alone ("media /" before 0.8.0). Both together, or it is the seller's text.
+            // That media grade is the previous one, or already the new one (only the field was typed over).
+            $shortMedia = null;
+            foreach ( array( $was['condition'], $new['condition'] ) as $media ) {
+                if ( null === $shortMedia && GradeLine::readsShort( $shortNow, $media, '' ) ) {
+                    $shortMedia = $media;
+                }
+            }
+            $noSleeve = null !== $shortMedia && GradeLine::hasEmptyLine( $now, GradeLine::SLEEVE );
+            foreach ( $grades['fields'] as $field ) {
+                $label = 'condition' === $field ? GradeLine::MEDIA : GradeLine::SLEEVE;
+                // Nothing to do where the text already reads the new grade (only the shop field
+                // was off, typed in the shop) or shows no such line at all.
+                if ( ! GradeLine::hasLine( $description, $label ) || GradeLine::reads( $description, $label, $new[ $field ] ) ) {
+                    continue;
+                }
+                // Each line on its own: one that reads something else stays, the other still follows.
+                $next = GradeLine::follow( $description, $label, $old[ $field ], $new[ $field ] );
+                if ( null === $next && $noSleeve && 'sleeve_condition' === $field ) {
+                    $next = GradeLine::follow( $description, $label, '', $new[ $field ] );
+                }
+                if ( null === $next ) {
+                    $byHand = true;
+                } else {
+                    $description = $next;
+                }
+            }
+            // Imported without a sleeve grade, the sleeve unchanged: the short description gets the
+            // grade the field has below, so the empty Sleeve line gets it too — both stay in step.
+            if ( $noSleeve && '' !== $new['sleeve_condition'] && ! in_array( 'sleeve_condition', $grades['fields'], true ) ) {
+                $description = GradeLine::follow( $description, GradeLine::SLEEVE, '', $new['sleeve_condition'] ) ?? $description;
+            }
+            $description = $description !== $now ? $description : null;
+            if ( '' !== trim( $shortNow ) && ! GradeLine::readsShort( $shortNow, $new['condition'], $new['sleeve_condition'] ) ) {
+                $short  = $noSleeve
+                    ? GradeLine::followShort( $shortNow, $shortMedia, '', $new['condition'], $new['sleeve_condition'] )
+                    : GradeLine::followShort( $shortNow, $was['condition'], $was['sleeve_condition'], $new['condition'], $new['sleeve_condition'] );
+                $byHand = $byHand || null === $short;
+                $short  = $short !== $shortNow ? $short : null;
+            }
+        }
+        if ( ! $this->practice ) {
+            // The text first, then the field: should the field not get written, the next run
+            // finds the text already reading the new grade and only writes the field.
+            if ( null !== $description ) {
+                $this->store->storeDescription( $productId, $description );
+            }
+            if ( null !== $short ) {
+                $this->store->storeShortDescription( $productId, $short );
+            }
+            $this->store->storeGrades( $productId, $new['condition'], $new['sleeve_condition'] );
+        }
+        $details = array();
+        foreach ( $grades['fields'] as $field ) {
+            $details[] = sprintf(
+                '%s follows Discogs — shop updated (was "%s", now "%s")',
+                'condition' === $field ? 'media condition' : 'sleeve condition',
+                $old[ $field ],
+                $new[ $field ]
+            );
+        }
+        $detail = implode( '; ', $details ) . ( $byHand ? ' — the media/sleeve condition in the shop text does not read the previous grade (edited in the shop, or not updated since an earlier change), that text is left as it is' : '' );
+        $this->log->log( $sku, 'grade-update' . ( $this->practice ? ' (practice mode)' : '' ), $detail );
+        $sum['grades']++;
+        $sum['grades_by_hand'] += $byHand ? 1 : 0;
+    }
+
     /** How many record details the follow-up would add to a product (0 = none, or not now). */
     private function detailsToFill( int $productId, array $details ): int {
         if ( $this->practice || ! $this->store instanceof RecordDetailsStore ) {
@@ -842,6 +992,10 @@ class ReconcileRunner {
                 ? NotesText::typed( (string) $listing['comments'] ) : null,
             // Where the record is stored and when it was posted, for the scan app (0.7.6).
             'place'   => 'Sold' !== $status ? self::listingPlace( $listing ) : null,
+            // The media and sleeve condition follow Discogs while the listing is not sold
+            // (0.8.0); the text only for a record an import described.
+            'grades'    => 'Sold' !== $status ? array_intersect_key( self::recordDetails( $listing ), array( 'condition' => 1, 'sleeve_condition' => 1 ) ) : null,
+            'from_shop' => ! empty( $product['from_shop'] ),
         );
         $stock      = (int) ( $product['stock'] ?? 0 );
         $posted     = isset( $listing['posted'] ) && '' !== (string) $listing['posted'] ? (string) $listing['posted'] : null;
@@ -1839,7 +1993,27 @@ class ReconcileRunner {
         $line .= $this->portionPart( 'shop price follows Discogs for', (int) ( $sum['shop_prices'] ?? 0 ), (int) ( $sum['prices_left'] ?? 0 ) );
         $line .= $this->portionPart( 'notes followed from now on for', (int) $sum['notes_new'], 0 );
         $line .= $this->notesPart( (int) $sum['notes'], (int) $sum['notes_by_hand'], (int) $sum['notes_left'] );
+        $line .= $this->gradesPart( (int) ( $sum['grades'] ?? 0 ), (int) ( $sum['grades_by_hand'] ?? 0 ), (int) ( $sum['grades_left'] ?? 0 ) );
         return $line;
+    }
+
+    /** "; media/sleeve condition followed for 2 products, 1 with the shop text left alone because …, 5 still to do" — empty when nothing happened (0.8.0). */
+    private function gradesPart( int $done, int $byHand, int $left ): string {
+        if ( 0 === $done + $left ) {
+            return '';
+        }
+        $part = sprintf(
+            $this->practice ? '; media/sleeve condition would be followed for %s product%s (practice mode)' : '; media/sleeve condition followed for %s product%s',
+            number_format( $done ),
+            1 === $done ? '' : 's'
+        );
+        if ( $byHand > 0 ) {
+            $part .= sprintf( ', %s with the shop text left alone because it does not read the previous grade', number_format( $byHand ) );
+        }
+        if ( $left > 0 ) {
+            $part .= sprintf( ', %s still to do', number_format( $left ) );
+        }
+        return $part;
     }
 
     /** "; notes updated for 2 products, 1 left alone because …, 5 still to do" — empty when nothing happened. */

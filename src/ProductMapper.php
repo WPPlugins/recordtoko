@@ -34,7 +34,8 @@ class ProductMapper {
             'discogs_price'    => null === $discogsPrice ? null : $discogsPrice['price'],
             'discogs_currency' => null === $discogsPrice ? '' : $discogsPrice['currency'],
             'description'      => $description,
-            'short_description'=> htmlspecialchars( $listing['condition'] ) . ' / ' . htmlspecialchars( $listing['sleeve_condition'] ),
+            // "media / sleeve"; only the media grade without a sleeve grade (0.8.0: no dangling slash).
+            'short_description'=> GradeLine::short( (string) $listing['condition'], (string) $listing['sleeve_condition'] ),
             // The notes the description was written with (0.7.1): the reconcile follows them from here.
             'notes'            => (string) $listing['comments'],
             'categories'       => array_values( array_unique( array_merge( $release['genres'], $release['styles'] ) ) ),

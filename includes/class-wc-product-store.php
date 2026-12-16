@@ -62,7 +62,7 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
  *                               (0.7.6, for the Sync tab only, see
  *                               ListingStatusStore; removed with the link)
  */
-class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordToko\RecordDetailsStore, \RecordToko\RecordDetailsCheck, \RecordToko\DiscogsPriceStore, \RecordToko\NotesStore, \RecordToko\ListingRelinkStore, \RecordToko\ListingReviewStore, \RecordToko\ImportDraftStore, \RecordToko\ListingStatusStore, \RecordToko\StockDecrementStore, \RecordToko\TrashedProductStore, \RecordToko\ListingPlaceStore, \RecordToko\RelinkFlagStore, \RecordToko\ShopPriceStore, \RecordToko\ListingSplitStore {
+class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordToko\RecordDetailsStore, \RecordToko\RecordDetailsCheck, \RecordToko\DiscogsPriceStore, \RecordToko\NotesStore, \RecordToko\GradesStore, \RecordToko\ListingRelinkStore, \RecordToko\ListingReviewStore, \RecordToko\ImportDraftStore, \RecordToko\ListingStatusStore, \RecordToko\StockDecrementStore, \RecordToko\TrashedProductStore, \RecordToko\ListingPlaceStore, \RecordToko\RelinkFlagStore, \RecordToko\ShopPriceStore, \RecordToko\ListingSplitStore {
     /** The listing's price on Discogs and its currency (0.7.1). */
     const DISCOGS_PRICE_META    = '_recordtoko_discogs_price';
     const DISCOGS_CURRENCY_META = '_recordtoko_discogs_currency';
@@ -283,6 +283,21 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
      * nothing is pushed to Discogs.
      */
     public function storeDescription( int $id, string $description ): void {
+        $this->update_post_field( $id, 'post_content', $description );
+    }
+
+    /** The short description as stored (0.8.0, for the grades following Discogs). */
+    public function productShortDescription( int $id ): string {
+        return (string) get_post_field( 'post_excerpt', $id, 'raw' );
+    }
+
+    /** The short description alone, the way storeDescription() writes the description (0.8.0). */
+    public function storeShortDescription( int $id, string $short ): void {
+        $this->update_post_field( $id, 'post_excerpt', $short );
+    }
+
+    /** One post field through wp_update_post(): kses off for this write only, the order listener muted. */
+    private function update_post_field( int $id, string $field, string $value ): void {
         $kses = false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' );
         if ( $kses ) {
             kses_remove_filters();
@@ -290,11 +305,29 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         RecordToko_Order_Listener::$suppress = true;
         try {
             // wp_update_post() unslashes what it gets, so it gets slashed data.
-            wp_update_post( wp_slash( array( 'ID' => $id, 'post_content' => $description ) ) );
+            wp_update_post( wp_slash( array( 'ID' => $id, $field => $value ) ) );
         } finally {
             RecordToko_Order_Listener::$suppress = false;
             if ( $kses ) {
                 kses_init_filters();
+            }
+        }
+    }
+
+    /** @return array{condition:string,sleeve_condition:string} the product's grades, trimmed (0.8.0) */
+    public function productGrades( int $id ): array {
+        return array(
+            'condition'        => trim( (string) get_post_meta( $id, self::DETAIL_META['condition'], true ) ),
+            'sleeve_condition' => trim( (string) get_post_meta( $id, self::DETAIL_META['sleeve_condition'], true ) ),
+        );
+    }
+
+    /** Plain meta, like fillRecordDetails(): no product save, nothing pushed; an empty grade is left as it is (0.8.0). */
+    public function storeGrades( int $id, string $condition, string $sleeve ): void {
+        foreach ( array( 'condition' => $condition, 'sleeve_condition' => $sleeve ) as $field => $value ) {
+            $value = sanitize_text_field( $value );
+            if ( '' !== $value ) {
+                update_post_meta( $id, self::DETAIL_META[ $field ], $value );
             }
         }
     }
@@ -309,7 +342,8 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
 
     /**
      * Only missing details are added, as plain post meta: no product save, so
-     * nothing is pushed to Discogs and no other plugin wakes up for it.
+     * nothing is pushed to Discogs and no other plugin wakes up for it. A
+     * grade the product has follows Discogs through storeGrades() (0.8.0).
      */
     public function fillRecordDetails( int $id, array $details ): int {
         $add = $this->details_to_add( $id, $details );
@@ -1165,7 +1199,10 @@ class RecordToko_WC_Product_Store implements \RecordToko\ProductStore, \RecordTo
         // release data anyone can edit on Discogs).
         foreach ( array( 'condition', 'sleeve_condition', 'catno' ) as $field ) {
             $value = ! empty( $def[ $field ] ) ? sanitize_text_field( (string) $def[ $field ] ) : '';
-            if ( '' !== $value ) {
+            // A grade an existing product already has stays (0.8.0): a change on Discogs comes with the
+            // daily reconcile, from live data and in the text too; an export may be older than the change.
+            $keep = ! $is_new && 'catno' !== $field && '' !== trim( (string) $p->get_meta( self::DETAIL_META[ $field ] ) );
+            if ( '' !== $value && ! $keep ) {
                 $p->update_meta_data( self::DETAIL_META[ $field ], $value );
             }
         }

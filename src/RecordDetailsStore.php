@@ -6,7 +6,9 @@ namespace RecordToko;
  * (media and sleeve condition, catalogue number, release id). Products
  * imported before 0.7.0 often lack them; Fair/Shop Scan shows them on its
  * confirm card and the customer QR uses the release id. Only missing values
- * are added: a value already there, perhaps typed by hand, is never touched.
+ * are added: a value already there, perhaps typed by hand, is never touched
+ * here. A media or sleeve condition changed on Discogs is followed by the
+ * reconcile through GradesStore (0.8.0).
  */
 interface RecordDetailsStore {
     /**
