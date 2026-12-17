@@ -613,6 +613,40 @@ class ReconcileRunner {
         return $sum['prices'] > 0 || $sum['shop_prices'] > 0;
     }
 
+    /**
+     * The media and sleeve condition of one listing that was just read on
+     * Discogs (0.8.1): the scan app's check, a sale, or a sticker about to be
+     * printed. It does what the daily run would do with them (see
+     * followGrades()), so the card and the sticker show the grade of now. No
+     * request of its own; the caller has the listing.
+     *
+     * Only a listing that is not sold, only the product the daily run would
+     * act on for it (the record linked to this listing now), and not in
+     * practice mode: there the daily run already says once a day what would
+     * change, a card opened again and again should not. A field the shop has
+     * empty is left to the daily run's record details.
+     *
+     * @return bool true when a grade followed
+     */
+    public function followListingGrades( int $productId, int $listingId, array $listing ): bool {
+        if ( $this->practice || 'Sold' === (string) ( $listing['status'] ?? '' ) ) {
+            return false;
+        }
+        $grades = $this->gradesToFollow( $productId, array_intersect_key( self::recordDetails( $listing ), array( 'condition' => 1, 'sleeve_condition' => 1 ) ) );
+        if ( null === $grades ) {
+            return false; // nothing new, most of the time: no query
+        }
+        $sku      = 'RTK-' . $listingId;
+        $product  = $this->store->findBySku( $sku );
+        $linkedTo = (int) ( $product['listing_id'] ?? 0 );
+        if ( ! $this->owns( $product ) || (int) $product['id'] !== $productId || ( $linkedTo > 0 && $linkedTo !== $listingId ) ) {
+            return false;
+        }
+        $sum = array( 'grades' => 0, 'grades_by_hand' => 0 );
+        $this->followGrades( $productId, $sku, ! empty( $product['from_shop'] ), $grades, $sum );
+        return $sum['grades'] > 0;
+    }
+
     /** Does a price change that practice mode saw wait for this product, with practice mode off now? */
     private function followWaits( int $productId ): bool {
         return ! $this->practice && null !== $this->priceFollow && $this->store instanceof ShopPriceStore && null !== $this->store->priceFollowFrom( $productId );

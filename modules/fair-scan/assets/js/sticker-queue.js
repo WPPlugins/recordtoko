@@ -159,6 +159,11 @@ export function saveJSON(storage, key, value) {
   }
 }
 
+/** A setting kept with saveJSON (0.8.1): on only when true was kept; never set, broken or blocked is off. */
+export function loadFlag(storage, key) {
+  return readJSON(storage, key) === true;
+}
+
 /** The stored queue; whatever is not one gives an empty queue, broken entries are left out. */
 export function loadQueue(storage, key) {
   const raw = readJSON(storage, key);

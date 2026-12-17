@@ -69,6 +69,36 @@ export function searchLines(s, t, locale, now) {
   return [line([placeLine(s, t), (s.formats || []).join(', '), stockLine(s, t)]), copyLine(s, t), stickerLine(s, t, locale, now)].filter(Boolean);
 }
 
+/**
+ * A Search answer (0.8.1): { items, soldHidden } — the records, and how many
+ * sold ones the shop left out (the app's setting hides them). Before 0.8.1
+ * the answer was the bare list. null when it is neither (an error).
+ */
+export function searchAnswer(body) {
+  if (Array.isArray(body)) return { items: body, soldHidden: 0 };
+  if (!body || !Array.isArray(body.items)) return null;
+  const n = Number(body.sold_hidden);
+  return { items: body.items, soldHidden: Number.isInteger(n) && n > 0 ? n : 0 };
+}
+
+/** "3 sold records not shown"; the shop counts up to 21, which reads "20+". '' for none. */
+export function soldHiddenText(t, n) {
+  if (!n) return '';
+  if (n > 20) return t('soldHiddenMany', '20+');
+  return n === 1 ? t('soldHiddenOne', n) : t('soldHiddenMany', n);
+}
+
+/**
+ * The Search request (0.8.1): sold=1 when the setting shows sold records, or
+ * when Show was tapped for these very words (shownFor); otherwise the shop
+ * leaves them out and counts them. Show is for those words only: any other
+ * search, an emptied field too, forgets it (shownFor '' after).
+ */
+export function searchAsk(q, showSold, shownFor) {
+  const kept = shownFor && shownFor === q ? shownFor : '';
+  return { params: { q, sold: showSold || kept ? 1 : 0 }, shownFor: kept };
+}
+
 /** The card's line across its facts: "In stock: 1 · Shop € 15,99 · Discogs € 17,50"; '' when there is nothing to say. */
 export function cardPriceLine(s, t) {
   const known = s.manage_stock && s.stock !== null && s.stock !== undefined;
@@ -80,7 +110,35 @@ export function cardPriceLine(s, t) {
  * (0.7.7): { shop_price?, discogs_price? }, or null when all is as shown.
  */
 export function newPrices(s, prices) {
-  const changed = Object.entries(prices || {}).filter(([key, value]) => ['shop_price', 'discogs_price'].includes(key) && s && (s[key] ?? null) !== (value ?? null));
+  return changedOf(s, prices, ['shop_price', 'discogs_price']);
+}
+
+/**
+ * The grades on a card that the live check found to be different by now
+ * (0.8.1: it may have followed Discogs): { media_condition?, sleeve_condition?, grade? },
+ * or null when all is as shown.
+ */
+export function newGrades(s, grades) {
+  return changedOf(s, grades, ['media_condition', 'sleeve_condition', 'grade']);
+}
+
+/**
+ * What the live check's answer changes on a card (0.8.1). changed: every
+ * price and grade that differs from what the card shows, or null; repriced:
+ * whether a price is among them. Only a price changes what a sale is booked
+ * at, so only a price stops a tap on Sold that waits for the answer; a grade
+ * is shown, in bold, and the sale goes on.
+ */
+export function checkChanges(s, prices, grades) {
+  const priced = newPrices(s, prices);
+  const changed = { ...priced, ...newGrades(s, grades) };
+  return { changed: Object.keys(changed).length ? changed : null, repriced: !!priced };
+}
+
+/** The values among keys that differ from what s has; null when none does. */
+function changedOf(s, values, keys) {
+  if (!s) return null;
+  const changed = Object.entries(values || {}).filter(([key, value]) => keys.includes(key) && (s[key] ?? null) !== (value ?? null));
   return changed.length ? Object.fromEntries(changed) : null;
 }
 

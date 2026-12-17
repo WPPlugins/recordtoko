@@ -320,6 +320,29 @@ export function tapGuard(ms = TAP_GUARD_MS, now = () => Date.now()) {
   };
 }
 
+/** How far (px) a finger moves down before it takes a sheet along instead of tapping. */
+export const SWIPE_START_PX = 10;
+
+/**
+ * Swiping a sheet down closes it (0.8.1). Does a finger that moved dx, dy
+ * from where it touched take the sheet along: down more than sideways, from
+ * the top of the sheet (its grabber, or its content scrolled to the top;
+ * otherwise it scrolls that content back up first).
+ */
+export function swipeStarts(dx, dy, atTop) {
+  return atTop && dy > SWIPE_START_PX && dy > Math.abs(dx);
+}
+
+/**
+ * Where a sheet let go after dy px down in ms goes: 'close' past a quarter
+ * of its height (at most 120 px) or after a quick flick, else 'back'.
+ */
+export function swipeEnds(dy, ms, height) {
+  const far = dy > Math.min(120, height / 4);
+  const flick = dy > 30 && dy / Math.max(ms, 1) > 0.5;
+  return far || flick ? 'close' : 'back';
+}
+
 /**
  * A tap on Sold while the card's check (check/) is still on its way (0.7.7).
  * That check can move the shop price with the one on Discogs, or find the

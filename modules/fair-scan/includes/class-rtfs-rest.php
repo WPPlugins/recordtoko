@@ -138,11 +138,15 @@ final class RTFS_Rest {
 				'callback'            => array( __CLASS__, 'search' ),
 				'permission_callback' => $perm,
 				'args'                => array(
-					'q' => array(
+					'q'    => array(
 						'type'      => 'string',
 						'required'  => true,
 						'minLength' => 2,
 						'maxLength' => 100,
+					),
+					// 0.8.1: given, the answer is { items, sold_hidden } (rtfs_search_split()); left out, the list as before.
+					'sold' => array(
+						'type' => 'boolean',
 					),
 				),
 			)
@@ -386,7 +390,8 @@ final class RTFS_Rest {
 	/**
 	 * The live check of one record (0.7.7), the look at Discogs included: see
 	 * RTFS_Live. And what it costs after it: the shop may just have followed
-	 * the price on Discogs, and the card should show what a sale is booked at.
+	 * the price on Discogs, and the card should show what a sale is booked at;
+	 * and its grade, which may have followed too (0.8.1).
 	 */
 	public static function check( WP_REST_Request $req ) {
 		$product = RTFS_Products::get( (int) Code::toProductId( (string) $req['code'] ) );
@@ -399,11 +404,15 @@ final class RTFS_Rest {
 			array(
 				'live'   => $live,
 				'prices' => array_intersect_key( $summary, array_flip( array( 'shop_price', 'discogs_price' ) ) ),
+				'grades' => array_intersect_key( $summary, array_flip( array( 'media_condition', 'sleeve_condition', 'grade' ) ) ), // 0.8.1
 			)
 		);
 	}
 
 	public static function search( WP_REST_Request $req ) {
+		if ( null !== $req['sold'] ) {
+			return rest_ensure_response( rtfs_search_split( (string) $req['q'], (bool) $req['sold'] ) );
+		}
 		return rest_ensure_response( rtfs_search( (string) $req['q'], 20 ) );
 	}
 
@@ -482,7 +491,7 @@ final class RTFS_Rest {
 			)
 		);
 		if ( class_exists( 'RTFS_Discogs', false ) ) {
-			RTFS_Discogs::follow_prices(); // after the sale: it goes by the price the customer saw
+			RTFS_Discogs::follow_listings(); // after the sale: it goes by the price the customer saw
 		}
 		return self::respond( $result );
 	}
@@ -581,7 +590,7 @@ final class RTFS_Rest {
 	public static function pdf_rows( WP_REST_Request $req ) {
 		$ids = array_map( 'intval', explode( ',', (string) $req['ids'] ) );
 		if ( class_exists( 'RTFS_Discogs', false ) ) {
-			RTFS_Discogs::before_print( $ids ); // the Discogs price of now on the sticker (0.7.7)
+			RTFS_Discogs::before_print( $ids ); // the Discogs price (0.7.7) and grades (0.8.1) of now on the sticker
 		}
 		if ( empty( $req['repeats'] ) ) {
 			$out = self::sticker_rows( array_slice( array_values( array_unique( $ids ) ), 0, self::MAX_STICKER ) );

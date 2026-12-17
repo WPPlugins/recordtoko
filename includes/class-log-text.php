@@ -132,6 +132,11 @@ class RecordToko_Log_Text {
                 /* translators: %s: an error message */
                 __( 'scan app: the Discogs price could not be brought up to date (%s)', 'recordtoko' ),
             ),
+            array(
+                'scan app: the media/sleeve condition could not be brought up to date (%s)',
+                /* translators: %s: an error message */
+                __( 'scan app: the media/sleeve condition could not be brought up to date (%s)', 'recordtoko' ),
+            ),
             // Something to do by hand on Discogs.
             array(
                 'Discogs did not accept a quantity change for listing %d (still %d) — lower it to %d by hand',

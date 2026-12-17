@@ -7,9 +7,10 @@
  * the sale goes on, with "not checked" on the card. What an answer means is
  * decided in DiscogsVerdict.
  *
- * The same read carries the record's price on Discogs, which is followed the
- * way the daily run does it (ReconcileRunner::followListingPrice()), so a
- * sticker that is printed shows the price of now.
+ * The same read carries the record's price and grades on Discogs, which are
+ * followed the way the daily run does it (ReconcileRunner::followListingPrice()
+ * and, since 0.8.1, followListingGrades()), so the card and a sticker that is
+ * printed show the price and the grade of now.
  */
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -18,7 +19,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 use RecordToko\DiscogsClient;
 use RecordToko\FairScan\DiscogsBudget;
 use RecordToko\FairScan\DiscogsVerdict;
-use RecordToko\FairScan\StickerPrice;
 
 final class RTFS_Discogs {
 	/** Seconds to wait for Discogs: next to a card, before a sale is booked, before a sticker is printed. */
@@ -37,13 +37,13 @@ final class RTFS_Discogs {
 	/** Requests a minute at most, and how many of them a print leaves to sales. */
 	const PER_MINUTE   = 20;
 	const PRINT_LEAVES = 5;
-	/** Records per PDF whose price is read first, and the seconds for all of them together. */
+	/** Records per PDF whose price and grades are read first (0.8.1: whatever the price on the sticker), and the seconds for all of them together. */
 	const PRINT_MAX  = 10;
 	const PRINT_TIME = 3.0;
 	/** The newest orders read. */
 	const ORDERS = 25;
 
-	/** @var array<int,array> product id => listing just read, whose price waits for the sale to be booked */
+	/** @var array<int,array> product id => listing just read, whose price and grades wait for the sale to be booked */
 	private static $read = array();
 
 	/**
@@ -132,7 +132,7 @@ final class RTFS_Discogs {
 			if ( $read['fresh'] ) {
 				self::$read[ (int) $product->get_id() ] = $read['listing'];
 				if ( 'sale' !== $moment ) {
-					self::follow_prices();
+					self::follow_listings();
 				}
 			}
 			return $verdict;
@@ -269,33 +269,35 @@ final class RTFS_Discogs {
 	}
 
 	/**
-	 * The shop follows the prices read in this request. After a sale it is
-	 * the last thing done: a price that changed means a product to save, and
-	 * the sale itself goes by the price the buyer saw.
+	 * The shop follows the prices and grades read in this request. After a
+	 * sale it is the last thing done: a price or grade that changed means a
+	 * product to save, and the sale itself goes by the price the buyer saw.
 	 */
-	public static function follow_prices(): void {
+	public static function follow_listings(): void {
 		$read       = self::$read;
 		self::$read = array();
 		foreach ( $read as $product_id => $listing ) {
 			$product = RTFS_Products::get( $product_id );
 			if ( null !== $product && (int) $product->get_stock_quantity() > 0 ) {
-				self::follow_price( $product, $listing );
+				self::follow_listing( $product, $listing );
 			}
 		}
 	}
 
 	/**
-	 * Right before stickers are put in a PDF: the Discogs price of each record
-	 * that gets one, as it is now. The print does not wait for it: a long list,
-	 * a Discogs that does not answer or a busy minute prints the prices the
-	 * shop has. A phone asks for the PDF before the tap on Print, and may do so
-	 * again at the tap: within KEEP seconds that is one read.
+	 * Right before stickers are put in a PDF: the Discogs price and grades of
+	 * each record that gets one, as they are now; the grade is on every
+	 * sticker, so this reads whatever the price on it (0.8.1). The print does
+	 * not wait for it: a long list, a Discogs that does not answer or a busy
+	 * minute prints what the shop has. A phone asks for the PDF before the tap
+	 * on Print, and may do so again at the tap: within KEEP seconds that is
+	 * one read.
 	 *
 	 * @param int[] $ids
 	 */
 	public static function before_print( array $ids ): void {
 		$ids = array_values( array_unique( $ids ) );
-		if ( count( $ids ) > self::PRINT_MAX || ! self::price_matters() || ! self::follows_prices() || '' !== self::closed() ) {
+		if ( count( $ids ) > self::PRINT_MAX || ! self::follows_discogs() || '' !== self::closed() ) {
 			return;
 		}
 		$until = microtime( true ) + self::PRINT_TIME;
@@ -315,7 +317,7 @@ final class RTFS_Discogs {
 					return;
 				}
 				if ( $read['fresh'] ) {
-					self::follow_price( $product, $read['listing'] );
+					self::follow_listing( $product, $read['listing'] );
 				}
 			}
 		} catch ( \Throwable $e ) {
@@ -323,39 +325,62 @@ final class RTFS_Discogs {
 		}
 	}
 
-	/** Does the price on a sticker depend on the price on Discogs? */
-	private static function price_matters(): bool {
-		$mode = RTFS_Products::price_mode();
-		return StickerPrice::DISCOGS === $mode || ( StickerPrice::SHOP === $mode && '1' === ( RecordToko_Sync_Scheduler::sync_settings()['price_follow'] ?? '0' ) );
-	}
-
 	/**
 	 * Does the shop follow Discogs, and not just now in the daily run? That
-	 * run has read many prices already: one followed in between would go back
-	 * to what it was, until the next day.
+	 * run has read many prices and grades already: one followed in between
+	 * would go back to what it was, until the next day.
 	 */
-	private static function follows_prices(): bool {
+	private static function follows_discogs(): bool {
 		return '1' === RecordToko_Sync_Scheduler::sync_settings()['enabled_pull'] && null === ( new RecordToko_Reconcile_Cursor_Store() )->cursor();
 	}
 
-	private static function follow_price( WC_Product $product, array $listing ): void {
-		if ( 'For Sale' !== ( $listing['status'] ?? '' ) || ! self::follows_prices() ) {
+	/**
+	 * The price (a listing For Sale) and then the grades (one not sold) of a
+	 * listing just read, each as the daily run follows it. Both are written
+	 * with the shop muted, as in the daily run: what comes from Discogs is
+	 * not sent back there. Each on its own: one that fails leaves the other,
+	 * and neither stops what the read was for.
+	 */
+	private static function follow_listing( WC_Product $product, array $listing ): void {
+		if ( ! self::follows_discogs() ) {
 			return;
 		}
+		$status     = (string) ( $listing['status'] ?? '' );
+		$product_id = (int) $product->get_id();
 		$listing_id = (int) $product->get_meta( '_recordtoko_listing_id' );
+		$reconciler = null;
 		$muted      = RecordToko_Order_Listener::$suppress;
-		RecordToko_Order_Listener::$suppress = true; // as in the daily run: a price that comes from Discogs is not sent back there
 		try {
-			recordtoko_container()['reconciler']->followListingPrice( (int) $product->get_id(), $listing_id, $listing );
-		} catch ( \Throwable $e ) {
-			( new RecordToko_WP_Change_Logger() )->log(
-				'RTK-' . $listing_id,
-				'fair-scan-check',
-				sprintf( 'scan app: the Discogs price could not be brought up to date (%s)', $e->getMessage() )
-			);
+			if ( 'For Sale' === $status ) {
+				try {
+					RecordToko_Order_Listener::$suppress = true;
+					$reconciler                          = recordtoko_container()['reconciler'];
+					$reconciler->followListingPrice( $product_id, $listing_id, $listing );
+				} catch ( \Throwable $e ) {
+					self::log_failure( $listing_id, 'scan app: the Discogs price could not be brought up to date (%s)', $e );
+				}
+			}
+			if ( 'Sold' !== $status ) {
+				try {
+					RecordToko_Order_Listener::$suppress = true; // again: a write before may have let go of it
+					$reconciler                          = $reconciler ?? recordtoko_container()['reconciler'];
+					$reconciler->followListingGrades( $product_id, $listing_id, $listing );
+				} catch ( \Throwable $e ) {
+					self::log_failure( $listing_id, 'scan app: the media/sleeve condition could not be brought up to date (%s)', $e );
+				}
+			}
 		} finally {
 			RecordToko_Order_Listener::$suppress = $muted;
 		}
+	}
+
+	/**
+	 * One line in the Sync log: what the scan app could not bring up to date.
+	 *
+	 * @param string $format one of RecordToko_Log_Text's formats, %s the error
+	 */
+	private static function log_failure( int $listing_id, string $format, \Throwable $e ): void {
+		( new RecordToko_WP_Change_Logger() )->log( 'RTK-' . $listing_id, 'fair-scan-check', sprintf( $format, $e->getMessage() ) );
 	}
 
 	/** Why the app cannot look at Discogs now: no_token, paused, token or off; '' when it can. */
@@ -418,8 +443,8 @@ final class RTFS_Discogs {
 		$read  = self::ask(
 			static function ( DiscogsClient $client ) use ( $listing_id ): array {
 				$listing = $client->getListingOnce( $listing_id );
-				// Only what is needed, and the id that was asked for.
-				return array( 'id' => $listing_id ) + array_intersect_key( $listing, array_flip( array( 'status', 'quantity', 'price', 'original_price' ) ) );
+				// Only what is needed (the grades since 0.8.1), and the id that was asked for.
+				return array( 'id' => $listing_id ) + array_intersect_key( $listing, array_flip( array( 'status', 'quantity', 'price', 'original_price', 'condition', 'sleeve_condition' ) ) );
 			},
 			$wait,
 			$leave

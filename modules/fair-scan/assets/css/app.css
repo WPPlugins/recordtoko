@@ -211,6 +211,7 @@ body[data-view="scan"] .app-name { color: #fff; text-shadow: 0 1px 8px rgba(0, 0
 body[data-view="scan"] .langs { background: rgba(30, 30, 32, 0.5); }
 body[data-view="scan"] .lang { color: rgba(255, 255, 255, 0.7); }
 body[data-view="scan"] .lang[aria-pressed="true"] { background: rgba(255, 255, 255, 0.92); color: #000; }
+body[data-view="scan"] .gear { background: rgba(30, 30, 32, 0.5); color: rgba(255, 255, 255, 0.85); }
 body[data-view="scan"] .banner { position: relative; z-index: 2; background: rgba(60, 44, 8, 0.82); color: #fff; }
 body[data-view="scan"] .banner a { color: #ffd27a; }
 
@@ -500,6 +501,12 @@ label.row { cursor: pointer; }
 .list > .empty { margin: 0; padding: 28px 16px; }
 .list > li.muted { padding: 20px 16px; }
 #search-msg { margin: 4px 4px 0; }
+/* 0.8.1: the sold records Search left out, with a button to show them for this search. */
+.sold-hidden { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 4px 0; }
+.sold-hidden[hidden] { display: none; }
+.settings-hint { margin: 8px 4px 0; font-size: 14px; }
+.gear { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--fill); color: var(--label-2); cursor: pointer; }
+.gear svg { width: 20px; height: 20px; fill: currentColor; }
 #search-msg:empty { display: none; }
 
 /* -------------------------------------------------------------- today */
@@ -642,6 +649,7 @@ label.row + .row-actions { padding-left: 116px; }
   background: rgba(0, 0, 0, 0.32);
 }
 .sheet-card {
+  overscroll-behavior: none; /* 0.8.1: pulling down to swipe the sheet away does not bounce its content (no preventDefault, so taps stay taps) */
   width: calc(100% - 16px);
   max-height: 90vh;
   margin: 0 8px calc(env(safe-area-inset-bottom) + 8px);

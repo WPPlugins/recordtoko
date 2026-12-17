@@ -8,7 +8,7 @@ import { createQueue, groupBySale, saleView, saleNumbers, currentSaleNumber, req
 import { openStores } from './idb-store.js';
 import { createScanner } from './scanner.js';
 import { fetchWithTimeout, fetchedAhead } from './net.js';
-import { searchLines, cardPriceLine, stickerLine, stickerListLine, jobLine, newPrices } from './product-info.js';
+import { searchLines, cardPriceLine, stickerLine, stickerListLine, jobLine, checkChanges, searchAnswer, soldHiddenText, searchAsk } from './product-info.js';
 import {
   MAX_PER_PDF,
   MAX_COUNT,
@@ -26,6 +26,7 @@ import {
   loadQueue,
   loadJob,
   saveJSON,
+  loadFlag,
   createJob,
   portion,
   toMark,
@@ -48,7 +49,7 @@ import {
   queueOrder,
 } from './sticker-queue.js';
 import { followFetch, fetchMessage } from './fetch-now.js';
-import { afterCheck, attentionCounts, attentionToast, conflictText, liveView, needsCheck, saleNote, stopText, tapGuard, toastSaysAll, todoText, undoKeptOff, undoNotes, undoneText, withoutOrders } from './availability.js';
+import { afterCheck, attentionCounts, attentionToast, conflictText, liveView, needsCheck, saleNote, stopText, swipeEnds, swipeStarts, tapGuard, toastSaysAll, todoText, undoKeptOff, undoNotes, undoneText, withoutOrders } from './availability.js';
 
 const C = window.RTFS;
 const S = C.i18n || {};
@@ -73,7 +74,8 @@ let lastCodeAt = 0;
 let loggedOut = false;
 let toastTimer = 0;
 let card = null; // the open card, see showCard()
-let sheetKind = null; // what the open sheet shows: 'card', 'queue', 'job', 'print', 'decide' or 'todo'
+let sheetKind = null; // what the open sheet shows: 'card', 'queue', 'job', 'print', 'decide', 'todo' or 'settings'
+let sheetGen = 0; // counts every sheet opened and closed: one sliding away is hidden only if no other opened since (0.8.1)
 let opening = 0; // a scanned product is on its way to its card
 const guard = tapGuard(); // buttons that just changed under the finger
 const ownSales = new Set(); // sales whose outcome is being shown by finishSale()
@@ -481,15 +483,18 @@ function showCard(code, s, offline, fromSearch, live = null) {
 /**
  * Asks the shop to look on Discogs and in the webshop, and puts the answer on
  * that card if it is still open. Resolves to whether that changed what the
- * card offers: another price, or other buttons.
+ * card offers: another price, or other buttons. A grade it followed (0.8.1)
+ * is shown too, but does not stop a tap on Sold: the sale is booked at the
+ * same price (checkChanges()).
  */
 async function checkCard(mine) {
   let live = null;
   let prices = null;
+  let grades = null;
   let reason = '';
   try {
     const res = await apiAuth('GET', `check/${encodeURIComponent(mine.code)}`, { timeout: LIVE_TIMEOUT_MS });
-    if (res.status === 200 && res.body && res.body.live) ({ live, prices } = res.body);
+    if (res.status === 200 && res.body && res.body.live) ({ live, prices, grades } = res.body);
     else if (res.status >= 500 || res.status === 429) reason = 'no_answer';
     // Anything else: logged out (the banner says so), or a shop without the live check.
   } catch (e) {
@@ -499,27 +504,41 @@ async function checkCard(mine) {
   mine.waiting = false;
   mine.reason = reason;
   if (live) mine.live = live;
-  const priced = showNewPrices(mine, newPrices(mine.s, prices));
+  const { changed, repriced } = checkChanges(mine.s, prices, grades);
+  showNewFacts(mine, changed, repriced);
   const v = cardView(mine);
   fillLive($('#card-check'), v);
-  if (v.sell === mine.sell) return priced;
+  if (v.sell === mine.sell) return repriced;
   mine.sell = v.sell;
   guard.arm();
   $('#card-actions').replaceWith(cardActions(mine));
   return true;
 }
 
-/** The shop's price moved with the one on Discogs (0.7.7): the card shows what the sale will be booked at. Whether it did. */
-function showNewPrices({ s, fromSearch }, changed) {
-  if (!changed) return false;
+/**
+ * The shop's price moved with the one on Discogs (0.7.7), or its grade did
+ * (0.8.1): the card shows what the sale will be booked at, and the grade the
+ * sticker will carry; the phone keeps them for an offline card. A new price,
+ * or facts that now take more or less room and move the buttons, hold a tap
+ * that was on its way to what was there before (guard).
+ */
+function showNewFacts(mine, changed, repriced) {
+  if (!changed) return;
+  const { s, fromSearch } = mine;
   Object.assign(s, changed);
-  const el = $('#card-prices');
-  if (el) el.replaceChildren(h('strong', null, cardPriceLine(s, t)));
-  guard.arm();
-  if (!fromSearch) return true;
+  stores.products.put(s);
+  const el = $('#card-facts');
+  const next = cardFacts(mine, changed);
+  const before = el ? el.offsetHeight : 0;
+  if (el) el.replaceWith(next);
+  if (repriced || (el && next.offsetHeight !== before)) guard.arm();
+  if (!fromSearch) return;
   pdfReady.drop((key) => key === pdfKey([s.id])); // the sticker fetched ahead may have the old one
-  prefetchPdf([s.id]);
-  return true;
+  // Fetched ahead again only for a card still open and not being sold (as in drawCard): a grade alone does not stop a Sold tap.
+  // A tap on Sold that waits: fetched once it ends in 'look' and the card stays (soldTap()).
+  if (mine !== card || mine.done) return;
+  if (mine.holding) mine.refetch = true;
+  else prefetchPdf([s.id]);
 }
 
 function cardView({ s, live, offline, waiting, reason }) {
@@ -540,6 +559,27 @@ function liveLine(v, props) {
   return el;
 }
 
+/**
+ * The card's facts: catalogue number, grades, location, and lines without a
+ * label: stock with both prices (0.7.6), and from Search whether the sticker
+ * is printed. Drawn again when the live check changed one (showNewFacts()),
+ * which is then in bold: changed holds its key. An empty list stays in
+ * place, hidden, so it can get facts later.
+ */
+function cardFacts({ s, offline, fromSearch }, changed = null) {
+  const facts = [];
+  const bold = (value, ...keys) => (value && changed && keys.some((key) => key in changed) ? h('strong', null, value) : value);
+  const fact = (label, value, key) => value && facts.push(h('dt', null, label), h('dd', null, bold(value, key)));
+  fact(t('catno'), s.catno);
+  fact(t('media'), s.media_condition, 'media_condition');
+  fact(t('sleeve'), s.sleeve_condition, 'sleeve_condition');
+  fact(t('location'), s.location);
+  const line = (value, props = null) => value && facts.push(h('dt', null, ''), h('dd', props, value));
+  line(bold(cardPriceLine(s, t), 'shop_price', 'discogs_price'), { id: 'card-prices' });
+  if (fromSearch && !offline) line(stickerLine(s, t, C.locale));
+  return h('dl', { class: 'facts', id: 'card-facts', hidden: !facts.length }, facts);
+}
+
 /** Puts the open card on the screen, again after a change. */
 function drawCard() {
   const { code, s, offline, fromSearch } = card;
@@ -556,23 +596,19 @@ function drawCard() {
     if (s.on_discogs === false) badges.push(h('span', { class: 'badge badge-shop' }, t('shopOnly')));
     if (s.kind === 'joblot') badges.push(h('span', { class: 'badge' }, t('jobLot')));
     if (badges.length) body.push(h('div', { class: 'badges' }, badges));
-    const facts = [];
-    const fact = (label, value) => value && facts.push(h('dt', null, label), h('dd', null, value));
-    fact(t('catno'), s.catno);
-    fact(t('media'), s.media_condition);
-    fact(t('sleeve'), s.sleeve_condition);
-    fact(t('location'), s.location);
-    // Lines without a label: stock with both prices (0.7.6), and from Search whether the sticker is printed.
-    const line = (value, props = null) => value && facts.push(h('dt', null, ''), h('dd', props, value));
-    line(cardPriceLine(s, t), { id: 'card-prices' });
-    if (fromSearch && !offline) line(stickerLine(s, t, C.locale));
-    if (facts.length) body.push(h('dl', { class: 'facts' }, facts));
+    body.push(cardFacts(card));
   } else {
     body.push(h('h2', { class: 'card-title', id: 'sheet-title' }, t('codeOnly', code)));
   }
   if (offline) body.push(h('p', { class: 'note note-info' }, t('offlineCard')));
   if (fromSearch && s && !offline) {
-    prefetchPdf([s.id]); // ready before the tap, so iOS opens its print sheet at once
+    // Ready before the tap, so iOS opens its print sheet at once. With the card's
+    // check on its way, once it has answered: that check reads Discogs for this
+    // record and the PDF then uses that read, instead of a second at the same moment.
+    const mine = card;
+    const ahead = () => mine === card && !mine.done && !mine.holding && prefetchPdf([s.id]); // not for a record being sold
+    if (card.waiting) card.check.then(ahead, ahead);
+    else ahead();
     // Discogs price chosen but unknown for this record: say so, as the Stickers list does.
     if (s.sticker_price_fallback) body.push(h('p', { class: 'note note-info' }, t('shopPriceUsed')));
   }
@@ -651,6 +687,9 @@ async function soldTap(mine) {
     mine.holding = false;
     if (next === 'look' && mine === card && !mine.done) {
       cardButtons(true);
+      // The card stays: its sticker, dropped by a new price or grade while the tap waited, is fetched ahead again.
+      if (mine.refetch) prefetchPdf([mine.s.id]);
+      mine.refetch = false;
       return;
     }
   }
@@ -675,20 +714,126 @@ function onCard(id) {
 }
 
 function openSheet(nodes, kind = 'card') {
+  sheetGen++; // a sheet still sliding away (slideSheetAway()) is not hidden over this one
   sheetOpen = true;
   sheetKind = kind;
   if (kind !== 'card') card = null;
+  // A field behind the sheet keeps no focus (0.8.1): iOS would bring its keyboard back over the sheet's buttons, after standby too.
+  const focused = document.activeElement;
+  if (focused && focused !== document.body && !$('#sheet').contains(focused) && typeof focused.blur === 'function') focused.blur();
+  placeSheet(0, false);
+  $('#sheet').style.pointerEvents = '';
   $('#sheet-body').replaceChildren(...nodes);
   $('#sheet').hidden = false;
 }
 
+function calmMotion() {
+  return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+/** The sheet moved down y px with a finger (bindSheetSwipe()); 0: in its place. */
+function placeSheet(y, animate) {
+  const panel = $('#sheet .sheet-card');
+  panel.style.transition = animate && !calmMotion() ? 'transform 0.2s ease-out' : 'none';
+  panel.style.transform = y > 0 ? `translateY(${y}px)` : '';
+}
+
+/**
+ * A sheet can be swiped down to close it (0.8.1; shop owner 17-12: a card
+ * that would not go away after the phone had been on standby). From its
+ * grabber, or anywhere while its content is scrolled to the top, it follows
+ * the finger down; let go far or fast enough it closes as a tap beside it
+ * does, otherwise it springs back (swipeStarts(), swipeEnds()). Not while a
+ * tap on Sold waits for its check, as a tap beside it does not either.
+ */
+function bindSheetSwipe() {
+  const panel = $('#sheet .sheet-card');
+  const held = () => !!(card && card.holding);
+  let from = null; // where the finger touched: { x, y, at }
+  let dragging = false;
+  let dy = 0;
+  panel.addEventListener('touchstart', (e) => {
+    const moved = dragging;
+    from = null;
+    dragging = false;
+    dy = 0;
+    if (moved) placeSheet(0, true); // a second finger on the sheet: the swipe ends, the sheet goes back
+    if (e.touches.length !== 1 || held()) return;
+    if (panel.scrollTop > 0 && !e.target.closest('.grabber')) return; // its content scrolls first
+    const touch = e.touches[0];
+    from = { x: touch.clientX, y: touch.clientY, at: e.timeStamp };
+  }, { passive: true });
+  panel.addEventListener('touchmove', (e) => {
+    if (!from) return;
+    if (e.touches.length !== 1) {
+      from = null;
+      if (dragging) placeSheet(0, true);
+      dragging = false;
+      return;
+    }
+    const touch = e.touches[0];
+    dy = touch.clientY - from.y;
+    if (!dragging) {
+      const dx = touch.clientX - from.x;
+      if (!swipeStarts(dx, dy, true)) {
+        // Nothing prevented before the sheet goes along: a tap that wobbles (Sold!) or a scroll must stay one (Fable check 17-12).
+        if (dy < 0 || Math.abs(dx) > dy) from = null; // scrolling, or sideways: not a swipe
+        return;
+      }
+      dragging = true;
+    }
+    if (e.cancelable) e.preventDefault(); // the sheet moves, not its content
+    placeSheet(Math.max(0, dy), false);
+  }, { passive: false });
+  const end = (e) => {
+    const was = dragging ? from : null;
+    from = null;
+    dragging = false;
+    if (!was) return;
+    if (e.type === 'touchend' && !held() && swipeEnds(dy, e.timeStamp - was.at, panel.offsetHeight) === 'close') {
+      slideSheetAway(panel.offsetHeight + 40);
+      return;
+    }
+    placeSheet(0, true);
+  };
+  panel.addEventListener('touchend', end);
+  panel.addEventListener('touchcancel', end);
+}
+
 function closeSheet() {
+  forgetSheet();
+  hideSheet();
+}
+
+/**
+ * A sheet swiped away (0.8.1): closed at once, as a tap beside it closes
+ * it, so whatever opens or redraws a sheet meanwhile opens a new one; the
+ * panel slides out first (its buttons take no taps then) and is hidden
+ * after, unless another sheet opened in the meantime.
+ */
+function slideSheetAway(by) {
+  forgetSheet();
+  const gen = sheetGen;
+  $('#sheet').style.pointerEvents = 'none';
+  placeSheet(by, true);
+  setTimeout(() => {
+    if (gen === sheetGen) hideSheet();
+  }, calmMotion() ? 0 : 200);
+}
+
+function forgetSheet() {
+  sheetGen++;
   sheetOpen = false;
   sheetKind = null;
   card = null;
   lastCodeAt = Date.now(); // the sleeve is usually still in front of the camera
+}
+
+function hideSheet() {
   $('#sheet').hidden = true;
+  $('#sheet').style.pointerEvents = '';
   $('#sheet-body').replaceChildren();
+  placeSheet(0, false);
   resumeScanning();
 }
 
@@ -1093,26 +1238,33 @@ async function doSearch(q) {
   q = q.trim();
   // Counted before the early return: an emptied field (the ×) must also beat a search still on its way.
   const mine = ++searchSeq;
+  const ask = searchAsk(q, showSold, soldShownFor);
+  soldShownFor = ask.shownFor; // Show was for those words only
   if (q.length < 2) {
     msg.textContent = q ? t('searchMin') : '';
     ul.replaceChildren();
+    showSoldLine(0);
     return;
   }
   try {
-    const res = await apiAuth('GET', 'search', { params: { q } });
+    const res = await apiAuth('GET', 'search', { params: ask.params });
     if (mine !== searchSeq) return;
-    if (res.status !== 200 || !Array.isArray(res.body)) {
+    const answer = res.status === 200 ? searchAnswer(res.body) : null;
+    if (!answer) {
       msg.textContent = t('error');
+      showSoldLine(0);
       return;
     }
-    msg.textContent = res.body.length ? '' : t('noResults');
+    const found = answer.items;
+    msg.textContent = found.length || answer.soldHidden ? '' : t('noResults');
+    showSoldLine(answer.soldHidden);
     // A queued record found: the queue gets its fresh snapshot, with when it went up (0.7.9).
-    if (res.body.some((s) => s && inQueue(stickerQueue, s.id))) {
-      stickerQueue = refreshSnaps(stickerQueue, res.body, { keep: true });
+    if (found.some((s) => s && inQueue(stickerQueue, s.id))) {
+      stickerQueue = refreshSnaps(stickerQueue, found, { keep: true });
       saveQueue();
     }
     ul.replaceChildren(
-      ...res.body.map((s) => {
+      ...found.map((s) => {
         stores.products.put(s);
         return productRow(s, () => showCard(s.code, s, false, true));
       })
@@ -1162,6 +1314,42 @@ function keep(key, value) {
 function saveQueue() {
   keep(QUEUE_KEY, stickerQueue);
   renderQueueBar();
+}
+
+// Sold records in Search (0.8.1): hidden unless this setting shows them, kept on this phone for this shop.
+const SHOW_SOLD_KEY = storageKey('show-sold', C.homeUrl);
+let showSold = readShowSold();
+// The search whose sold records "Show" brought in: for that search only, until the words change.
+let soldShownFor = '';
+
+function readShowSold() {
+  return loadFlag(localStore(), SHOW_SOLD_KEY);
+}
+
+/** The app's settings (0.8.1), behind the gear: for now whether Search shows sold records. */
+function openSettings() {
+  const box = h('input', { class: 'switch', type: 'checkbox', role: 'switch', checked: showSold });
+  box.addEventListener('change', () => {
+    showSold = box.checked;
+    saveJSON(localStore(), SHOW_SOLD_KEY, showSold); // not kept: it lasts until the app closes
+    const q = $('#search-q').value;
+    if (q.trim().length >= 2) doSearch(q);
+  });
+  openSheet(
+    [
+      h('h2', { class: 'card-title', id: 'sheet-title' }, t('settings')),
+      h('label', { class: 'check switch-row' }, h('span', null, t('showSold')), box),
+      h('p', { class: 'muted settings-hint' }, t('showSoldHint')),
+      h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: closeSheet }, t('close'))),
+    ],
+    'settings'
+  );
+}
+
+/** The line under the search field that says how many sold records were left out, with its "Show". */
+function showSoldLine(n) {
+  $('#search-sold-text').textContent = soldHiddenText(t, n);
+  $('#search-sold').hidden = !n;
 }
 
 function saveJob() {
@@ -2057,6 +2245,12 @@ function bind() {
   $('#to-search').addEventListener('click', () => setView('search'));
   $('#pending').addEventListener('click', () => sync());
   $('#failed').addEventListener('click', () => setView('today'));
+  bindSheetSwipe();
+  $('#settings-open').addEventListener('click', openSettings);
+  $('#search-sold-show').addEventListener('click', () => {
+    soldShownFor = $('#search-q').value.trim();
+    doSearch(soldShownFor);
+  });
   // Before any button gets it: a tap meant for the buttons that were here a moment ago.
   $('#sheet').addEventListener('click', (e) => {
     if (!guard.blocked()) return;

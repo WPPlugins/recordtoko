@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, qr code
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.8.0
+Stable tag: 0.8.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -558,6 +558,9 @@ Maybe: eBay is feasible (with your own free eBay developer keys), Vinted has no 
 
 == Upgrade Notice ==
 
+= 0.8.1 =
+Scan app: the card and a sticker about to be printed now show the media and sleeve condition of now, when you regraded a record on Discogs since the last daily reconciliation. Search now leaves out sold records; the new gear brings them back.
+
 = 0.8.0 =
 The daily reconciliation now lets the media and sleeve condition follow Discogs: in the record details, and in the description and short description where RecordToko wrote them. A grade typed in the shop for a linked record is put back to what Discogs says.
 
@@ -622,6 +625,12 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.8.1 - 2026-12-17 =
+* New: the scan app's read of a record's Discogs listing (the card after a scan or search, after a sale, and right before up to 10 stickers are printed) lets the media and sleeve condition follow Discogs as the daily reconciliation does: the record details, and the description and short description where RecordToko wrote them. The card shows a grade or price that just changed in bold (a new grade does not hold up a tap on Sold), and the sticker carries the grade of now. Not in practice mode for shop stock and not while the daily reconciliation runs; the grade comes from the same read as the price, and nothing is sent to Discogs.
+* Changed: stickers are read on Discogs before printing with every "Price on sticker" setting, as the grade is on every sticker (before: only when the price on it depended on Discogs). The limits stay: up to 10 stickers and at most 3 seconds in all; when Discogs is slow or busy, the sticker shows what the shop has.
+* New: Fair/Shop Scan: swipe a card or other sheet down to close it, as a tap beside it does (not while a tap on Sold waits for its check). Opening a card no longer leaves the Search field focused, so the keyboard cannot come back over its buttons.
+* New: Fair/Shop Scan: Search leaves out sold records, with a button for the ones it found; a switch under the new gear (Settings) shows them again on that phone. A scanned sticker still opens the record.
 
 = 0.8.0 - 2026-12-16 =
 * New: the daily reconciliation lets the media and sleeve condition of a linked record follow its Discogs listing: in the record details (scan app, stickers), in the "Media condition" and "Sleeve condition" lines of the description and in the short description. Text changes only where it still reads as RecordToko wrote it, each line on its own (also the empty Sleeve condition line of a record imported without a sleeve grade); text you edited stays yours and the Sync log says so once. An empty grade on Discogs never clears one. Not for sold listings; a record listed from the shop keeps its own text (only the record details follow). With "Practice mode — shop stock" on it only logs what would change; at most 300 products a day, shared with record details and notes; nothing is sent to Discogs.

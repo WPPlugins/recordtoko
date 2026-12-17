@@ -129,6 +129,15 @@ final class RTFS_Strings {
 			'searchMin'       => __( 'Type at least 2 characters.', 'recordtoko' ),
 			'clearSearch'     => __( 'Clear search', 'recordtoko' ),
 			'noResults'       => __( 'No results.', 'recordtoko' ),
+			// 0.8.1: sold records hidden in Search unless the setting shows them.
+			'settings'        => __( 'Settings', 'recordtoko' ),
+			'showSold'        => __( 'Show sold records in Search', 'recordtoko' ),
+			'showSoldHint'    => __( 'Off: Search shows the records in stock, with a button for the sold ones it found. Scanning a sticker still opens the record. Kept on this phone.', 'recordtoko' ),
+			/* translators: %s: number of records, or 20+ */
+			'soldHiddenOne'   => _n( '%s sold record not shown', '%s sold records not shown', 1, 'recordtoko' ),
+			/* translators: %s: number of records, or 20+ */
+			'soldHiddenMany'  => _n( '%s sold record not shown', '%s sold records not shown', 2, 'recordtoko' ),
+			'showSoldNow'     => __( 'Show', 'recordtoko' ),
 			'printSticker'    => __( 'Print sticker', 'recordtoko' ),
 			'needOnline'      => __( 'This needs a connection.', 'recordtoko' ),
 

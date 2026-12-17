@@ -317,9 +317,9 @@ function rtfs_product_by_code( string $code ): ?array {
  * the fields above can still match it as part of a longer number. Published products only: private ones (for
  * example records sold to order only) are not in the crate.
  */
-function rtfs_search( string $q, int $limit = 20 ): array {
+function rtfs_search( string $q, int $limit = 20, string $stock = 'all' ): array {
 	$out = array();
-	foreach ( rtfs_search_ids( $q, max( 1, min( 50, $limit ) ) ) as $id ) {
+	foreach ( rtfs_search_ids( $q, max( 1, min( 50, $limit ) ), $stock ) as $id ) {
 		$product = RTFS_Products::get( (int) $id );
 		if ( $product ) {
 			$out[] = RTFS_Products::summary( $product ) + array( 'sticker_price_fallback' => RTFS_Products::sticker_price_fallback( $product ) );
@@ -329,12 +329,37 @@ function rtfs_search( string $q, int $limit = 20 ): array {
 }
 
 /**
+ * The app's Search (0.8.1): the records a search finds, and with $sold
+ * false only those not sold (shop owner 17-12: sold records stay online and
+ * filled the list), plus how many sold ones were left out — up to 21, so the
+ * app can say "20+" — for its "Show" button.
+ *
+ * @return array{items: array, sold_hidden: int}
+ */
+function rtfs_search_split( string $q, bool $sold ): array {
+	if ( $sold ) {
+		return array(
+			'items'       => rtfs_search( $q, 20 ),
+			'sold_hidden' => 0,
+		);
+	}
+	return array(
+		'items'       => rtfs_search( $q, 20, 'unsold' ),
+		'sold_hidden' => count( rtfs_search_ids( $q, 21, 'sold' ) ),
+	);
+}
+
+/**
  * The ids of the published products a search finds, best match first: the
  * search tab and the sticker list share this, so both find the same records.
+ * $stock (0.8.1): 'all', or only the 'unsold' or 'sold' ones — sold as the
+ * app reads it (WC_Product::managing_stock()): stock kept for the product
+ * and for the shop as a whole, and at most 0; an empty stock field is no
+ * number, so not sold.
  *
  * @return int[]
  */
-function rtfs_search_ids( string $q, int $limit ): array {
+function rtfs_search_ids( string $q, int $limit, string $stock = 'all' ): array {
 	global $wpdb;
 	$q     = trim( preg_replace( '/\s+/u', ' ', $q ) );
 	$words = array_slice( array_filter( explode( ' ', $q ), 'strlen' ), 0, 5 );
@@ -342,6 +367,13 @@ function rtfs_search_ids( string $q, int $limit ): array {
 		return array();
 	}
 	$limit = max( 1, min( 1000, $limit ) );
+	if ( 'all' !== $stock && 'yes' !== get_option( 'woocommerce_manage_stock' ) ) {
+		// Stock management off for the whole shop: WooCommerce keeps no stock, so nothing is sold.
+		if ( 'sold' === $stock ) {
+			return array();
+		}
+		$stock = 'all';
+	}
 	// Digits only, no leading zero: maybe a Discogs listing or release number.
 	// That meta is compared as a string with = (never LIKE); EXISTS instead
 	// of a join adds no rows. A record listed from the shop keeps its own SKU,
@@ -361,6 +393,10 @@ function rtfs_search_ids( string $q, int $limit ): array {
 			$args[] = $number;
 		}
 		$where[] = '(' . $match . ')';
+	}
+	if ( 'all' !== $stock ) {
+		$sold    = "EXISTS (SELECT 1 FROM {$wpdb->postmeta} ms JOIN {$wpdb->postmeta} sq ON sq.post_id = ms.post_id AND sq.meta_key = '_stock' WHERE ms.post_id = p.ID AND ms.meta_key = '_manage_stock' AND ms.meta_value = 'yes' AND sq.meta_value <> '' AND CAST(sq.meta_value AS DECIMAL(20,4)) <= 0)";
+		$where[] = 'sold' === $stock ? $sold : 'NOT ' . $sold;
 	}
 	// An exact listing or release number hit first: a short number can match
 	// many titles (a year), which would push the record itself past the limit.

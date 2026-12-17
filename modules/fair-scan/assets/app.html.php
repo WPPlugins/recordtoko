@@ -39,6 +39,7 @@ $rtfs_lang = substr( (string) $config['locale'], 0, 2 );
 		<?php endforeach; ?>
 	</span>
 	<?php endif; ?>
+	<button id="settings-open" class="gear" type="button" aria-label="<?php echo esc_attr( $config['i18n']['settings'] ); ?>"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M19.64 9.64 L22.35 10.22 L22.35 13.78 L19.64 14.36 L19.08 15.73 L20.57 18.06 L18.06 20.57 L15.73 19.08 L14.36 19.64 L13.78 22.35 L10.22 22.35 L9.64 19.64 L8.27 19.08 L5.94 20.57 L3.43 18.06 L4.92 15.73 L4.36 14.36 L1.65 13.78 L1.65 10.22 L4.36 9.64 L4.92 8.27 L3.43 5.94 L5.94 3.43 L8.27 4.92 L9.64 4.36 L10.22 1.65 L13.78 1.65 L14.36 4.36 L15.73 4.92 L18.06 3.43 L20.57 5.94 L19.08 8.27Z M12 8.6a3.4 3.4 0 1 0 0 6.8a3.4 3.4 0 1 0 0-6.8Z"/></svg></button>
 </header>
 <div id="banner" class="banner" role="status" hidden></div>
 <main>
@@ -66,6 +67,7 @@ $rtfs_lang = substr( (string) $config['locale'], 0, 2 );
 			<button type="button" class="search-clear" data-for="search-q" aria-label="<?php echo esc_attr( $config['i18n']['clearSearch'] ); ?>" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m8.6 8.6 6.8 6.8m0-6.8-6.8 6.8"/></svg></button>
 		</div>
 		<p id="search-msg" class="muted"></p>
+		<p id="search-sold" class="sold-hidden" hidden><span id="search-sold-text" class="muted"></span><button id="search-sold-show" class="btn btn-small" type="button"><?php echo esc_html( $config['i18n']['showSoldNow'] ); ?></button></p>
 		<ul id="search-results" class="list"></ul>
 		<div class="print-bar">
 			<div id="search-queue-bar" class="queue-bar" role="group" aria-label="<?php echo esc_attr( $config['i18n']['queueTitle'] ); ?>" hidden>
