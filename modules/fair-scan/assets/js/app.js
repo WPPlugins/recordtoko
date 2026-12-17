@@ -47,7 +47,11 @@ import {
   printOrder,
   addAllToQueue,
   queueOrder,
+  withLength,
+  lengthChanged,
+  lengthToast,
 } from './sticker-queue.js';
+import { normalizeLayout, previewParams, sizeText, mmText, stepSample } from './sticker-layout.js';
 import { followFetch, fetchMessage } from './fetch-now.js';
 import { afterCheck, attentionCounts, attentionToast, conflictText, liveView, needsCheck, saleNote, stopText, swipeEnds, swipeStarts, tapGuard, toastSaysAll, todoText, undoKeptOff, undoNotes, undoneText, withoutOrders } from './availability.js';
 
@@ -1340,11 +1344,197 @@ function openSettings() {
       h('h2', { class: 'card-title', id: 'sheet-title' }, t('settings')),
       h('label', { class: 'check switch-row' }, h('span', null, t('showSold')), box),
       h('p', { class: 'muted settings-hint' }, t('showSoldHint')),
+      C.canFetch ? h('h3', { class: 'settings-head' }, t('stickerShop')) : null,
+      C.canFetch ? h('button', { class: 'btn settings-open', type: 'button', onclick: openStickerSettings }, t('stickerOpen')) : null,
       h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: closeSheet }, t('close'))),
-    ],
+    ].filter(Boolean),
     'settings'
   );
 }
+
+/**
+ * What is on the sticker (0.8.2), for the whole shop: shop managers only,
+ * the server checks that too. Every change asks the server for that sticker
+ * as a picture (drawn as the PDF is) once the taps settle; Save keeps it
+ * for every phone and every PDF from then on.
+ */
+let stickerSet = null; // the open sticker settings: { layout, price, sample, samples, url, timer, seq, saving, els }
+const PRICE_CHOICES = [
+  ['none', 'stickerPriceNone'],
+  ['shop', 'stickerPriceShop'],
+  ['discogs', 'stickerPriceDiscogs'],
+];
+
+async function openStickerSettings() {
+  if (stickerSet && stickerSet.url) URL.revokeObjectURL(stickerSet.url);
+  const st = { layout: normalizeLayout(null), price: 'none', sample: 0, samples: 1, url: '', timer: 0, seq: 0, saving: false, els: null };
+  stickerSet = st;
+  const head = h('h2', { class: 'card-title', id: 'sheet-title' }, t('stickerHeading'));
+  const close = h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', onclick: closeSheet }, t('close')));
+  if (!navigator.onLine) {
+    openSheet([head, h('p', { class: 'note note-info' }, t('stickerOffline')), close], 'sticker');
+    return;
+  }
+  openSheet([head, h('p', { class: 'muted' }, '…'), close], 'sticker');
+  let res = null;
+  try {
+    res = await apiAuth('GET', 'sticker-layout');
+  } catch (e) {
+    res = null;
+  }
+  if (stickerSet !== st || sheetKind !== 'sticker') return;
+  if (!res || res.status !== 200 || !res.body) {
+    closeSheet();
+    toast(navigator.onLine ? t('error') : t('stickerOffline'), 'bad');
+    return;
+  }
+  st.layout = normalizeLayout(res.body.layout);
+  st.price = PRICE_CHOICES.some(([v]) => v === res.body.price) ? res.body.price : 'none';
+  renderStickerSettings(st);
+  loadStickerPreview(st);
+}
+
+/** A row of chips of which one is chosen, as "Stickers per record". */
+function chipChoice(label, choices, current, onPick) {
+  const chips = choices.map(([value, text]) => {
+    const chip = h('button', { type: 'button', class: 'chip', role: 'radio', 'aria-checked': String(value === current) }, text);
+    chip.addEventListener('click', () => {
+      chips.forEach((c) => c.setAttribute('aria-checked', String(c === chip)));
+      onPick(value);
+    });
+    return chip;
+  });
+  return h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': label }, chips);
+}
+
+function renderStickerSettings(st) {
+  const changed = () => {
+    clearTimeout(st.timer);
+    st.timer = setTimeout(() => loadStickerPreview(st), 250);
+  };
+  const lines = chipChoice(t('stickerTitleLine'), [[1, t('stickerLines1')], [2, t('stickerLines2')]], st.layout.title_lines, (n) => {
+    st.layout = { ...st.layout, title_lines: n };
+    changed();
+  });
+  lines.classList.add('sticker-lines');
+  lines.hidden = !st.layout.title;
+  const sw = (key, label) => {
+    const box = h('input', { class: 'switch', type: 'checkbox', role: 'switch', checked: st.layout[key] });
+    box.addEventListener('change', () => {
+      st.layout = { ...st.layout, [key]: box.checked };
+      if (key === 'title') lines.hidden = !box.checked;
+      changed();
+    });
+    return h('label', { class: 'check switch-row' }, h('span', null, label), box);
+  };
+  const els = {
+    img: h('img', { class: 'sticker-img', alt: t('stickerHeading') }),
+    size: h('p', { class: 'muted sticker-size' }, '…'),
+    count: h('span', { class: 'muted' }, ''),
+    prev: h('button', { class: 'btn btn-small', type: 'button', 'aria-label': t('stickerPrev') }, '‹'),
+    next: h('button', { class: 'btn btn-small', type: 'button', 'aria-label': t('stickerNext') }, '›'),
+    offline: h('p', { class: 'note note-info', hidden: true }, t('stickerOffline')),
+    save: h('button', { class: 'btn btn-primary', type: 'button' }, t('stickerSave')),
+  };
+  st.els = els;
+  const step = (dir) => {
+    st.sample = stepSample(st.sample, st.samples, dir);
+    loadStickerPreview(st);
+  };
+  els.prev.addEventListener('click', () => step(-1));
+  els.next.addEventListener('click', () => step(1));
+  els.save.addEventListener('click', () => saveStickerLayout(st));
+  const price = chipChoice(t('stickerPrice'), PRICE_CHOICES.map(([v, key]) => [v, t(key)]), st.price, (v) => {
+    st.price = v;
+    changed();
+  });
+  openSheet(
+    [
+      h('h2', { class: 'card-title', id: 'sheet-title' }, t('stickerHeading')),
+      h('div', { class: 'sticker-preview' }, els.img),
+      els.size,
+      h('div', { class: 'sticker-samples' }, els.prev, els.count, els.next),
+      els.offline,
+      h('div', { class: 'switch-group' }, sw('title', t('stickerTitleLine'))),
+      lines,
+      h('div', { class: 'switch-group' }, sw('label', t('stickerLabel')), sw('format', t('stickerFormat')), sw('grade', t('stickerGrade')), sw('location', t('stickerLocation'))),
+      h('div', { class: 'sticker-price' }, h('span', null, t('stickerPrice')), price),
+      h('div', { class: 'actions' }, els.save, h('button', { class: 'btn', type: 'button', onclick: closeSheet }, t('close'))),
+    ],
+    'sticker'
+  );
+  stickerOnline(st);
+}
+
+/** Without a connection there is no preview and no Save; the screen says so. */
+function stickerOnline(st) {
+  if (!st.els) return;
+  const on = navigator.onLine;
+  st.els.offline.hidden = on;
+  st.els.save.disabled = !on || st.saving;
+}
+
+async function loadStickerPreview(st) {
+  if (stickerSet !== st || sheetKind !== 'sticker' || !st.els) return;
+  stickerOnline(st);
+  if (!navigator.onLine) return;
+  const mine = ++st.seq; // a later change wins over a slower answer
+  let res = null;
+  try {
+    res = await apiAuth('GET', 'sticker-preview', { params: previewParams(st.layout, st.price, st.sample) });
+  } catch (e) {
+    res = null;
+  }
+  if (stickerSet !== st || mine !== st.seq) return;
+  if (!res || res.status !== 200 || !res.body || typeof res.body.svg !== 'string') {
+    st.els.size.textContent = navigator.onLine ? t('error') : '';
+    stickerOnline(st);
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([res.body.svg], { type: 'image/svg+xml' }));
+  if (st.url) URL.revokeObjectURL(st.url);
+  st.url = url;
+  st.els.img.src = url;
+  st.samples = Math.max(1, Number(res.body.samples) || 1);
+  st.sample = Math.max(0, Number(res.body.sample) || 0);
+  st.els.size.textContent = `${sizeText(res.body.length_mm, C.locale)} · ${t('perRoll', res.body.per_roll)}`;
+  st.els.count.textContent = t('stickerSample', st.sample + 1, st.samples);
+  st.els.prev.disabled = st.samples < 2;
+  st.els.next.disabled = st.samples < 2;
+}
+
+async function saveStickerLayout(st) {
+  if (st.saving) return;
+  if (!navigator.onLine) {
+    stickerOnline(st);
+    return;
+  }
+  st.saving = true;
+  stickerOnline(st);
+  let res = null;
+  try {
+    res = await apiAuth('POST', 'sticker-layout', { body: { layout: st.layout, price: st.price } });
+  } catch (e) {
+    res = null;
+  }
+  st.saving = false;
+  if (!res || res.status !== 200 || !res.body || !res.body.layout) {
+    stickerOnline(st);
+    toast(t('stickerSaveFailed'), 'bad');
+    return;
+  }
+  pdfReady.drop(() => true); // PDFs fetched ahead carry the old sticker
+  stickersChanged(); // the Stickers list shows the price each sticker gets now
+  toast(t('stickerSaved'), 'good');
+  if (stickerSet === st && sheetKind === 'sticker') closeSheet();
+}
+
+window.addEventListener('online', () => {
+  if (stickerSet && sheetKind === 'sticker') loadStickerPreview(stickerSet);
+});
+window.addEventListener('offline', () => {
+  if (stickerSet && sheetKind === 'sticker') stickerOnline(stickerSet);
+});
 
 /** The line under the search field that says how many sold records were left out, with its "Show". */
 function showSoldLine(n) {
@@ -1888,6 +2078,7 @@ function openJob(sel = null) {
   actions.push(h('button', { class: 'btn', type: 'button', onclick: removeJob }, t('jobRemove')));
   actions.push(h('button', { class: 'btn', type: 'button', onclick: closeSheet }, t('close')));
   const body = [h('h2', { class: 'card-title', id: 'sheet-title' }, t('jobTitle', stickersText(n))), h('p', { class: 'job-status muted' }, status)];
+  if (lengthChanged(job)) body.push(h('p', { class: 'note note-warn' }, t('lengthChanged', mmText(job.length, C.locale), mmText(job.lengthNow, C.locale))));
   if (n > MAX_PER_PDF && !finished) body.push(h('p', { class: 'note note-info' }, t('portionNote', MAX_PER_PDF)));
   body.push(list, h('div', { class: 'actions actions-sticky' }, actions));
   keepScroll('job', () => openSheet(body, 'job'));
@@ -1905,7 +2096,22 @@ function printPortion(from) {
     after: () => askRange(job.id, part),
     gone: jobGone,
     back: () => openJob(),
+    onPdf: (blob) => noteLength(job.id, blob),
   });
+}
+
+/**
+ * The length a print job's PDF said (0.8.2): kept on the job. A length other
+ * than the job's previous PDF is said at once (the paper size has to follow);
+ * the job screen keeps the note only once stickers of the old length came out.
+ */
+function noteLength(jobId, blob) {
+  if (!printJob || printJob.id !== jobId || !blob || !blob.lengthMm) return;
+  const before = printJob.lengthNow;
+  printJob = withLength(printJob, blob.lengthMm);
+  saveJob();
+  const change = lengthToast(before, printJob);
+  if (change) toast(t('lengthChanged', mmText(change.from, C.locale), mmText(change.to, C.locale)), 'warn');
 }
 
 async function askRange(jobId, part) {
@@ -2033,7 +2239,9 @@ async function fetchPdf(ids, repeats = false) {
     if (gone.length) throw Object.assign(new Error(t('jobGone', recordsText(gone.length))), { gone });
   }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.blob();
+  const blob = await res.blob();
+  blob.lengthMm = res.headers.get('X-RecordToko-Sticker-Length'); // 0.8.2: "26.0"; null from an older server
+  return blob;
 }
 
 function prefetchPdf(ids, repeats = false) {
@@ -2054,9 +2262,10 @@ function prefetchSoon(ids) {
  * Prints ids as one PDF. repeats: a print job's list as given; title: the
  * fresh-tap sheet's title; after(ids): once the PDF is on its way (default:
  * ask whether it came out right); gone(ids): records the server says are
- * gone; back(): after a cancelled or failed share (default: nothing).
+ * gone; back(): after a cancelled or failed share (default: nothing);
+ * onPdf(blob): the PDF is here (0.8.2: a print job keeps its length).
  */
-async function printPdf(ids, { repeats = false, title = '', after = askPrinted, gone = null, back = null } = {}) {
+async function printPdf(ids, { repeats = false, title = '', after = askPrinted, gone = null, back = null, onPdf = null } = {}) {
   if (!ids.length) return;
   if (ids.length > MAX_PER_PDF) {
     toast(t('maxStickers', MAX_PER_PDF), 'warn');
@@ -2083,6 +2292,7 @@ async function printPdf(ids, { repeats = false, title = '', after = askPrinted, 
       failed(e);
       return;
     }
+    if (onPdf) onPdf(blob);
     const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
     try {
       tab.location.href = url;
@@ -2104,6 +2314,7 @@ async function printPdf(ids, { repeats = false, title = '', after = askPrinted, 
       return;
     }
   }
+  if (onPdf) onPdf(blob);
   const file = new File([blob], 'qr-stickers.pdf', { type: 'application/pdf' });
   // Returns 'again' when iOS wants a fresh tap; navigator.share is called
   // before any await, so a still-fresh tap reaches it.

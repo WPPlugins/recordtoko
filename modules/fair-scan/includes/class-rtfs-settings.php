@@ -1,7 +1,8 @@
 <?php
 /**
  * WooCommerce → Fair/Shop Scan: the mode (Fair: stock only; Shop: each scan
- * is also a completed order), the app address, the price on the stickers and
+ * is also a completed order), the app address, the price on the stickers,
+ * what else is on them (0.8.2, the same choice as the gear in the app) and
  * the link to the app.
  */
 if ( ! defined( 'ABSPATH' ) ) {
@@ -59,6 +60,15 @@ final class RTFS_Settings {
 				'sanitize_callback' => array( __CLASS__, 'sanitize_price_mode' ),
 			)
 		);
+		register_setting(
+			self::GROUP,
+			RTFS_Products::LAYOUT_OPTION,
+			array(
+				'type'              => 'array',
+				'default'           => \RecordToko\FairScan\StickerLayout::defaults()->toArray(),
+				'sanitize_callback' => array( __CLASS__, 'sanitize_layout' ),
+			)
+		);
 	}
 
 	public static function capability(): string {
@@ -67,6 +77,24 @@ final class RTFS_Settings {
 
 	public static function sanitize_flag( $value ): string {
 		return '1' === (string) $value ? '1' : '0';
+	}
+
+	/**
+	 * What is on the sticker, from this page's form (0.8.2): a switch the
+	 * form does not post is off. Without the layout in the post at all
+	 * (options.php hands null for an option of the group it did not get),
+	 * what is saved stays: the app may have saved it.
+	 */
+	public static function sanitize_layout( $value ): array {
+		if ( is_array( $value ) ) {
+			return \RecordToko\FairScan\StickerLayout::fromForm( $value )->toArray();
+		}
+		return RTFS_Products::sticker_layout()->toArray();
+	}
+
+	/** The form name of one switch of the sticker layout. */
+	private static function layout_name( string $key ): string {
+		return RTFS_Products::LAYOUT_OPTION . '[' . $key . ']';
 	}
 
 	/** Strict: one of the three choices, anything else is "no price". */
@@ -158,7 +186,9 @@ final class RTFS_Settings {
 		$url   = self::app_url();
 		$shop  = RTFS_Sales::order_mode();
 		$rtk   = RTFS_App::recordtoko_state();
-		$price = RTFS_Products::price_mode();
+		$price  = RTFS_Products::price_mode();
+		$layout = RTFS_Products::sticker_layout();
+		$on     = $layout->toArray();
 		?>
 		<div class="wrap">
 			<h1><?php esc_html_e( 'Fair/Shop Scan', 'recordtoko' ); ?></h1>
@@ -222,7 +252,7 @@ final class RTFS_Settings {
 								<legend class="screen-reader-text"><?php esc_html_e( 'Price on sticker', 'recordtoko' ); ?></legend>
 								<label>
 									<input type="radio" name="<?php echo esc_attr( RTFS_Products::PRICE_OPTION ); ?>" value="<?php echo esc_attr( \RecordToko\FairScan\StickerPrice::NONE ); ?>" <?php checked( \RecordToko\FairScan\StickerPrice::NONE, $price ); ?> />
-									<strong><?php esc_html_e( 'No price', 'recordtoko' ); ?></strong> — <?php esc_html_e( 'the sticker carries the QR code, "Artist – Title" and the grading only.', 'recordtoko' ); ?>
+									<strong><?php esc_html_e( 'No price', 'recordtoko' ); ?></strong> — <?php esc_html_e( 'no price line on the sticker.', 'recordtoko' ); ?>
 								</label><br />
 								<label>
 									<input type="radio" name="<?php echo esc_attr( RTFS_Products::PRICE_OPTION ); ?>" value="<?php echo esc_attr( \RecordToko\FairScan\StickerPrice::SHOP ); ?>" <?php checked( \RecordToko\FairScan\StickerPrice::SHOP, $price ); ?> />
@@ -233,7 +263,49 @@ final class RTFS_Settings {
 									<strong><?php esc_html_e( 'Discogs price', 'recordtoko' ); ?></strong> — <?php esc_html_e( 'the price of the record\'s Discogs listing, which is what a customer sees after scanning the sticker. A record without a known Discogs price gets the shop price; the Stickers list in the app says so.', 'recordtoko' ); ?>
 								</label>
 							</fieldset>
-							<p class="description"><?php esc_html_e( 'With a price, the QR code is a little smaller and the price is printed large underneath. A printed price does not change with the shop: the Stickers list in the app shows the price each sticker gets and marks the stickers whose price changed since you confirmed printing them.', 'recordtoko' ); ?></p>
+							<p class="description"><?php esc_html_e( 'The price is printed large at the bottom of the sticker. A printed price does not change with the shop: the Stickers list in the app shows the price each sticker gets and marks the stickers whose price changed since you confirmed printing them.', 'recordtoko' ); ?></p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'On the sticker', 'recordtoko' ); ?></th>
+						<td>
+							<fieldset>
+								<legend class="screen-reader-text"><?php esc_html_e( 'On the sticker', 'recordtoko' ); ?></legend>
+								<label>
+									<input type="checkbox" name="<?php echo esc_attr( self::layout_name( 'title' ) ); ?>" value="1" <?php checked( $on['title'] ); ?> />
+									<?php esc_html_e( 'Artist – Title', 'recordtoko' ); ?>
+								</label>
+								<label style="margin-left:1em">
+									<input type="radio" name="<?php echo esc_attr( self::layout_name( 'title_lines' ) ); ?>" value="1" <?php checked( 1, $on['title_lines'] ); ?> />
+									<?php esc_html_e( '1 line', 'recordtoko' ); ?>
+								</label>
+								<label style="margin-left:.5em">
+									<input type="radio" name="<?php echo esc_attr( self::layout_name( 'title_lines' ) ); ?>" value="2" <?php checked( 2, $on['title_lines'] ); ?> />
+									<?php esc_html_e( '2 lines', 'recordtoko' ); ?>
+								</label><br />
+								<label>
+									<input type="checkbox" name="<?php echo esc_attr( self::layout_name( 'label' ) ); ?>" value="1" <?php checked( $on['label'] ); ?> />
+									<?php esc_html_e( 'Label · cat. no.', 'recordtoko' ); ?>
+								</label><br />
+								<label>
+									<input type="checkbox" name="<?php echo esc_attr( self::layout_name( 'format' ) ); ?>" value="1" <?php checked( $on['format'] ); ?> />
+									<?php esc_html_e( 'Format · year', 'recordtoko' ); ?>
+								</label><br />
+								<label>
+									<input type="checkbox" name="<?php echo esc_attr( self::layout_name( 'grade' ) ); ?>" value="1" <?php checked( $on['grade'] ); ?> />
+									<?php esc_html_e( 'Grading', 'recordtoko' ); ?>
+								</label><br />
+								<label>
+									<input type="checkbox" name="<?php echo esc_attr( self::layout_name( 'location' ) ); ?>" value="1" <?php checked( $on['location'] ); ?> />
+									<?php esc_html_e( 'Location (black bar)', 'recordtoko' ); ?>
+								</label>
+							</fieldset>
+							<p class="description">
+								<?php
+								/* translators: 1: sticker length in millimetres, 2: about how many stickers fit on one roll */
+								echo esc_html( sprintf( __( 'Sticker size now: 29 × %1$s mm, about %2$d per roll. Each line you add makes the sticker a little longer; the app shows a preview under its gear.', 'recordtoko' ), number_format_i18n( $layout->lengthMm(), 1 ), $layout->perRoll() ) );
+								?>
+							</p>
 						</td>
 					</tr>
 					<tr>

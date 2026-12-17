@@ -505,6 +505,18 @@ label.row { cursor: pointer; }
 .sold-hidden { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 4px 0; }
 .sold-hidden[hidden] { display: none; }
 .settings-hint { margin: 8px 4px 0; font-size: 14px; }
+/* 0.8.2: what is on the sticker, with the sticker as it prints. */
+.settings-head { margin: 22px 4px 0; font-size: 15px; font-weight: 600; color: var(--label-2); }
+.settings-open { width: 100%; margin-top: 8px; }
+.sticker-preview { display: grid; place-items: center; margin: 12px 0 0; padding: 16px; border-radius: var(--radius); background: var(--fill); }
+.sticker-img { display: block; width: 46%; max-width: 190px; height: auto; background: #fff; border-radius: 3px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); }
+.sticker-size { margin: 8px 4px 0; text-align: center; font-size: 14px; }
+.sticker-samples { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 6px 0 0; font-size: 14px; }
+.sticker-samples .btn-small { background: var(--fill); font-size: 20px; }
+.sticker-lines { margin: 8px 0 0; }
+.sticker-lines[hidden] { display: none; }
+.sticker-price { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 4px 0; }
+.sticker-price .segmented { flex: none; min-width: 210px; }
 .gear { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--fill); color: var(--label-2); cursor: pointer; }
 .gear svg { width: 20px; height: 20px; fill: currentColor; }
 #search-msg:empty { display: none; }

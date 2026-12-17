@@ -5,7 +5,7 @@ Tags: discogs, woocommerce, vinyl, records, qr code
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 0.8.1
+Stable tag: 0.8.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -68,10 +68,10 @@ Put a small QR sticker on each sleeve, next to your own price label. When a reco
 
 = Printing stickers =
 
-Each sticker is a **29 × 26 mm** PDF page for a 29 mm continuous roll: a QR code, "Artist – Title" and the grading, for example "VG+ / VG". A price only if you choose one under "Price on sticker" (WooCommerce → Fair/Shop Scan): the shop price or the Discogs price. Print from the app's Stickers tab, in numbered print jobs that continue where the paper ran out, or one again from Search.
+Each sticker is a PDF page for a 29 mm continuous roll, 26 mm long or more: a QR code, "Artist – Title" and the grading, for example "VG+ / VG". In the app or under WooCommerce → Fair/Shop Scan choose what else it carries: label, format, location, a shop or Discogs price; each line adds length. Print from the app's Stickers tab, in numbered print jobs that continue where the paper ran out, or one again from Search.
 
 * **iPhone**: the ordinary print sheet; iOS takes the size from the PDF.
-* **Laptop: Chrome only**, with its own print dialog, and a printer driver that offers a 29 × 26 mm paper size: see Installation.
+* **Laptop: Chrome only**, with its own print dialog, and a printer driver that offers the sticker's paper size: see Installation.
 
 = Why this printer =
 
@@ -232,9 +232,9 @@ The app has four tabs at the bottom: **Scan**, **Today**, **Search** and **Stick
 
 On a laptop, print from **Google Chrome**, with its own print dialog (see FAQ).
 
-1. **Paper size.** Chrome lists the paper sizes your printer driver offers; one must be 29 × 26 mm. The tested Mac's driver lacked it; a custom size was added to its description file (PPD) by hand. If you cannot add the size, print from your phone, or save the PDF and use the Terminal command `lp -o media=Custom.29x26mm -o CutMedia=EndOfPage qr-stickers.pdf`, which passes the size itself and cuts after every sticker.
+1. **Paper size.** Chrome lists the paper sizes your printer driver offers; one must be 29 mm by the length the app shows (26 mm by default). The tested Mac's driver lacked it; custom sizes were added to its description file (PPD) by hand. Otherwise print from your phone, or save the PDF and run `lp -o media=Custom.29x26mm -o CutMedia=EndOfPage qr-stickers.pdf` (your length), which passes the size itself and cuts after every sticker.
 2. **Install the app in Chrome** (optional): open your app address in Chrome and click the install icon in the address bar (or use the Chrome menu). Log in with "Remember Me".
-3. **First print.** In Chrome's print dialog choose your Brother printer as "Destination". Under "More settings", check that "Paper size" is the 29 × 26 mm size. Do not change "Layout" or "Scale". Chrome remembers the printer: next time just Ctrl+P / Cmd+P → Print. Never click "Print using system dialog".
+3. **First print.** In Chrome's print dialog choose your Brother printer as "Destination". Under "More settings", check that "Paper size" is the sticker's size. Do not change "Layout" or "Scale". Chrome remembers the printer: next time just Ctrl+P / Cmd+P → Print. Never click "Print using system dialog".
 
 Scanning with the laptop's built-in camera works too: click "Start camera" and hold the sticker 20–30 cm away.
 
@@ -379,7 +379,7 @@ When shop-stock practice mode is on, shop sales are not reflected on Discogs yet
 
 = What do I need for Fair/Shop Scan? =
 
-Your shop on HTTPS with pretty permalinks, a phone with a camera and a label printer for 29 × 26 mm stickers: see Requirements and "Why this printer". Setup: see Installation.
+Your shop on HTTPS with pretty permalinks, a phone with a camera and a label printer for 29 mm stickers: see Requirements and "Why this printer". Setup: see Installation.
 
 = Can a customer sell a record by scanning my sticker? =
 
@@ -489,7 +489,7 @@ The shop must run on HTTPS: browsers only give a page the camera over HTTPS. Som
 
 = What exactly is on a sticker? =
 
-The QR code (15.5 mm, readable from a little distance); under it, in small bold type, "Artist – Title" on one line (shortened with "…"), to match stickers to sleeves; and the grading as "media / sleeve", for example "VG+ / VG" or "NM / Generic". A price only if you choose one under "Price on sticker" (WooCommerce → Fair/Shop Scan): the QR code is then 13.5 mm, the price large underneath. Otherwise, put the sticker next to your own price label.
+The QR code (15.5 mm, readable from a little distance); under it, in small bold type, "Artist – Title" on one or two lines (shortened with "…"), to match stickers to sleeves; and the grading as "media / sleeve", for example "VG+ / VG". More under the gear at the top of the app or WooCommerce → Fair/Shop Scan: label · cat. no., format · year, the location white on black, a price (large; the QR code is then 13.5 mm). Each line makes the sticker longer.
 
 = How do I print one sticker again, or several copies? =
 
@@ -497,15 +497,15 @@ Damaged or lost: tab Search → tap the record → "Print sticker", or "Add to s
 
 = How do I print from my iPhone? =
 
-After "Print" the iOS share sheet opens: choose Print, then the printer. If fetching the stickers took a moment, a "Print sticker" button appears first - tap it. iOS takes the 29 × 26 mm size from the PDF, also for a stack of stickers. Keep the app open and the phone unlocked while printing. Printing from Android phones is untested.
+After "Print" the iOS share sheet opens: choose Print, then the printer. If fetching the stickers took a moment, a "Print sticker" button appears first - tap it. iOS takes the sticker size from the PDF, also for a stack of stickers. Keep the app open and the phone unlocked while printing. Printing from Android phones is untested.
 
 = Why only Chrome for printing on a laptop? =
 
-The stickers open as a PDF in a new tab (allow pop-ups for your shop). Chrome's own print dialog prints them exactly, provided the driver offers the 29 × 26 mm paper size (see Installation). Browsers that always use the Mac's system print dialog (tested: Vivaldi) turn the sticker a quarter turn, also a square one; Safari shrinks it. Other browsers and Windows are untested.
+The stickers open as a PDF in a new tab (allow pop-ups for your shop). Chrome's own print dialog prints them exactly, provided the driver offers the sticker's paper size (see Installation). Browsers that always use the Mac's system print dialog (tested: Vivaldi) turn the sticker a quarter turn, also a square one; Safari shrinks it. Other browsers and Windows are untested.
 
 = Do I have to buy the Brother QL-820NWB? =
 
-No, but it is the only printer tested. Its roll, the **DK-22210**, is 29 mm continuous paper, so the PDF sets the sticker length (26 mm), with the QR code and text clear of the cut edges. Other AirPrint label printers with a 29 mm continuous roll may work: print one sticker first and check that it scans.
+No, but it is the only printer tested. Its roll, the **DK-22210**, is 29 mm continuous paper, so the PDF sets the sticker length (26 mm or more), with the QR code and text clear of the cut edges. Other AirPrint label printers with a 29 mm continuous roll may work: print one sticker first and check that it scans.
 
 = Troubleshooting: the app shows a 404 or a WordPress page =
 
@@ -529,7 +529,7 @@ A half-sent print job may be stuck, and the printer then refuses everything. Swi
 
 = Troubleshooting: the sticker is tiny, turned or shrunk =
 
-Tiny from a laptop: the driver's default label size was used; set up the 29 × 26 mm size (see Installation, "Setting up Chrome") or print from your phone. Turned or shrunk: printed from another browser, or through the system dialog. Use Chrome's own print dialog.
+Tiny from a laptop: the driver's default label size was used; set up the sticker's size (see Installation, "Setting up Chrome") or print from your phone. Turned or shrunk: printed from another browser, or through the system dialog. Use Chrome's own print dialog.
 
 = Troubleshooting: a question mark in the sticker text =
 
@@ -557,6 +557,9 @@ Maybe: eBay is feasible (with your own free eBay developer keys), Vinted has no 
 10. The Orders dashboard: your latest Discogs and shop orders side by side, per-channel totals and your slowest movers.
 
 == Upgrade Notice ==
+
+= 0.8.2 =
+Scan app: choose what is on the sticker (title on two lines, label, format, grading, storage location, price), in the app with a live preview or in wp-admin. Leave it alone and the sticker stays as it was.
 
 = 0.8.1 =
 Scan app: the card and a sticker about to be printed now show the media and sleeve condition of now, when you regraded a record on Discogs since the last daily reconciliation. Search now leaves out sold records; the new gear brings them back.
@@ -625,6 +628,12 @@ Two-way sync and VAT tools. The sync starts in PRACTICE MODE: it changes nothing
 Recommended for everyone: prices written with a comma are now refused instead of imported incorrectly, uninstalling removes all stored data including your access token, and products that RecordToko did not create are never touched.
 
 == Changelog ==
+
+= 0.8.2 - 2026-12-17 =
+* New: Fair/Shop Scan: choose what is on the sticker, for the whole shop: in the app (gear → "What is on the sticker", with a live preview of your own records) or under WooCommerce → Fair/Shop Scan. "Artist – Title" on one or two lines, label · cat. no., format · year, the grading, the storage location in a black bar, and the price. Each line makes the sticker a little longer (26 mm by default, up to 35.3 mm); one print job keeps one length, and the app warns when it changed.
+* Changed: the "(format, year)" the import adds to a product name is no longer on the sticker.
+* Changed: right before printing, the app reads Discogs only when the sticker carries something from there (grading, location or a price); that read now also brings the storage location up to date.
+* Nothing changes if you leave the setting alone: 26 mm, the same lines.
 
 = 0.8.1 - 2026-12-17 =
 * New: the scan app's read of a record's Discogs listing (the card after a scan or search, after a sale, and right before up to 10 stickers are printed) lets the media and sleeve condition follow Discogs as the daily reconciliation does: the record details, and the description and short description where RecordToko wrote them. The card shows a grade or price that just changed in bold (a new grade does not hold up a tap on Sold), and the sticker carries the grade of now. Not in practice mode for shop stock and not while the daily reconciliation runs; the grade comes from the same read as the price, and nothing is sent to Discogs.

@@ -138,6 +138,33 @@ final class RTFS_Strings {
 			/* translators: %s: number of records, or 20+ */
 			'soldHiddenMany'  => _n( '%s sold record not shown', '%s sold records not shown', 2, 'recordtoko' ),
 			'showSoldNow'     => __( 'Show', 'recordtoko' ),
+			// 0.8.2: what is on the sticker, for the whole shop (Settings, shop managers).
+			'stickerShop'     => __( 'Sticker (whole shop)', 'recordtoko' ),
+			'stickerOpen'     => __( 'What is on the sticker', 'recordtoko' ),
+			'stickerHeading'  => __( 'What is on your sticker?', 'recordtoko' ),
+			'stickerTitleLine' => __( 'Artist – Title', 'recordtoko' ),
+			'stickerLines1'   => __( '1 line', 'recordtoko' ),
+			'stickerLines2'   => __( '2 lines', 'recordtoko' ),
+			'stickerLabel'    => __( 'Label · cat. no.', 'recordtoko' ),
+			'stickerFormat'   => __( 'Format · year', 'recordtoko' ),
+			'stickerGrade'    => __( 'Grading', 'recordtoko' ),
+			'stickerLocation' => __( 'Location (black bar)', 'recordtoko' ),
+			'stickerPrice'    => __( 'Price', 'recordtoko' ),
+			'stickerPriceNone' => _x( 'None', 'price on the sticker', 'recordtoko' ),
+			'stickerPriceShop' => _x( 'Shop', 'price on the sticker', 'recordtoko' ),
+			'stickerPriceDiscogs' => _x( 'Discogs', 'price on the sticker', 'recordtoko' ),
+			/* translators: %d: about how many stickers of this length fit on one roll */
+			'perRoll'         => __( 'about %d per roll', 'recordtoko' ),
+			/* translators: 1: which example, 2: how many examples */
+			'stickerSample'   => __( 'Example %1$d of %2$d', 'recordtoko' ),
+			'stickerPrev'     => __( 'Previous example', 'recordtoko' ),
+			'stickerNext'     => __( 'Next example', 'recordtoko' ),
+			'stickerOffline'  => __( 'No preview or saving without a connection.', 'recordtoko' ),
+			'stickerSave'     => __( 'Save', 'recordtoko' ),
+			'stickerSaved'    => __( 'Saved: stickers printed from now on get this layout, on every phone.', 'recordtoko' ),
+			'stickerSaveFailed' => __( 'Not saved. Try again.', 'recordtoko' ),
+			/* translators: 1: sticker length in mm when the print job started, 2: the length now */
+			'lengthChanged'   => __( 'This job started with %1$s mm stickers; they are now %2$s mm (sticker settings changed). Check the paper size in the print dialog.', 'recordtoko' ),
 			'printSticker'    => __( 'Print sticker', 'recordtoko' ),
 			'needOnline'      => __( 'This needs a connection.', 'recordtoko' ),
 

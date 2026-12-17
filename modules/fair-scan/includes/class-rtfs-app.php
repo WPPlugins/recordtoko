@@ -30,6 +30,7 @@ final class RTFS_App {
 			'scan-parse.js'    => array( 'assets/js/scan-parse.js', 'text/javascript' ),
 			'product-info.js'  => array( 'assets/js/product-info.js', 'text/javascript' ),
 			'sticker-queue.js' => array( 'assets/js/sticker-queue.js', 'text/javascript' ),
+			'sticker-layout.js' => array( 'assets/js/sticker-layout.js', 'text/javascript' ),
 			'fetch-now.js'     => array( 'assets/js/fetch-now.js', 'text/javascript' ),
 			'availability.js'  => array( 'assets/js/availability.js', 'text/javascript' ),
 			'idb-store.js'     => array( 'assets/js/idb-store.js', 'text/javascript' ),

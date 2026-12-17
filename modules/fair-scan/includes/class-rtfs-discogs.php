@@ -285,9 +285,9 @@ final class RTFS_Discogs {
 	}
 
 	/**
-	 * Right before stickers are put in a PDF: the Discogs price and grades of
-	 * each record that gets one, as they are now; the grade is on every
-	 * sticker, so this reads whatever the price on it (0.8.1). The print does
+	 * Right before stickers are put in a PDF: the Discogs price, grades and
+	 * location of each record that gets one, as they are now, when the
+	 * sticker carries any of them (0.8.2: StickerLayout::needsDiscogsRead()). The print does
 	 * not wait for it: a long list, a Discogs that does not answer or a busy
 	 * minute prints what the shop has. A phone asks for the PDF before the tap
 	 * on Print, and may do so again at the tap: within KEEP seconds that is
@@ -297,7 +297,10 @@ final class RTFS_Discogs {
 	 */
 	public static function before_print( array $ids ): void {
 		$ids = array_values( array_unique( $ids ) );
-		if ( count( $ids ) > self::PRINT_MAX || ! self::follows_discogs() || '' !== self::closed() ) {
+		if ( count( $ids ) > self::PRINT_MAX || ! RTFS_Products::sticker_layout()->needsDiscogsRead( RTFS_Products::price_mode() ) ) {
+			return; // 0.8.2: no price, grading or location on the sticker, nothing to read for it
+		}
+		if ( ! self::follows_discogs() || '' !== self::closed() ) {
 			return;
 		}
 		$until = microtime( true ) + self::PRINT_TIME;
@@ -335,8 +338,8 @@ final class RTFS_Discogs {
 	}
 
 	/**
-	 * The price (a listing For Sale) and then the grades (one not sold) of a
-	 * listing just read, each as the daily run follows it. Both are written
+	 * The price (a listing For Sale), then the grades and the location (one
+	 * not sold, 0.8.2) of a listing just read, each as the daily run follows it. Both are written
 	 * with the shop muted, as in the daily run: what comes from Discogs is
 	 * not sent back there. Each on its own: one that fails leaves the other,
 	 * and neither stops what the read was for.
@@ -368,6 +371,14 @@ final class RTFS_Discogs {
 				} catch ( \Throwable $e ) {
 					self::log_failure( $listing_id, 'scan app: the media/sleeve condition could not be brought up to date (%s)', $e );
 				}
+			}
+			// Where it is stored (0.8.2): a record just put in another crate gets that crate on its sticker.
+			try {
+				RecordToko_Order_Listener::$suppress = true;
+				$reconciler                          = $reconciler ?? recordtoko_container()['reconciler'];
+				$reconciler->followListingPlace( $product_id, $listing_id, $listing );
+			} catch ( \Throwable $e ) {
+				self::log_failure( $listing_id, 'scan app: the storage location could not be brought up to date (%s)', $e );
 			}
 		} finally {
 			RecordToko_Order_Listener::$suppress = $muted;
@@ -443,8 +454,8 @@ final class RTFS_Discogs {
 		$read  = self::ask(
 			static function ( DiscogsClient $client ) use ( $listing_id ): array {
 				$listing = $client->getListingOnce( $listing_id );
-				// Only what is needed (the grades since 0.8.1), and the id that was asked for.
-				return array( 'id' => $listing_id ) + array_intersect_key( $listing, array_flip( array( 'status', 'quantity', 'price', 'original_price', 'condition', 'sleeve_condition' ) ) );
+				// Only what is needed (the grades since 0.8.1, where it is stored since 0.8.2), and the id that was asked for.
+				return array( 'id' => $listing_id ) + array_intersect_key( $listing, array_flip( array( 'status', 'quantity', 'price', 'original_price', 'condition', 'sleeve_condition', 'location', 'posted' ) ) );
 			},
 			$wait,
 			$leave

@@ -7,7 +7,8 @@ use RecordToko_Vendor_FPDF as FPDF; // RecordToko's prefixed copy (modules/fair-
 
 /**
  * QR stickers for a 29 mm continuous label roll (Brother DK-22210): one PDF
- * page of 29 × 26 mm per sticker, printed through the normal print dialog.
+ * page per sticker, 29 mm wide and 26 mm long or longer with more lines
+ * (StickerLayout, 0.8.2), printed through the normal print dialog.
  *
  * Content is deliberately minimal: the QR code, a tiny "Artist – Title" so a
  * stack of stickers can be matched to the right sleeves, and the Discogs
@@ -51,16 +52,21 @@ final class StickerPdf {
 	);
 
 	/**
-	 * @param array<int, array{url: string, title: string, grade?: string, price?: string}> $stickers
-	 *        price: the price as plain text ("€ 17,50", see StickerPrice::format()); a
-	 *        non-empty price gives that sticker layout B, without one it keeps the old layout
-	 * @return string PDF bytes
+	 * @param array<int, array> $stickers url, title and, for the lines the
+	 *        layout has on, label, catno, format, year, grade, location (see
+	 *        StickerLayout::draw()); price: the price as plain text ("€ 17,50",
+	 *        see StickerPrice::format()), a non-empty price gives that sticker
+	 *        layout B, without one it keeps layout A
+	 * @param StickerLayout|null $layout what is on the sticker (0.8.2); null:
+	 *        the sticker of before, title and grading
+	 * @return string PDF bytes, every page as long as the layout makes it
 	 */
-	public static function render( array $stickers ): string {
+	public static function render( array $stickers, ?StickerLayout $layout = null ): string {
 		if ( array() === $stickers ) {
 			throw new \InvalidArgumentException( 'No stickers to render.' );
 		}
-		$pdf = self::newPdf();
+		$layout = $layout ?? StickerLayout::defaults();
+		$pdf    = self::newPdf( $layout->lengthMm() );
 		$pdf->SetMargins( 0, 0, 0 );
 		$pdf->SetAutoPageBreak( false );
 		$pdf->SetCreator( 'RecordToko Fair Scan' );
@@ -68,21 +74,19 @@ final class StickerPdf {
 		$pdf->SetFillColor( 0, 0, 0 );
 		$pdf->SetTextColor( 0, 0, 0 );
 		foreach ( $stickers as $s ) {
-			$price  = self::toWin1252( trim( (string) ( $s['price'] ?? '' ) ) );
-			$priced = '' !== $price;
 			$pdf->AddPage();
-			self::drawQr( $pdf, (string) $s['url'], $priced ? self::PRICED_QR_SIZE : self::QR_SIZE, $priced ? self::PRICED_QR_TOP : self::QR_TOP );
-			$pdf->SetFont( 'Helvetica', self::FONT_STYLE, self::TITLE_PT );
-			self::centredText( $pdf, self::fitTitle( (string) $s['title'] ), $priced ? self::PRICED_TITLE_BASELINE : self::TITLE_BASELINE );
-			$grade = self::toWin1252( trim( (string) ( $s['grade'] ?? '' ) ) );
-			if ( '' !== $grade ) {
-				$pdf->SetFont( 'Helvetica', self::FONT_STYLE, self::GRADE_PT );
-				self::centredText( $pdf, self::cut( $grade, self::GRADE_PT ), $priced ? self::PRICED_GRADE_BASELINE : self::GRADE_BASELINE );
+			foreach ( $layout->draw( $s )['ops'] as $op ) {
+				if ( 'qr' === $op['op'] ) {
+					$pdf->fillRects( self::qrRects( $op['url'], $op['size'], $op['x'], $op['y'] ) );
+				} elseif ( 'bar' === $op['op'] ) {
+					$pdf->Rect( $op['x'], $op['y'], $op['w'], $op['h'], 'F' );
+				} elseif ( 'text' === $op['op'] && '' !== $op['text'] ) {
+					$pdf->SetFont( 'Helvetica', self::FONT_STYLE, $op['pt'] );
+					$pdf->SetTextColor( $op['white'] ? 255 : 0 );
+					$pdf->Text( $op['x'], $op['y'], $op['text'] );
+				}
 			}
-			if ( $priced ) {
-				$pdf->SetFont( 'Helvetica', self::FONT_STYLE, self::PRICE_PT );
-				self::centredText( $pdf, self::cut( self::spacedPrice( $price ), self::PRICE_PT ), self::PRICE_BASELINE );
-			}
+			$pdf->SetTextColor( 0 );
 		}
 		return $pdf->Output( 'S' );
 	}
@@ -110,6 +114,36 @@ final class StickerPdf {
 			} else {
 				$out .= '?';
 			}
+		}
+		return $out;
+	}
+
+	/** Windows-1252 back to UTF-8 (the SVG preview): the reverse of toWin1252(), "?" stays "?". */
+	public static function toUtf8( string $win1252 ): string {
+		static $back = null;
+		if ( null === $back ) {
+			$back = array_flip( self::WIN1252 );
+		}
+		$out = '';
+		$len = strlen( $win1252 );
+		for ( $i = 0; $i < $len; $i++ ) {
+			$byte = $win1252[ $i ];
+			$code = ord( $byte );
+			if ( $code < 0x80 ) {
+				$out .= $byte;
+				continue;
+			}
+			if ( isset( $back[ $byte ] ) ) {
+				$cp = (int) $back[ $byte ];
+			} elseif ( $code >= 0xA0 ) {
+				$cp = $code;
+			} else {
+				$out .= '?'; // 0x81, 0x8D, 0x8F, 0x90, 0x9D: nothing in Windows-1252
+				continue;
+			}
+			$out .= $cp < 0x800
+				? chr( 0xC0 | ( $cp >> 6 ) ) . chr( 0x80 | ( $cp & 0x3F ) )
+				: chr( 0xE0 | ( $cp >> 12 ) ) . chr( 0x80 | ( ( $cp >> 6 ) & 0x3F ) ) . chr( 0x80 | ( $cp & 0x3F ) );
 		}
 		return $out;
 	}
@@ -144,36 +178,31 @@ final class StickerPdf {
 		return (float) $probe->GetStringWidth( $win1252 );
 	}
 
-	private static function cut( string $win1252, float $pt ): string {
-		if ( self::textWidthMm( $win1252, $pt ) <= self::TEXT_W ) {
+	/** A Windows-1252 line cut with "…" to the width in mm (default TEXT_W) at the given size. */
+	public static function cut( string $win1252, float $pt, float $width = self::TEXT_W ): string {
+		if ( self::textWidthMm( $win1252, $pt ) <= $width ) {
 			return $win1252;
 		}
 		$ellipsis = "\x85";
 		$text     = $win1252;
-		while ( '' !== $text && self::textWidthMm( rtrim( $text ) . $ellipsis, $pt ) > self::TEXT_W ) {
+		while ( '' !== $text && self::textWidthMm( rtrim( $text ) . $ellipsis, $pt ) > $width ) {
 			$text = substr( $text, 0, -1 );
 		}
 		return rtrim( $text ) . $ellipsis;
 	}
 
-	private static function centredText( FPDF $pdf, string $text, float $baseline ): void {
-		if ( '' === $text ) {
-			return;
-		}
-		$x = ( self::PAGE_W - $pdf->GetStringWidth( $text ) ) / 2;
-		$pdf->Text( $x, $baseline, $text );
-	}
-
 	/**
-	 * Dark modules as one filled path of horizontal runs: a single fill has no
+	 * The QR code's dark modules as rectangles of horizontal runs, x, y, w, h
+	 * in mm: filled as one path (StickerPdf, StickerSvg) a single fill has no
 	 * anti-aliasing seams between neighbouring rows, which separate
 	 * rectangles show as white hairlines in viewers and on some printers.
+	 *
+	 * @return array<int, array{0: float, 1: float, 2: float, 3: float}>
 	 */
-	private static function drawQr( FPDF $pdf, string $url, float $size, float $top ): void {
+	public static function qrRects( string $url, float $size, float $left, float $top ): array {
 		$matrix = self::matrix( $url );
 		$n      = $matrix->size();
 		$module = $size / $n;
-		$left   = ( self::PAGE_W - $size ) / 2;
 		$rects  = array();
 		for ( $y = 0; $y < $n; $y++ ) {
 			$x = 0;
@@ -189,12 +218,14 @@ final class StickerPdf {
 				$rects[] = array( $left + $start * $module, $top + $y * $module, ( $x - $start ) * $module, $module );
 			}
 		}
-		$pdf->fillRects( $rects );
+		return $rects;
 	}
 
 	/** FPDF with one extra operation: fill many rectangles as a single path. */
-	private static function newPdf(): FPDF {
-		return new class( 'L', 'mm', array( self::PAGE_W, self::PAGE_H ) ) extends FPDF {
+	private static function newPdf( float $length ): FPDF {
+		// FPDF puts the shorter side first and swaps them for 'L': below 29 mm the
+		// page is landscape, from 29 mm portrait, or width and length change places.
+		return new class( $length < self::PAGE_W ? 'L' : 'P', 'mm', array( self::PAGE_W, $length ) ) extends FPDF {
 			/** @param array<int, array{0: float, 1: float, 2: float, 3: float}> $rects x, y, w, h in mm */
 			public function fillRects( array $rects ): void {
 				if ( array() === $rects ) {

@@ -647,6 +647,30 @@ class ReconcileRunner {
         return $sum['grades'] > 0;
     }
 
+    /**
+     * Where the record of a listing read live is stored (0.8.2: the scan
+     * app's check, a sticker about to be printed, a sale): its Discogs
+     * location (and posted moment, when the shop has none) follow as the
+     * daily run follows them (followUp()), so a record just put in another
+     * crate gets that crate on its sticker. Not in practice mode and not for
+     * a sold listing, as followListingGrades(); only the product the daily
+     * run would act on for this listing. No request of its own.
+     *
+     * @return bool true when something was written
+     */
+    public function followListingPlace( int $productId, int $listingId, array $listing ): bool {
+        if ( $this->practice || 'Sold' === (string) ( $listing['status'] ?? '' ) || ! $this->store instanceof ListingPlaceStore ) {
+            return false;
+        }
+        $product  = $this->store->findBySku( 'RTK-' . $listingId );
+        $linkedTo = (int) ( $product['listing_id'] ?? 0 );
+        if ( ! $this->owns( $product ) || (int) $product['id'] !== $productId || ( $linkedTo > 0 && $linkedTo !== $listingId ) ) {
+            return false;
+        }
+        $place = self::listingPlace( $listing );
+        return $this->store->followListingPlace( $productId, $place['location'], $place['posted'] );
+    }
+
     /** Does a price change that practice mode saw wait for this product, with practice mode off now? */
     private function followWaits( int $productId ): bool {
         return ! $this->practice && null !== $this->priceFollow && $this->store instanceof ShopPriceStore && null !== $this->store->priceFollowFrom( $productId );

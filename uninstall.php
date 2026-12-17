@@ -82,8 +82,10 @@ function recordtoko_uninstall_site() {
 		delete_post_meta_by_key( '_rtfs_sticker_printed' );
 		delete_metadata( 'user', 0, 'rtfs_locale', '', true );
 	}
-	// The price on the stickers (0.7.1) is the module's own; the separate plugin never reads it.
+	// The price on the stickers (0.7.1) and what else is on them (0.8.2) are the
+	// module's own; the separate plugin never reads them.
 	delete_option( 'rtfs_sticker_price' );
+	delete_option( 'rtfs_sticker_layout' );
 	// So are the shop addresses stickers were printed under, when the shop
 	// switched between Fair and Shop mode, and the latest scans that changed
 	// a product's stock (all 0.7.6).

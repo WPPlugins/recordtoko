@@ -14,7 +14,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 use RecordToko\FairScan\Code;
 use RecordToko\FairScan\QrUrl;
+use RecordToko\FairScan\StickerLayout;
 use RecordToko\FairScan\StickerPdf;
+use RecordToko\FairScan\StickerPrice;
+use RecordToko\FairScan\StickerSvg;
+use RecordToko\FairScan\StickerTitle;
 use RecordToko\FairScan\StickerSince;
 
 final class RTFS_Rest {
@@ -352,6 +356,49 @@ final class RTFS_Rest {
 				),
 			)
 		);
+		// What is on the sticker (0.8.2): one setting for the whole shop, so for shop managers only.
+		register_rest_route(
+			self::NS,
+			'/sticker-layout',
+			array(
+				array(
+					'methods'             => 'GET',
+					'callback'            => array( __CLASS__, 'sticker_layout_get' ),
+					'permission_callback' => array( __CLASS__, 'can_fetch' ),
+				),
+				array(
+					'methods'             => 'POST',
+					'callback'            => array( __CLASS__, 'sticker_layout_save' ),
+					'permission_callback' => array( __CLASS__, 'can_fetch' ),
+					'args'                => array(
+						'layout' => array(
+							'type'     => 'object',
+							'required' => true,
+						),
+						'price'  => array(
+							'type'     => 'string',
+							'required' => true,
+						),
+					),
+				),
+			)
+		);
+		register_rest_route(
+			self::NS,
+			'/sticker-preview',
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( __CLASS__, 'sticker_preview' ),
+				'permission_callback' => array( __CLASS__, 'can_fetch' ),
+				'args'                => array(
+					'sample' => array(
+						'type'    => 'integer',
+						'minimum' => 0,
+						'default' => 0,
+					),
+				),
+			)
+		);
 	}
 
 	/** Importing is for shop managers: a helper who may only scan has no "Fetch now" (0.7.7). */
@@ -366,6 +413,84 @@ final class RTFS_Rest {
 
 	public static function fetch_state() {
 		return rest_ensure_response( RecordToko_Fetch_Now::status() );
+	}
+
+	/** The sticker setting (0.8.2): the switches, the price on it, and what that gives. */
+	public static function sticker_layout_get() {
+		return rest_ensure_response( self::layout_answer( RTFS_Products::sticker_layout(), RTFS_Products::price_mode() ) );
+	}
+
+	/** Saves the sticker setting for the whole shop, cleaned: what is not a choice is the default. */
+	public static function sticker_layout_save( WP_REST_Request $req ) {
+		$layout = StickerLayout::fromArray( $req['layout'] );
+		update_option( RTFS_Products::LAYOUT_OPTION, $layout->toArray() );
+		update_option( RTFS_Products::PRICE_OPTION, StickerPrice::mode( $req['price'] ) );
+		return rest_ensure_response( self::layout_answer( $layout, RTFS_Products::price_mode() ) );
+	}
+
+	/**
+	 * A sticker as the switches in the request would print it, as SVG: a
+	 * record of the shop (sample-th of sample_ids(), round), or a built-in
+	 * example in a shop without records. Saves nothing and never reads
+	 * Discogs (no before_print()): every tap on a switch asks for one.
+	 */
+	public static function sticker_preview( WP_REST_Request $req ) {
+		$layout = StickerLayout::fromArray( self::layout_params( $req ) );
+		$mode   = StickerPrice::mode( $req['price'] ?? RTFS_Products::price_mode() );
+		$ids    = RTFS_Products::sample_ids();
+		$count  = max( 1, count( $ids ) );
+		$index  = max( 0, (int) ( $req['sample'] ?? 0 ) ) % $count;
+		$rows   = array() === $ids ? array() : self::sticker_rows( array( $ids[ $index ] ), $mode );
+		$row    = array() === $rows ? self::example_row( $mode ) : $rows[0];
+		return rest_ensure_response(
+			array(
+				'svg'       => StickerSvg::render( $row, $layout ),
+				'length_mm' => $layout->lengthMm(),
+				'per_roll'  => $layout->perRoll(),
+				'sample'    => $index,
+				'samples'   => $count,
+			)
+		);
+	}
+
+	/** The PDF's length for its header: "28.7". */
+	public static function pdf_length( StickerLayout $layout ): string {
+		return sprintf( '%.1F', $layout->lengthMm() );
+	}
+
+	private static function layout_answer( StickerLayout $layout, string $mode ): array {
+		return array(
+			'layout'    => $layout->toArray(),
+			'price'     => $mode,
+			'length_mm' => $layout->lengthMm(),
+			'per_roll'  => $layout->perRoll(),
+		);
+	}
+
+	/** The switches of a preview request, as far as it sends them. */
+	private static function layout_params( WP_REST_Request $req ): array {
+		$out = array();
+		foreach ( array_keys( StickerLayout::defaults()->toArray() ) as $key ) {
+			if ( isset( $req[ $key ] ) ) {
+				$out[ $key ] = $req[ $key ];
+			}
+		}
+		return $out;
+	}
+
+	/** The preview of a shop without records. */
+	private static function example_row( string $mode ): array {
+		return array(
+			'url'      => QrUrl::forProduct( home_url( '/' ), 1 ),
+			'title'    => 'Artist – Title',
+			'label'    => 'Label',
+			'catno'    => 'CAT 001',
+			'format'   => '7"',
+			'year'     => '1975',
+			'grade'    => 'VG+ / Generic',
+			'location' => 'A1',
+			'price'    => RTFS_Products::example_price( $mode ),
+		);
 	}
 
 	/** The NL/EN button: the app language for this user only (site and admin stay as they are). */
@@ -563,13 +688,15 @@ final class RTFS_Rest {
 		if ( $out instanceof WP_Error ) {
 			return $out;
 		}
-		$pdf = StickerPdf::render( $out );
+		$layout = RTFS_Products::sticker_layout();
+		$pdf    = StickerPdf::render( $out, $layout );
 		// These stickers carry the shop's current address: the app keeps it, also after a move (0.7.6).
 		RTFS_App::remember_home();
 		nocache_headers();
 		header( 'Content-Type: application/pdf' );
 		header( 'Content-Disposition: inline; filename="qr-stickers.pdf"' );
 		header( 'Content-Length: ' . strlen( $pdf ) );
+		header( 'X-RecordToko-Sticker-Length: ' . self::pdf_length( $layout ) );
 		header( 'X-Robots-Tag: noindex' );
 		echo $pdf; // phpcs:ignore WordPress.Security.EscapeOutput -- binary PDF.
 		exit;
@@ -636,12 +763,16 @@ final class RTFS_Rest {
 
 	/**
 	 * What each sticker in stickers.pdf carries, for the products the user
-	 * may use: the QR address, "Artist – Title", the grading and the price of
-	 * the setting "Price on sticker" ('' for none).
+	 * may use: the QR address, "Artist – Title" without the "(format, year)"
+	 * the import put after it, and for the lines the shop can switch on
+	 * (0.8.2) label, catno, format, year, grading and location, and the price
+	 * of the setting "Price on sticker" ('' for none). The format is the
+	 * shop's format term, else the one of that "(format, year)".
 	 *
-	 * @param int[] $ids
+	 * @param int[]       $ids
+	 * @param string|null $mode a price mode of its own (the preview); null: the setting
 	 */
-	public static function sticker_rows( array $ids ): array {
+	public static function sticker_rows( array $ids, ?string $mode = null ): array {
 		$out = array();
 		foreach ( $ids as $id ) {
 			$product = RTFS_Products::get( $id );
@@ -649,12 +780,18 @@ final class RTFS_Rest {
 				continue;
 			}
 			$s     = RTFS_Products::summary( $product );
-			$price = RTFS_Products::sticker_price( $product );
+			$price = RTFS_Products::sticker_price( $product, $mode );
+			$title = StickerTitle::split( $s['title'] );
 			$out[] = array(
-				'url'   => QrUrl::forProduct( home_url( '/' ), $id ),
-				'title' => '' !== $s['artist'] ? $s['artist'] . ' – ' . $s['title'] : $s['title'],
-				'grade' => $s['grade'],
-				'price' => null === $price ? '' : $price['text'],
+				'url'      => QrUrl::forProduct( home_url( '/' ), $id ),
+				'title'    => '' !== $s['artist'] ? $s['artist'] . ' – ' . $title['title'] : $title['title'],
+				'label'    => (string) $s['label'],
+				'catno'    => (string) $s['catno'],
+				'format'   => array() !== $s['formats'] ? implode( ', ', $s['formats'] ) : $title['format'],
+				'year'     => $title['year'],
+				'grade'    => $s['grade'],
+				'location' => (string) $s['location'],
+				'price'    => null === $price ? '' : $price['text'],
 			);
 		}
 		return $out;

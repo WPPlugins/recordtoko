@@ -48,6 +48,7 @@ export function snapshot(s) {
 }
 
 const positiveId = (id) => Number.isInteger(id) && id > 0;
+const LENGTH = /^\d{2}(\.\d)?$/; // a sticker length as the PDF says it: "26.0" (0.8.2)
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /** A whole number from min to MAX_COUNT. */
@@ -193,6 +194,7 @@ export function loadJob(storage, key) {
     snaps: raw.snaps,
     done: Math.min(raw.ids.length, Math.max(0, Math.trunc(Number(raw.done)) || 0)),
     marked: Array.isArray(raw.marked) ? raw.marked.filter(positiveId) : [],
+    ...(LENGTH.test(String(raw.length || '')) ? { length: raw.length, lengthNow: LENGTH.test(String(raw.lengthNow || '')) ? raw.lengthNow : raw.length } : {}),
   };
 }
 
@@ -237,6 +239,34 @@ export function toMark(job, k) {
 export function withDone(job, k, marked = []) {
   const done = Math.min(job.ids.length, Math.max(0, Math.trunc(Number(k)) || 0));
   return { ...job, done, marked: [...new Set([...job.marked, ...marked])] };
+}
+
+/**
+ * The sticker length a print job's PDF said (0.8.2): the first one stays in
+ * length once a sticker of the job came out, the latest is lengthNow. A PDF
+ * without one (an older server) changes nothing.
+ */
+export function withLength(job, len) {
+  if (typeof len !== 'string' || !LENGTH.test(len)) return job;
+  // While nothing of the job came out right (no sticker confirmed, none marked
+  // as printed), no sticker of the old length exists: the new one is the first.
+  const started = job.done > 0 || job.marked.length > 0;
+  return { ...job, length: (started && job.length) || len, lengthNow: len };
+}
+
+/** The stickers of this job got longer or shorter since its first PDF: the sticker settings changed meanwhile. */
+export function lengthChanged(job) {
+  return !!(job.length && job.lengthNow && job.length !== job.lengthNow);
+}
+
+/**
+ * Said once, as the PDF arrives: its length differs from the job's previous
+ * PDF ({ from, to }), started or not, because the paper size has to follow
+ * now. null for a job's first PDF, the same length, or none.
+ */
+export function lengthToast(before, job) {
+  if (!before || !job.lengthNow || job.lengthNow === before) return null;
+  return { from: before, to: job.lengthNow };
 }
 
 export function jobFinished(job) {

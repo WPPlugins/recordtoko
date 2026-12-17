@@ -14,6 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 use RecordToko\FairScan\Code;
 use RecordToko\FairScan\ProductSummary;
+use RecordToko\FairScan\StickerLayout;
 use RecordToko\FairScan\StickerPrice;
 use RecordToko\FairScan\StickerSince;
 
@@ -24,6 +25,8 @@ final class RTFS_Products {
 	const STICKER_PRICE_META = '_rtfs_sticker_price';
 	/** Option: the price on the stickers, StickerPrice::NONE, ::SHOP or ::DISCOGS (0.7.1). */
 	const PRICE_OPTION = 'rtfs_sticker_price';
+	/** What is on the sticker (0.8.2): one array for the whole shop, see StickerLayout. */
+	const LAYOUT_OPTION = 'rtfs_sticker_layout';
 	/** Meta key: the seller's own Discogs location of the listing ("Box 12"), kept by RecordToko's import (0.7.6). */
 	const LOCATION_META = '_recordtoko_location';
 	/** Meta key: when the Discogs listing went up (its 'posted', ISO 8601), kept by RecordToko's import (0.7.6). */
@@ -126,12 +129,67 @@ final class RTFS_Products {
 	 *
 	 * @return array{text: string, fallback: bool}|null
 	 */
-	public static function sticker_price( WC_Product $p ): ?array {
-		$mode = self::price_mode();
+	public static function sticker_price( WC_Product $p, ?string $mode = null ): ?array {
+		$mode = null === $mode ? self::price_mode() : StickerPrice::mode( $mode );
 		if ( StickerPrice::NONE === $mode ) {
 			return null;
 		}
 		return self::pick( $mode, self::shop_amount( $p ), StickerPrice::DISCOGS === $mode ? self::discogs_amount( $p ) : null );
+	}
+
+	/** The price text of the preview's built-in example (12.50 in the shop's own style); '' for no price. */
+	public static function example_price( string $mode ): string {
+		$mode = StickerPrice::mode( $mode );
+		$pick = StickerPrice::NONE === $mode ? null : self::pick( $mode, 12.5, null );
+		return null === $pick ? '' : $pick['text'];
+	}
+
+	/** The setting "what is on the sticker" (0.8.2); without one (or outside admin, before it exists) the sticker of before. */
+	public static function sticker_layout(): StickerLayout {
+		return StickerLayout::fromArray( get_option( self::LAYOUT_OPTION, null ) );
+	}
+
+	/**
+	 * Records for the preview of the sticker (0.8.2): of the 50 newest
+	 * published records in stock, the one with the shortest name, the one
+	 * with the longest and the first with a location, each once.
+	 *
+	 * @return int[]
+	 */
+	public static function sample_ids( int $max = 3 ): array {
+		if ( ! function_exists( 'wc_get_products' ) ) {
+			return array();
+		}
+		$ids   = wc_get_products(
+			array(
+				'status'       => 'publish',
+				'stock_status' => 'instock',
+				'limit'        => 50,
+				'orderby'      => 'date',
+				'order'        => 'DESC',
+				'return'       => 'ids',
+			)
+		);
+		$names = array();
+		$place = null;
+		foreach ( is_array( $ids ) ? $ids : array() as $id ) {
+			$product = self::get( (int) $id );
+			if ( null === $product ) {
+				continue;
+			}
+			$names[ (int) $id ] = function_exists( 'mb_strlen' ) ? mb_strlen( (string) $product->get_name() ) : strlen( (string) $product->get_name() );
+			if ( null === $place && '' !== trim( (string) $product->get_meta( self::LOCATION_META ) ) ) {
+				$place = (int) $id;
+			}
+		}
+		if ( array() === $names ) {
+			return array();
+		}
+		$picks = array( array_search( min( $names ), $names, true ), array_search( max( $names ), $names, true ) );
+		if ( null !== $place ) {
+			$picks[] = $place;
+		}
+		return array_slice( array_values( array_unique( array_map( 'intval', $picks ) ) ), 0, $max );
 	}
 
 	/** The sticker price out of the two amounts, as sticker_price() returns it. */
